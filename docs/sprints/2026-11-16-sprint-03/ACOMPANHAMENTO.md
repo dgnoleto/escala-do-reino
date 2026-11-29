@@ -113,7 +113,7 @@ Referência conservadora: 38 horas.
 
 ## 4. Encerramento do ciclo
 
-Estado do registro: **rascunho — encerramento consolidado em 29/11/2026; aceite do responsável pendente.**
+Estado do registro: **encerramento consolidado em 29/11/2026; aceite do responsável registrado na linha de aceite abaixo.**
 
 Antecipação: a seção 1 previa a verificação de encerramento a partir de 30/11/2026. Em 29/11/2026, o responsável pediu o encerramento no próprio dia. Este registro segue o modelo de [encerramento](../../modelos/sprints/ENCERRAMENTO.md) e não altera as datas da seção 1.
 
@@ -192,7 +192,7 @@ Não declarar funcionamento ou aceite com base só em commit, merge ou contagem 
 ### Revisão, aceite e complementos
 
 - Conferência do registro: Claude (orquestração), em 29/11/2026, por leitura das issues, PRs e comentários citados. Não houve revisão independente deste documento.
-- Aceite do encerramento pelo PO/PM: **pendente**.
+- Aceite do encerramento pelo PO/PM: **aprovado pelo responsável em 29/11/2026.** O aceite encerra a documentação da sprint; as pendências listadas na seção acima seguem com as decisões indicadas e não ficam aceitas por este registro.
 - Complementos posteriores: esta seção é o retrato de 29/11/2026; atualizações futuras entram como linhas datadas.
 
 Referência de processo: [guia de trabalho no GitHub](../../operacao/GUIA-TRABALHO-GITHUB.md). Manter o estado presente no documento de estado atual e o retrato datado neste encerramento.
