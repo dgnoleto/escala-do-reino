@@ -32,6 +32,7 @@ export const MANDATORY_CATEGORIES = Object.freeze([
 ]);
 
 export const ALLOWED_USERS = Object.freeze(['postgres']);
+export const ALLOWED_POSTGRES_CONTAINERS = Object.freeze(['supabase_db_ensaio-58']);
 
 export const ALLOWED_DB_PATTERN = /^(escala_rehearsal_[a-z0-9_]{1,40}|postgres)$/;
 export const ALLOWED_CONTAINER_PATTERN = /^[a-zA-Z0-9_\-\.]{1,63}$/;
@@ -91,6 +92,18 @@ export function validateContainerName(container) {
     }
   }
   return { valid: true, value: trimmed };
+}
+
+export function validateContainerForDatabase(container, banco) {
+  if (banco === 'postgres') {
+    if (!ALLOWED_POSTGRES_CONTAINERS.includes(container)) {
+      return {
+        valid: false,
+        error: `O banco 'postgres' só pode ser verificado no contêiner de ensaio autorizado (${ALLOWED_POSTGRES_CONTAINERS.join(', ')}). Contêiner '${container}' não autorizado para o banco 'postgres'.`,
+      };
+    }
+  }
+  return { valid: true };
 }
 
 export function validateUser(user) {
@@ -526,6 +539,15 @@ export async function runPreflightCatalog(options, execFn = null) {
     };
   }
   const user = userVal.value;
+
+  const crossVal = validateContainerForDatabase(container, banco);
+  if (!crossVal.valid) {
+    return {
+      code: 2,
+      success: false,
+      error: crossVal.error,
+    };
+  }
 
   const manifestPath = path.resolve(process.cwd(), options.manifesto);
   if (!fs.existsSync(manifestPath)) {

@@ -33,11 +33,16 @@ A validação exige **estritamente as quatro categorias obrigatórias**, sem cat
 
 ### 3.1 Proteções de Execução no Cliente (`psql`)
 O executor de catálogo impõe proteções ativas contra interferências de ambiente:
-1. **`-X`**: Ignora `.psqlrc` do sistema ou usuário, garantindo execução hermética.
+1. **`-X`**: Ignora `.psqlrc` do sistema ou usuário.
 2. **`-q`**: Execução silenciosa (quiet), eliminando ecos de comandos de configuração de sessão.
-3. **Sessão Somente Leitura**: Executa explicitamente `set session characteristics as transaction read only` na abertura da sessão, antes da consulta de catálogo, assegurando que o motor do PostgreSQL recuse qualquer mutação de estado.
-4. **Contexto de Serialização Fixado (`search_path`)**: Executa explicitamente `set search_path = pg_catalog, public` antes da consulta. Isso fixa o contexto de serialização do cast `regprocedure::text` em `pg_proc`, impedindo variações de hash decorrentes de divergências de visibilidade entre sessões.
-5. **Usuário Restrito**: Acesso permitido exclusivamente ao usuário `postgres`.
+3. **Destino de Rede e Porta Fixados**: Passa explicitamente `-h 127.0.0.1 -p 5432` nos argumentos do cliente `psql`, impedindo conexão a sockets Unix inesperados ou instâncias secundárias.
+4. **Neutralização de Variáveis libpq**: O subprocesso é iniciado com ambiente sanitizado sem variáveis `PG*` do host (`PGHOST`, `PGPORT`, `PGDATABASE`, `PGUSER`, `PGPASSFILE`, `PGSERVICE`, etc.).
+5. **Sessão Somente Leitura**: Executa explicitamente `set session characteristics as transaction read only` na abertura da sessão, antes da consulta de catálogo, assegurando que o motor do PostgreSQL recuse qualquer mutação de estado.
+6. **Contexto de Serialização Fixado (`search_path`)**: Executa explicitamente `set search_path = pg_catalog, public` antes da consulta. Isso fixa o contexto de serialização do cast `regprocedure::text` em `pg_proc`, impedindo variações de hash decorrentes de divergências de visibilidade entre sessões.
+7. **Usuário Restrito**: Acesso permitido exclusivamente ao usuário `postgres`.
+
+> [!NOTE]
+> **Nota sobre Hermeticidade:** O script neutraliza ativamente o ambiente do host e impõe flags estritas de conexão no cliente `psql`. Contudo, a hermeticidade interna final depende da configuração da imagem Docker e do ambiente em execução dentro do contêiner.
 
 ### 3.2 Consulta de Catálogo (Somente Leitura)
 A ferramenta executa exclusivamente uma única consulta `SELECT` sobre os metadados do PostgreSQL (`pg_class`, `pg_namespace`, `pg_index`, `pg_constraint`, `pg_sequences`, `pg_proc`), sem qualquer comando DDL ou DML:
@@ -74,14 +79,17 @@ select cat, count(*) n, md5(string_agg(k||h, ';' order by k)) agg from (
 
 ---
 
-## 4. Regras Estritas de Nomes de Banco (`--banco`)
+## 4. Regras Estritas de Nomes de Banco (`--banco`) e Contêiner
 
 Para garantir segurança operacional e prevenir conexões acidentais a alvos indevidos:
 - O parâmetro `--banco=<nome>` é **obrigatório**.
 - São aceitos estritamente:
-  1. Bancos de ensaio: `^escala_rehearsal_[a-z0-9_]{1,40}$` (ex.: `escala_rehearsal_deploy`, `escala_rehearsal_024`);
-  2. Banco de contêiner dedicado de ensaio: `^postgres$` (utilizado em contêineres descartáveis dedicados como `supabase_db_ensaio-58`).
-- Qualquer outro nome (ex.: `template0`, `template1`, `test`, `prod`, `jvpctgqudvjealzileib` ou tentativas de injeção de comandos) é rejeitado imediatamente antes de qualquer interação com o banco, retornando código de saída `2`.
+  1. Bancos de ensaio: `^escala_rehearsal_[a-z0-9_]{1,40}$` (ex.: `escala_rehearsal_deploy`, `escala_rehearsal_024`), aceitos em contêineres válidos e não proibidos;
+  2. Banco de contêiner dedicado de ensaio: `^postgres$`.
+- **Restrição estrita para o banco `postgres` (Decisão de 29/11/2026):**
+  O banco `postgres` só pode ser verificado no contêiner dedicado de ensaio expressamente autorizado na lista fechada `ALLOWED_POSTGRES_CONTAINERS = ['supabase_db_ensaio-58']`. A utilização de `--banco=postgres` com qualquer outro contêiner é recusada com código de saída `2`. A inclusão de qualquer novo contêiner nessa lista exige decisão formal expressa do responsável pelo produto.
+- Bloqueio estrito de alvos de produção ou piloto remotos (`jvpctgqudvjealzileib`, `pilot`, `escalareinolab`, `supabase_db_escala-convites-http-lab`), impedidos tanto no nome do contêiner quanto no banco.
+- Qualquer outro nome (ex.: `template0`, `template1`, `test`, `prod` ou tentativas de injeção de comandos) é rejeitado imediatamente antes de qualquer interação com o banco, retornando código de saída `2`.
 
 ---
 

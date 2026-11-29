@@ -16,6 +16,7 @@ import path from 'node:path';
 import {
   MANDATORY_CATEGORIES,
   ALLOWED_USERS,
+  ALLOWED_POSTGRES_CONTAINERS,
   ALLOWED_DB_PATTERN,
   ALLOWED_CONTAINER_PATTERN,
   FORBIDDEN_CONTAINER_SUBSTRINGS,
@@ -27,6 +28,7 @@ import {
   CATALOG_QUERY,
   validateDatabaseName,
   validateContainerName,
+  validateContainerForDatabase,
   validateUser,
   validateManifestData,
   parseCatalogOutput,
@@ -132,6 +134,61 @@ describe('Validação de Contêiner e Bloqueio de Alvos Proibidos', () => {
   test('rejeita caracteres perigosos no nome de contêiner', () => {
     assert.equal(validateContainerName('container; rm -rf /').valid, false);
     assert.equal(validateContainerName('cont&echo 1').valid, false);
+  });
+});
+
+describe('Restrição de Contêiner para Banco postgres (Achado 4)', () => {
+  test('permite banco postgres exclusivamente para contêiner autorizado supabase_db_ensaio-58', () => {
+    const res = validateContainerForDatabase('supabase_db_ensaio-58', 'postgres');
+    assert.equal(res.valid, true);
+    assert.deepEqual(ALLOWED_POSTGRES_CONTAINERS, ['supabase_db_ensaio-58']);
+  });
+
+  test('rejeita banco postgres para qualquer outro contêiner com mensagem explicativa', () => {
+    const invalidContainers = [
+      'supabase_db_local',
+      'supabase_db_dev',
+      'outro_container',
+      'my_pg_instance',
+    ];
+    for (const cont of invalidContainers) {
+      const res = validateContainerForDatabase(cont, 'postgres');
+      assert.equal(res.valid, false, `Deveria rejeitar contêiner '${cont}' para banco postgres`);
+      assert.match(res.error, /só pode ser verificado no contêiner de ensaio autorizado/i);
+      assert.match(res.error, /supabase_db_ensaio-58/);
+    }
+  });
+
+  test('preserva permissão de contêineres válidos para bancos escala_rehearsal_<nome>', () => {
+    const containers = [
+      'supabase_db_ensaio-58',
+      'supabase_db_local',
+      'meu_container_de_teste',
+    ];
+    for (const cont of containers) {
+      const res = validateContainerForDatabase(cont, 'escala_rehearsal_024');
+      assert.equal(res.valid, true, `Deveria aceitar '${cont}' para banco escala_rehearsal_024`);
+    }
+  });
+
+  test('runPreflightCatalog retorna código 2 sem chamar executor se banco postgres for usado em contêiner não autorizado', async () => {
+    let called = false;
+    const res = await runPreflightCatalog(
+      {
+        banco: 'postgres',
+        container: 'supabase_db_local',
+        manifesto: DEFAULT_MANIFEST_PATH,
+        user: 'postgres',
+      },
+      async () => {
+        called = true;
+        return { code: 0, stdout: '', stderr: '' };
+      }
+    );
+    assert.equal(res.code, 2);
+    assert.equal(res.success, false);
+    assert.equal(called, false);
+    assert.match(res.error, /só pode ser verificado no contêiner de ensaio autorizado/i);
   });
 });
 
