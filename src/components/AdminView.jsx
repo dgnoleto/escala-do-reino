@@ -97,6 +97,12 @@ export default function AdminView({ onBack, initialTab = 'event_types' } = {}) {
     isRealEnvironment
   } = useApp();
 
+  // #101: ao abrir a Administração, busca os dados atuais no servidor. Antes, o líder mostrado vinha da carga de
+  // login e só mudava com recarga da página, mesmo que outra aba tivesse gravado outro líder.
+  React.useEffect(() => {
+    if (typeof reloadRemoteData === 'function') reloadRemoteData();
+  }, []);
+
   // Convites de Acesso local só existem na demonstração; no ambiente real o fluxo oficial é Membros → Convites.
   const visibleAdminTabs = isRealEnvironment
     ? VALID_ADMIN_TABS.filter(tab => tab !== 'invites')
