@@ -84,7 +84,7 @@ npm run dev
 ### Ferramenta Separada de Autenticação Local para Testes
 
 Historicamente, o laboratório local não contava com OAuth do Google habilitado e a tela inicial de produto ainda não possuía e-mail/senha antes do incremento de convites. Com os PRs #8 e #9, a interface de produto passou a suportar fluxo orientado de primeiro acesso por convite com definição de senha, entrada por e-mail/senha ("Já tenho conta") e botão Google. Para fins de testes e suporte ao desenvolvimento local em ambiente controlado sem alterar rotas ou botões de produto:
-- Está disponível a ferramenta separada `tools/local-auth-test.html` (com módulo `tools/local-auth-test.js`), acessível exclusivamente via navegador durante `npm run dev` em:
+- Está disponível a ferramenta separada `tools/local-auth-test.html` (com módulo `tools/local-auth-lab.js`), acessível exclusivamente via navegador durante `npm run dev` em:
   `http://127.0.0.1:3000/tools/local-auth-test.html` (ou `http://localhost:3000/tools/local-auth-test.html`).
 - **Guardas estritas:** A ferramenta exige runtime em modo DEV, página em loopback, backend Supabase em HTTP loopback na porta 54321 e chave pública configurada. Na falha de qualquer guarda, nenhuma chamada Auth é executada.
 - **Sessão real, sem concessão automática:** A ferramenta utiliza a instância centralizada de `src/lib/supabaseClient.js`, permitindo cadastrar (`signUp`) e autenticar (`signInWithPassword`) contas de teste fictícias com e-mail do domínio `@example.com` e senha digitada pelo operador. A sessão é gravada no `localStorage` compartilhado da mesma origem. A concessão do primeiro administrador e a criação da igreja permanecem exclusivas do fluxo de produto (modal e RPC atômica).

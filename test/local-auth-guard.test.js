@@ -1,6 +1,6 @@
 import { test, describe } from 'node:test';
 import assert from 'node:assert/strict';
-import { evaluateLabGuards } from '../tools/local-auth-test.js';
+import { evaluateLabGuards } from '../tools/local-auth-lab.js';
 
 describe('Guardas de Segurança da Ferramenta de Autenticação Local (Lab Guards)', () => {
   const validParams = {

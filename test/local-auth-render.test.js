@@ -4,7 +4,7 @@ import { build } from 'esbuild';
 import path from 'node:path';
 import fs from 'node:fs';
 import { pathToFileURL } from 'node:url';
-import { renderSession } from '../tools/local-auth-test.js';
+import { renderSession } from '../tools/local-auth-lab.js';
 
 // Implementação leve e fiel do DOM para ambiente de teste em Node
 function parseHtmlInto(html, parentNode, doc) {
@@ -274,7 +274,7 @@ function createTestDocument() {
   return doc;
 }
 
-describe('Regressão de Renderização Segura de Sessão (tools/local-auth-test.js)', () => {
+describe('Regressão de Renderização Segura de Sessão (tools/local-auth-lab.js)', () => {
   let doc;
   let sessionBoxEl;
   let appLaunchAreaEl;
@@ -407,7 +407,7 @@ describe('Regressão de Renderização Segura de Sessão (tools/local-auth-test.
   });
 });
 
-describe('Integração de Transporte e Ciclo getSession -> renderSession (tools/local-auth-test.js)', () => {
+describe('Integração de Transporte e Ciclo getSession -> renderSession (tools/local-auth-lab.js)', () => {
   const cacheDir = path.resolve(process.cwd(), 'node_modules', '.cache');
   if (!fs.existsSync(cacheDir)) {
     fs.mkdirSync(cacheDir, { recursive: true });
@@ -415,10 +415,10 @@ describe('Integração de Transporte e Ciclo getSession -> renderSession (tools/
   const bundlePath = path.join(cacheDir, 'local-auth-test-bundled.mjs');
 
   before(async () => {
-    // Transpila o módulo tools/local-auth-test.js substituindo apenas o cliente Supabase por transporte simulado
+    // Transpila o módulo tools/local-auth-lab.js substituindo apenas o cliente Supabase por transporte simulado
     await build({
       stdin: {
-        contents: `export * from './tools/local-auth-test.js';`,
+        contents: `export * from './tools/local-auth-lab.js';`,
         resolveDir: process.cwd(),
         loader: 'js',
       },

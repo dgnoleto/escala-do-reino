@@ -3,6 +3,10 @@ import { spawn } from 'node:child_process';
 
 const TARGET_CONTAINER = 'supabase_db_escala-convites-http-lab';
 
+// Banco de ensaio. Só é definido por --banco=escala_rehearsal_<nome>, com confirmação explícita.
+let REHEARSAL_DB = null;
+const REHEARSAL_DB_PATTERN = /^escala_rehearsal_[a-z0-9_]{1,40}$/;
+
 const PREAMBLE_HELPER = `
 create or replace function app_private.has_church_settings_access(p_church_id uuid, p_require_admin boolean)
 returns boolean language sql stable security definer set search_path = ''
@@ -24,10 +28,11 @@ $function$;
 `;
 
 async function runSql(sql) {
+  if (!REHEARSAL_DB) throw new Error('Banco de ensaio não definido: recusado.');
   return new Promise((resolve, reject) => {
     const proc = spawn('docker', [
       'exec', '-i', TARGET_CONTAINER,
-      'psql', '-U', 'postgres', '-d', 'postgres',
+      'psql', '-U', 'postgres', '-d', REHEARSAL_DB,
       '-v', 'ON_ERROR_STOP=1',
       '-P', 'pager=off',
       '-t', '-A'
@@ -61,6 +66,19 @@ function assertVerification(output, scriptName) {
 }
 
 async function main() {
+  // Guarda: exige confirmação explícita e um banco escala_rehearsal_* antes de qualquer SQL.
+  const args = process.argv.slice(2);
+  const bancoArg = (args.find(a => a.startsWith('--banco=')) || '').slice('--banco='.length);
+  if (!args.includes('--confirmar-ensaio')) {
+    console.error('Recusado: informe --confirmar-ensaio. Este script aplica e reverte SQL no banco informado.');
+    process.exit(2);
+  }
+  if (!REHEARSAL_DB_PATTERN.test(bancoArg)) {
+    console.error('Recusado: --banco deve ser escala_rehearsal_<nome> (ex.: escala_rehearsal_deploy). O banco postgres não é aceito.');
+    process.exit(2);
+  }
+  REHEARSAL_DB = bancoArg;
+
   console.log('--- Iniciando Teste de Ciclo de Vida: Deploy, Verify e Rollback (020 a 023) ---');
 
   // Setup preamble helper
