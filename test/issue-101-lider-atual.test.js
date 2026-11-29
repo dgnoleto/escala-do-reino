@@ -196,4 +196,39 @@ describe('Issue #101 — líder atual desatualizado na Designação da Liturgia'
     assert.equal(assignCalls[0].p_expected_version, 2);
     assert.doesNotMatch(JSON.stringify(renderer.toJSON()), /mudou para/i);
   });
+  test('(xiii) Abrir a Administração busca o líder atual no servidor quando outra aba gravou antes', async () => {
+    const state = { leader: OLD_LEADER_ID, version: 1 };
+    const assignCalls = [];
+    const captured = {};
+    const client = makeClient(state, assignCalls);
+    let renderer;
+    // O app carrega o evento com o líder antigo, antes de o administrador abrir a Administração
+    await act(async () => {
+      renderer = TestRenderer.create(React.createElement(AppProvider, {
+        initialUserId: 'marcos',
+        churchId: CHURCH_ID,
+        supabaseClient: client,
+        allowMemoryFallback: false,
+      }, React.createElement(function Consumer() { captured.appCtx = useApp(); return null; })));
+    });
+
+    // Outra aba grava outro líder; a Administração é aberta depois
+    state.leader = NEW_LEADER_ID;
+    state.version = 2;
+    await act(async () => {
+      renderer.update(React.createElement(AppProvider, {
+        initialUserId: 'marcos',
+        churchId: CHURCH_ID,
+        supabaseClient: client,
+        allowMemoryFallback: false,
+      }, React.createElement(React.Fragment, null,
+        React.createElement(function Consumer() { captured.appCtx = useApp(); return null; }),
+        React.createElement(AdminView, { initialTab: 'liturgy' })
+      )));
+    });
+
+    const select = renderer.root.findByProps({ id: 'select-admin-liturgy-leader' });
+    assert.equal(select.props.value, NEW_LEADER_ID, 'Ao abrir a Administração, o seletor deve mostrar o líder atual do servidor');
+    assert.equal(assignCalls.length, 0, 'Abrir a tela não grava nada');
+  });
 });
