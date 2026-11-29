@@ -266,6 +266,62 @@ export function parseCatalogOutput(rawText) {
   return { success: true, records };
 }
 
+export function validateCatalogOutputCategories(records) {
+  if (!Array.isArray(records) || records.length === 0) {
+    return {
+      valid: false,
+      code: 1,
+      error: 'Divergência de catálogo: nenhum registro de categoria retornado pelo catálogo.',
+    };
+  }
+
+  const seen = new Set();
+  const present = [];
+
+  for (const item of records) {
+    const cat = item.category;
+    if (seen.has(cat)) {
+      return {
+        valid: false,
+        code: 2,
+        error: `Saída malformada: categoria duplicada '${cat}' detectada na saída do catálogo.`,
+      };
+    }
+    seen.add(cat);
+    present.push(cat);
+  }
+
+  const extra = present.filter(c => !MANDATORY_CATEGORIES.includes(c));
+  if (extra.length > 0) {
+    return {
+      valid: false,
+      code: 1,
+      error: `Divergência de catálogo: categoria(s) extra(s) não autorizada(s) encontrada(s) no banco: ${extra.join(', ')}.`,
+      diffs: extra.map(c => `Categoria extra presente no banco-alvo: '${c}'.`),
+    };
+  }
+
+  const missing = MANDATORY_CATEGORIES.filter(c => !seen.has(c));
+  if (missing.length > 0) {
+    return {
+      valid: false,
+      code: 1,
+      error: `Divergência de catálogo: categoria(s) obrigatória(s) ausente(s) no banco: ${missing.join(', ')}.`,
+      diffs: missing.map(c => `Categoria obrigatória ausente no banco-alvo: '${c}'.`),
+    };
+  }
+
+  if (records.length !== MANDATORY_CATEGORIES.length) {
+    return {
+      valid: false,
+      code: 1,
+      error: `Divergência de catálogo: esperado exatamente ${MANDATORY_CATEGORIES.length} categorias, obtidas ${records.length}.`,
+    };
+  }
+
+  return { valid: true };
+}
+
 export function compareCatalog(expectedAggregates, actualAggregates) {
   const expectedMap = new Map();
   for (const item of expectedAggregates || []) {
@@ -506,6 +562,16 @@ export async function runPreflightCatalog(options, execFn = null) {
   }
   const actualAggregates = parseResult.records;
 
+  const categoryValidation = validateCatalogOutputCategories(actualAggregates);
+  if (!categoryValidation.valid) {
+    return {
+      code: categoryValidation.code,
+      success: false,
+      error: categoryValidation.error,
+      divergences: categoryValidation.diffs || [],
+    };
+  }
+
   const comparison = compareCatalog(expectedAggregates, actualAggregates);
 
   return {
@@ -555,6 +621,18 @@ async function main() {
   if (result.code === 2) {
     console.error(`\n[ERRO OPERACIONAL] ${result.error}`);
     process.exit(2);
+  }
+
+  if (!result.comparison) {
+    console.log('\n--- RESULTADOS POR CATEGORIA ---');
+    console.log(`  [DIVERGÊNCIA] ${result.error}`);
+    for (const diff of (result.divergences || [])) {
+      console.log(`       - ${diff}`);
+    }
+    console.log('\n----------------------------------------');
+    console.log(`STATUS: RECUSADO: Divergência no conjunto de categorias do catálogo. Instalação de SQL futuro proibida.`);
+    console.log('----------------------------------------');
+    process.exit(1);
   }
 
   console.log('\n--- RESULTADOS POR CATEGORIA ---');

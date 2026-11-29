@@ -28,6 +28,7 @@ import {
   validateUser,
   validateManifestData,
   parseCatalogOutput,
+  validateCatalogOutputCategories,
   compareCatalog,
   buildPsqlArgs,
   runPreflightCatalog,
@@ -291,6 +292,67 @@ table_acl|26|c6738a31abbcf941146f45b9855114d7
     const res = parseCatalogOutput(badHash);
     assert.equal(res.success, false);
     assert.match(res.error, /Hash MD5 inválido/i);
+  });
+});
+
+describe('Validação Estrita do Conjunto de Categorias da Saída do Catálogo (Achado 1)', () => {
+  const validRecords = [
+    { category: 'constraints', count: 26, hash: '34ea855ae3b5e80f2a6f7f5dfb917d0a' },
+    { category: 'function_acl', count: 2, hash: '8c7fed22a6187006abfc4eab690a4b1f' },
+    { category: 'indexes', count: 26, hash: 'd534f9ba4bd656c0e975a86823038b97' },
+    { category: 'table_acl', count: 26, hash: 'c6738a31abbcf941146f45b9855114d7' },
+  ];
+
+  test('aprova conjunto que contém exatamente as 4 categorias obrigatórias', () => {
+    const res = validateCatalogOutputCategories(validRecords);
+    assert.equal(res.valid, true);
+  });
+
+  test('rejeita saída vazia ou não array com código 1 (divergência de catálogo)', () => {
+    const resEmpty = validateCatalogOutputCategories([]);
+    assert.equal(resEmpty.valid, false);
+    assert.equal(resEmpty.code, 1);
+    assert.match(resEmpty.error, /nenhum registro de categoria/i);
+
+    const resNull = validateCatalogOutputCategories(null);
+    assert.equal(resNull.valid, false);
+    assert.equal(resNull.code, 1);
+  });
+
+  test('rejeita categoria extra com código 1 (divergência de catálogo)', () => {
+    const withExtra = [
+      ...validRecords,
+      { category: 'sequences', count: 5, hash: '0123456789abcdef0123456789abcdef' },
+    ];
+    const res = validateCatalogOutputCategories(withExtra);
+    assert.equal(res.valid, false);
+    assert.equal(res.code, 1);
+    assert.match(res.error, /categoria\(s\) extra\(s\) não autorizada\(s\)/i);
+    assert.ok(Array.isArray(res.diffs));
+    assert.equal(res.diffs.length, 1);
+    assert.match(res.diffs[0], /sequences/);
+  });
+
+  test('rejeita categoria obrigatória ausente com código 1 (divergência de catálogo)', () => {
+    const missingOne = validRecords.filter(r => r.category !== 'function_acl');
+    const res = validateCatalogOutputCategories(missingOne);
+    assert.equal(res.valid, false);
+    assert.equal(res.code, 1);
+    assert.match(res.error, /categoria\(s\) obrigatória\(s\) ausente\(s\)/i);
+    assert.ok(Array.isArray(res.diffs));
+    assert.equal(res.diffs.length, 1);
+    assert.match(res.diffs[0], /function_acl/);
+  });
+
+  test('rejeita categoria duplicada na lista com código 2 (erro de formato)', () => {
+    const withDuplicate = [
+      ...validRecords,
+      { category: 'constraints', count: 26, hash: '34ea855ae3b5e80f2a6f7f5dfb917d0a' },
+    ];
+    const res = validateCatalogOutputCategories(withDuplicate);
+    assert.equal(res.valid, false);
+    assert.equal(res.code, 2);
+    assert.match(res.error, /categoria duplicada/i);
   });
 });
 
@@ -718,6 +780,58 @@ table_acl|26|c6738a31abbcf941146f45b9855114d7`;
     );
     assert.equal(resDup.code, 2);
     assert.match(resDup.error, /Categoria duplicada/i);
+  });
+
+  test('retorna código 1 se a saída contiver categorias extras ou faltantes (Achado 1)', async () => {
+    // Categoria extra na saída
+    const resExtra = await runPreflightCatalog(
+      {
+        banco: 'postgres',
+        container: 'supabase_db_ensaio-58',
+        manifesto: DEFAULT_MANIFEST_PATH,
+        user: 'postgres',
+      },
+      async () => ({
+        code: 0,
+        stdout: [
+          'constraints|26|34ea855ae3b5e80f2a6f7f5dfb917d0a',
+          'function_acl|2|8c7fed22a6187006abfc4eab690a4b1f',
+          'indexes|26|d534f9ba4bd656c0e975a86823038b97',
+          'sequences|5|0123456789abcdef0123456789abcdef',
+          'table_acl|26|c6738a31abbcf941146f45b9855114d7',
+        ].join('\n'),
+        stderr: '',
+      })
+    );
+    assert.equal(resExtra.code, 1);
+    assert.equal(resExtra.success, false);
+    assert.match(resExtra.error, /categoria\(s\) extra\(s\) não autorizada\(s\)/i);
+    assert.ok(Array.isArray(resExtra.divergences));
+    assert.equal(resExtra.divergences.length, 1);
+
+    // Categoria faltante na saída
+    const resMissing = await runPreflightCatalog(
+      {
+        banco: 'postgres',
+        container: 'supabase_db_ensaio-58',
+        manifesto: DEFAULT_MANIFEST_PATH,
+        user: 'postgres',
+      },
+      async () => ({
+        code: 0,
+        stdout: [
+          'constraints|26|34ea855ae3b5e80f2a6f7f5dfb917d0a',
+          'indexes|26|d534f9ba4bd656c0e975a86823038b97',
+          'table_acl|26|c6738a31abbcf941146f45b9855114d7',
+        ].join('\n'),
+        stderr: '',
+      })
+    );
+    assert.equal(resMissing.code, 1);
+    assert.equal(resMissing.success, false);
+    assert.match(resMissing.error, /categoria\(s\) obrigatória\(s\) ausente\(s\)/i);
+    assert.ok(Array.isArray(resMissing.divergences));
+    assert.equal(resMissing.divergences.length, 1);
   });
 });
 
