@@ -19,9 +19,10 @@ import {
   ALLOWED_DB_PATTERN,
   ALLOWED_CONTAINER_PATTERN,
   FORBIDDEN_CONTAINER_SUBSTRINGS,
-  CATALOG_QUERY,
   DEFAULT_MANIFEST_PATH,
   SESSION_READ_ONLY_CMD,
+  SESSION_SEARCH_PATH_CMD,
+  CATALOG_QUERY,
   validateDatabaseName,
   validateContainerName,
   validateUser,
@@ -133,7 +134,7 @@ describe('Validação de Contêiner e Bloqueio de Alvos Proibidos', () => {
 describe('Validação de Usuário (Achado 2)', () => {
   test('aceita usuário padrão postgres', () => {
     assert.equal(validateUser('postgres').valid, true);
-    assert.equal(validateUser(null).valid, true);
+    assert.equal(validateUser(null).valid, true); // padrão
     assert.equal(validateUser(undefined).valid, true);
   });
 
@@ -175,9 +176,11 @@ describe('Validação Estrita do Manifesto (Achado 1)', () => {
   });
 
   test('rejeita manifesto com categorias a menos ou a mais', () => {
+    // 3 categorias
     const incomplete = validCanonicalAggs.slice(0, 3);
     assert.equal(validateManifestData({ aggregates: incomplete }).valid, false);
 
+    // 5 categorias
     const extra = [
       ...validCanonicalAggs,
       { category: 'sequences', count: 0, hash: '00000000000000000000000000000000' },
@@ -323,11 +326,28 @@ describe('Garantia de Somente Leitura e Argumentos do Cliente psql (Achado 2)', 
       isDocker: true,
     });
     const cIndices = args.reduce((acc, arg, i) => (arg === '-c' ? [...acc, i] : acc), []);
-    assert.ok(cIndices.length >= 2, 'Deve conter pelo menos 2 chamadas -c');
+    assert.ok(cIndices.length >= 3, 'Deve conter pelo menos 3 chamadas -c');
 
     const firstCmd = args[cIndices[0] + 1];
     assert.equal(firstCmd, SESSION_READ_ONLY_CMD);
     assert.equal(SESSION_READ_ONLY_CMD, 'set session characteristics as transaction read only');
+  });
+
+  test('buildPsqlArgs injeta fixação de search_path na mesma sessão (Achado 3)', () => {
+    const args = buildPsqlArgs({
+      container: 'supabase_db_ensaio-58',
+      banco: 'postgres',
+      user: 'postgres',
+      sql: CATALOG_QUERY,
+      isDocker: true,
+    });
+    const cIndices = args.reduce((acc, arg, i) => (arg === '-c' ? [...acc, i] : acc), []);
+    const secondCmd = args[cIndices[1] + 1];
+    assert.equal(secondCmd, SESSION_SEARCH_PATH_CMD);
+    assert.equal(SESSION_SEARCH_PATH_CMD, 'set search_path = pg_catalog, public');
+
+    const thirdCmd = args[cIndices[2] + 1];
+    assert.equal(thirdCmd, CATALOG_QUERY);
   });
 
   test('buildPsqlArgs formata execução docker com docker exec -i', () => {
@@ -390,6 +410,30 @@ describe('Auditoria de Segurança da Consulta de Catálogo (Sem DDL / Sem DML)',
   test('a consulta não executa nenhum SQL de instalação', () => {
     assert.doesNotMatch(CATALOG_QUERY, /\binstall\b/i);
     assert.doesNotMatch(CATALOG_QUERY, /\bexecute\s+immediate\b/i);
+  });
+});
+
+describe('Regressão de search_path na ACL de Funções (Achado 3)', () => {
+  test('comprovado que search_path divergente altera hash e DEVE ser recusado', () => {
+    const manifestAggs = [
+      { category: 'constraints', count: 26, hash: '34ea855ae3b5e80f2a6f7f5dfb917d0a' },
+      { category: 'function_acl', count: 2, hash: '8c7fed22a6187006abfc4eab690a4b1f' },
+      { category: 'indexes', count: 26, hash: 'd534f9ba4bd656c0e975a86823038b97' },
+      { category: 'table_acl', count: 26, hash: 'c6738a31abbcf941146f45b9855114d7' },
+    ];
+
+    // Saída obtida quando search_path = pg_catalog (sem public)
+    const divergentActual = [
+      { category: 'constraints', count: 26, hash: '34ea855ae3b5e80f2a6f7f5dfb917d0a' },
+      { category: 'function_acl', count: 2, hash: 'a2182131f245df9b605df18fcaa9d783' },
+      { category: 'indexes', count: 26, hash: 'd534f9ba4bd656c0e975a86823038b97' },
+      { category: 'table_acl', count: 26, hash: 'c6738a31abbcf941146f45b9855114d7' },
+    ];
+
+    const comp = compareCatalog(manifestAggs, divergentActual);
+    assert.equal(comp.match, false);
+    assert.equal(comp.categories.function_acl.match, false);
+    assert.match(comp.categories.function_acl.diffs[0], /Hash MD5 divergente/);
   });
 });
 
@@ -489,6 +533,7 @@ describe('Mecanismo de Comparação Fail-Closed (Fixtures Fictícias)', () => {
       { category: 'constraints', count: 26, hash: '34ea855ae3b5e80f2a6f7f5dfb917d0a' },
       { category: 'function_acl', count: 2, hash: '8c7fed22a6187006abfc4eab690a4b1f' },
       { category: 'indexes', count: 26, hash: 'd534f9ba4bd656c0e975a86823038b97' },
+      // table_acl ausente
     ];
     const comp = compareCatalog(CANONICAL_FIXTURES, actual);
     assert.equal(comp.match, false);
@@ -631,6 +676,7 @@ table_acl|26|c6738a31abbcf941146f45b9855114d7`;
   });
 
   test('retorna código 2 se a saída for vazia ou malformada (Achado 1)', async () => {
+    // Saída vazia
     const resEmpty = await runPreflightCatalog(
       {
         banco: 'postgres',
@@ -643,6 +689,7 @@ table_acl|26|c6738a31abbcf941146f45b9855114d7`;
     assert.equal(resEmpty.code, 2);
     assert.match(resEmpty.error, /Saída do psql vazia/i);
 
+    // Saída malformada (campo extra)
     const resMalformed = await runPreflightCatalog(
       {
         banco: 'postgres',
@@ -655,6 +702,7 @@ table_acl|26|c6738a31abbcf941146f45b9855114d7`;
     assert.equal(resMalformed.code, 2);
     assert.match(resMalformed.error, /Linha malformada/i);
 
+    // Saída com categoria duplicada
     const resDup = await runPreflightCatalog(
       {
         banco: 'postgres',

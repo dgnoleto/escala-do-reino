@@ -7,14 +7,16 @@
  *
  * Regras Operacionais e de Governança (AGENTS.md):
  * 1. Opera em modo fail-closed: recusa instalação futura se o catálogo divergir do manifesto.
- * 2. Somente leitura: executa exclusivamente uma consulta SELECT sobre pg_catalog / information_schema.
- *    Sem SET de estado, sem DDL e sem DML.
+ * 2. Somente leitura estrita no cliente: executa psql com -X (sem .psqlrc), -q (quiet),
+ *    e impõe 'set session characteristics as transaction read only' e
+ *    'set search_path = pg_catalog, public' na mesma sessão antes da consulta.
  * 3. Validação estrita do manifesto e da saída: exige exatamente as 4 categorias obrigatórias
  *    (constraints, function_acl, indexes, table_acl), recusando manifesto vazio,
- *    saída vazia, campos extras, inteiros com sufixo ou categorias duplicadas (Achado 1).
+ *    saída vazia, campos extras, inteiros com sufixo ou categorias duplicadas.
  * 4. Validação estrita do banco-alvo (--banco): aceita apenas escala_rehearsal_[a-z0-9_]{1,40} ou postgres.
- * 5. Bloqueio fail-safe contra alvos de produção/piloto remotos.
- * 6. Não executa nenhum SQL de instalação.
+ * 5. Usuário restrito: fixado estritamente em 'postgres'.
+ * 6. Bloqueio fail-safe contra alvos de produção/piloto remotos.
+ * 7. Não executa nenhum SQL de instalação.
  */
 
 import fs from 'node:fs';
@@ -44,6 +46,7 @@ export const FORBIDDEN_CONTAINER_SUBSTRINGS = [
 export const DEFAULT_MANIFEST_PATH = 'docs/sql/preflight/manifest-catalogo.json';
 
 export const SESSION_READ_ONLY_CMD = 'set session characteristics as transaction read only';
+export const SESSION_SEARCH_PATH_CMD = 'set search_path = pg_catalog, public';
 
 export const CATALOG_QUERY = `select cat, count(*) n, md5(string_agg(k||h, ';' order by k)) agg from (select 'table_acl' cat, n.nspname||'.'||c.relname k, md5(coalesce(c.relacl::text,'')) h from pg_class c join pg_namespace n on n.oid=c.relnamespace where n.nspname in ('app_private','public') and c.relkind='r' union all select 'indexes', n.nspname||'.'||c.relname, md5(coalesce(string_agg(pg_get_indexdef(i.indexrelid), ' | ' order by pg_get_indexdef(i.indexrelid)),'')) from pg_class c join pg_namespace n on n.oid=c.relnamespace left join pg_index i on i.indrelid=c.oid where n.nspname in ('app_private','public') and c.relkind='r' group by n.nspname, c.relname union all select 'constraints', n.nspname||'.'||c.relname, md5(coalesce(string_agg(pg_get_constraintdef(k.oid), ' | ' order by pg_get_constraintdef(k.oid)),'')) from pg_class c join pg_namespace n on n.oid=c.relnamespace left join pg_constraint k on k.conrelid=c.oid where n.nspname in ('app_private','public') and c.relkind='r' group by n.nspname, c.relname union all select 'sequences', s.schemaname, md5(coalesce(string_agg(s.sequencename||s.data_type::text||s.start_value::text||s.increment_by::text||s.min_value::text||s.max_value::text||s.cache_size::text||(s.cycle)::text, '|' order by s.sequencename),'')) from pg_sequences s where s.schemaname in ('app_private','public') group by s.schemaname union all select 'function_acl', n.nspname, md5(coalesce(string_agg(p.oid::regprocedure::text||coalesce(p.proacl::text,''), '|' order by p.oid::regprocedure::text),'')) from pg_proc p join pg_namespace n on n.oid=p.pronamespace where n.nspname in ('app_private','public') group by n.nspname) x group by cat order by cat;`;
 
@@ -133,6 +136,7 @@ export function validateManifestData(manifestData) {
       };
     }
 
+    // Recusa campos excedentes
     const itemKeys = Object.keys(item);
     for (const key of itemKeys) {
       if (!allowedKeys.has(key)) {
@@ -175,6 +179,7 @@ export function validateManifestData(manifestData) {
     }
   }
 
+  // Confirma que todas as 4 obrigatórias estão presentes
   for (const mandatory of MANDATORY_CATEGORIES) {
     if (!seenCategories.has(mandatory)) {
       return {
@@ -238,6 +243,7 @@ export function parseCatalogOutput(rawText) {
     }
     seenCategories.add(category);
 
+    // Validação estrita de inteiro sem sufixos (ex: rejeita '26abc' ou '26.0')
     if (!/^\d+$/.test(countStr)) {
       return {
         success: false,
@@ -246,6 +252,7 @@ export function parseCatalogOutput(rawText) {
     }
     const count = Number.parseInt(countStr, 10);
 
+    // Validação estrita de hash MD5 de 32 chars
     if (!/^[0-9a-f]{32}$/i.test(hash)) {
       return {
         success: false,
@@ -270,6 +277,7 @@ export function compareCatalog(expectedAggregates, actualAggregates) {
     actualMap.set(item.category, { count: item.count, hash: item.hash });
   }
 
+  // Verifica obrigatoriedade das 4 categorias
   let allMatch = true;
   const categoriesResult = {};
   const divergenceList = [];
@@ -370,6 +378,7 @@ export function buildPsqlArgs({ container, banco, user, sql, isDocker = true }) 
     '-A', // Desalinhado
     '-F', '|', // Separador por pipe
     '-c', SESSION_READ_ONLY_CMD, // Impõe transação somente leitura no início da sessão
+    '-c', SESSION_SEARCH_PATH_CMD, // Fixa contexto de serialização de regprocedure
     '-c', sql,
   ];
 
@@ -517,6 +526,7 @@ Parâmetros:
   --banco=<nome>         Obrigatório. Nome do banco-alvo. Deve ser escala_rehearsal_<nome> ou 'postgres'.
   --container=<nome>     Nome do contêiner Docker (padrão: supabase_db_ensaio-58).
   --manifesto=<caminho>  Caminho do manifesto de catálogo (padrão: docs/sql/preflight/manifest-catalogo.json).
+  --user=<usuario>       Usuário do PostgreSQL (restrito estritamente a 'postgres').
   --help, -h             Exibe esta mensagem de ajuda.
 
 Códigos de saída:
@@ -536,8 +546,9 @@ async function main() {
   console.log('--- PREFLIGHT DE CATÁLOGO (ISSUE #58) ---');
   console.log(`Banco-alvo:   ${options.banco || '(não informado)'}`);
   console.log(`Contêiner:    ${options.container}`);
+  console.log(`Usuário:      ${options.user || 'postgres'}`);
   console.log(`Manifesto:    ${options.manifesto}`);
-  console.log('Executando consulta estrita de catálogo (somente leitura SELECT)...');
+  console.log('Executando consulta estrita de catálogo (somente leitura -X, transaction_read_only, search_path fixado)...');
 
   const result = await runPreflightCatalog(options);
 

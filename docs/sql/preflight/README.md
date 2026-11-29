@@ -10,7 +10,9 @@ A ferramenta opera em modelo **fail-closed**: qualquer divergência de contagem 
 
 ## 2. Manifesto de Catálogo (`docs/sql/preflight/manifest-catalogo.json`)
 
-O manifesto registra o baseline canônico extraído do banco de ensaio `ensaio-58` (PostgreSQL 17, migrações 001–022, 024, 025 e 026 aplicadas):
+O manifesto registra o baseline canônico extraído do banco de ensaio `ensaio-58` (PostgreSQL 17, migrações 001–022, 024, 025 e 026 aplicadas).
+
+A validação exige **estritamente as quatro categorias obrigatórias**, sem categorias extras, sem faltas e sem duplicidades:
 
 | Categoria | Contagem ($n$) | Hash MD5 do Agregado (`agg`) |
 |---|---|---|
@@ -21,11 +23,24 @@ O manifesto registra o baseline canônico extraído do banco de ensaio `ensaio-5
 
 *Nota: Em sequências (`sequences`), ambos os esquemas (`app_private` e `public`) contêm 0 registros, não compondo linha no agrupamento final.*
 
+### Validação Estrita do Manifesto
+- O manifesto deve conter exatamente as 4 categorias obrigatórias em `aggregates`.
+- Manifestos vazios, com categorias duplicadas, com campos excedentes em itens ou com tipos inválidos são recusados antes de qualquer consulta, com **código 2**.
+
 ---
 
-## 3. Consulta de Catálogo (Somente Leitura)
+## 3. Garantias do Executor e Consulta de Catálogo
 
-A ferramenta executa exclusivamente uma única consulta `SELECT` sobre os metadados do PostgreSQL (`pg_class`, `pg_namespace`, `pg_index`, `pg_constraint`, `pg_sequences`, `pg_proc`), sem qualquer comando `SET`, DDL ou DML:
+### 3.1 Proteções de Execução no Cliente (`psql`)
+O executor de catálogo impõe proteções ativas contra interferências de ambiente:
+1. **`-X`**: Ignora `.psqlrc` do sistema ou usuário, garantindo execução hermética.
+2. **`-q`**: Execução silenciosa (quiet), eliminando ecos de comandos de configuração de sessão.
+3. **Sessão Somente Leitura**: Executa explicitamente `set session characteristics as transaction read only` na abertura da sessão, antes da consulta de catálogo, assegurando que o motor do PostgreSQL recuse qualquer mutação de estado.
+4. **Contexto de Serialização Fixado (`search_path`)**: Executa explicitamente `set search_path = pg_catalog, public` antes da consulta. Isso fixa o contexto de serialização do cast `regprocedure::text` em `pg_proc`, impedindo variações de hash decorrentes de divergências de visibilidade entre sessões.
+5. **Usuário Restrito**: Acesso permitido exclusivamente ao usuário `postgres`.
+
+### 3.2 Consulta de Catálogo (Somente Leitura)
+A ferramenta executa exclusivamente uma única consulta `SELECT` sobre os metadados do PostgreSQL (`pg_class`, `pg_namespace`, `pg_index`, `pg_constraint`, `pg_sequences`, `pg_proc`), sem qualquer comando DDL ou DML:
 
 ```sql
 select cat, count(*) n, md5(string_agg(k||h, ';' order by k)) agg from (
@@ -72,9 +87,9 @@ Para garantir segurança operacional e prevenir conexões acidentais a alvos ind
 
 ## 5. Códigos de Saída (Fail-Closed)
 
-- **`0`**: Sucesso. Todas as categorias presentes no manifesto coincidem perfeitamente em contagem e hash.
-- **`1`**: Divergência de catálogo detectada (contagem divergente, hash divergente ou categoria faltante/extra). Instalações de SQL subsequentes devem ser abortadas.
-- **`2`**: Erro de validação de argumentos, banco não autorizado, falha de parsing do manifesto ou erro na execução do comando.
+- **`0`**: Sucesso. O catálogo do banco-alvo coincide integralmente com as quatro categorias obrigatórias do manifesto canônico (em contagem e hash).
+- **`1`**: Divergência de catálogo detectada (contagem divergente, hash divergente ou categoria obrigatória faltante/extra). Instalações de SQL subsequentes devem ser abortadas.
+- **`2`**: Erro operacional, parâmetro não autorizado, manifesto vazio/inválido, saída malformada ou falha na execução do processo psql.
 
 ---
 
