@@ -29,6 +29,8 @@ export const MANDATORY_CATEGORIES = Object.freeze([
   'table_acl',
 ]);
 
+export const ALLOWED_USERS = Object.freeze(['postgres']);
+
 export const ALLOWED_DB_PATTERN = /^(escala_rehearsal_[a-z0-9_]{1,40}|postgres)$/;
 export const ALLOWED_CONTAINER_PATTERN = /^[a-zA-Z0-9_\-\.]{1,63}$/;
 
@@ -40,6 +42,8 @@ export const FORBIDDEN_CONTAINER_SUBSTRINGS = [
 ];
 
 export const DEFAULT_MANIFEST_PATH = 'docs/sql/preflight/manifest-catalogo.json';
+
+export const SESSION_READ_ONLY_CMD = 'set session characteristics as transaction read only';
 
 export const CATALOG_QUERY = `select cat, count(*) n, md5(string_agg(k||h, ';' order by k)) agg from (select 'table_acl' cat, n.nspname||'.'||c.relname k, md5(coalesce(c.relacl::text,'')) h from pg_class c join pg_namespace n on n.oid=c.relnamespace where n.nspname in ('app_private','public') and c.relkind='r' union all select 'indexes', n.nspname||'.'||c.relname, md5(coalesce(string_agg(pg_get_indexdef(i.indexrelid), ' | ' order by pg_get_indexdef(i.indexrelid)),'')) from pg_class c join pg_namespace n on n.oid=c.relnamespace left join pg_index i on i.indrelid=c.oid where n.nspname in ('app_private','public') and c.relkind='r' group by n.nspname, c.relname union all select 'constraints', n.nspname||'.'||c.relname, md5(coalesce(string_agg(pg_get_constraintdef(k.oid), ' | ' order by pg_get_constraintdef(k.oid)),'')) from pg_class c join pg_namespace n on n.oid=c.relnamespace left join pg_constraint k on k.conrelid=c.oid where n.nspname in ('app_private','public') and c.relkind='r' group by n.nspname, c.relname union all select 'sequences', s.schemaname, md5(coalesce(string_agg(s.sequencename||s.data_type::text||s.start_value::text||s.increment_by::text||s.min_value::text||s.max_value::text||s.cache_size::text||(s.cycle)::text, '|' order by s.sequencename),'')) from pg_sequences s where s.schemaname in ('app_private','public') group by s.schemaname union all select 'function_acl', n.nspname, md5(coalesce(string_agg(p.oid::regprocedure::text||coalesce(p.proacl::text,''), '|' order by p.oid::regprocedure::text),'')) from pg_proc p join pg_namespace n on n.oid=p.pronamespace where n.nspname in ('app_private','public') group by n.nspname) x group by cat order by cat;`;
 
@@ -81,6 +85,17 @@ export function validateContainerName(container) {
     }
   }
   return { valid: true, value: trimmed };
+}
+
+export function validateUser(user) {
+  const targetUser = user || 'postgres';
+  if (!ALLOWED_USERS.includes(targetUser)) {
+    return {
+      valid: false,
+      error: `Usuário '${targetUser}' não autorizado. Usuários permitidos: ${ALLOWED_USERS.join(', ')}.`,
+    };
+  }
+  return { valid: true, value: targetUser };
 }
 
 export function validateManifestData(manifestData) {
@@ -342,32 +357,32 @@ export function parseCliArgs(argv) {
   return options;
 }
 
+export function buildPsqlArgs({ container, banco, user, sql, isDocker = true }) {
+  const psqlBaseArgs = [
+    'psql',
+    '-X', // Ignora .psqlrc (garantia contra configurações externas)
+    '-q', // Modo quiet (silencia respostas de SET)
+    '-U', user,
+    '-d', banco,
+    '-v', 'ON_ERROR_STOP=1',
+    '-P', 'pager=off',
+    '-t', // Tuplas apenas
+    '-A', // Desalinhado
+    '-F', '|', // Separador por pipe
+    '-c', SESSION_READ_ONLY_CMD, // Impõe transação somente leitura no início da sessão
+    '-c', sql,
+  ];
+
+  if (isDocker) {
+    return ['exec', '-i', container, ...psqlBaseArgs];
+  }
+  return psqlBaseArgs;
+}
+
 export async function executeQueryInDocker(container, banco, user, sql) {
+  const spawnArgs = buildPsqlArgs({ container, banco, user, sql, isDocker: true });
   return new Promise((resolve, reject) => {
-    const proc = spawn(
-      'docker',
-      [
-        'exec',
-        '-i',
-        container,
-        'psql',
-        '-U',
-        user,
-        '-d',
-        banco,
-        '-v',
-        'ON_ERROR_STOP=1',
-        '-P',
-        'pager=off',
-        '-t',
-        '-A',
-        '-F',
-        '|',
-        '-c',
-        sql,
-      ],
-      { stdio: ['pipe', 'pipe', 'pipe'] }
-    );
+    const proc = spawn('docker', spawnArgs, { stdio: ['pipe', 'pipe', 'pipe'] });
 
     let stdout = '';
     let stderr = '';
@@ -410,6 +425,16 @@ export async function runPreflightCatalog(options, execFn = null) {
   }
   const container = contVal.value;
 
+  const userVal = validateUser(options.user);
+  if (!userVal.valid) {
+    return {
+      code: 2,
+      success: false,
+      error: userVal.error,
+    };
+  }
+  const user = userVal.value;
+
   const manifestPath = path.resolve(process.cwd(), options.manifesto);
   if (!fs.existsSync(manifestPath)) {
     return {
@@ -441,7 +466,7 @@ export async function runPreflightCatalog(options, execFn = null) {
   }
   const expectedAggregates = manifestValidation.value;
 
-  const queryExecutor = execFn || (async () => executeQueryInDocker(container, banco, options.user || 'postgres', CATALOG_QUERY));
+  const queryExecutor = execFn || (async () => executeQueryInDocker(container, banco, user, CATALOG_QUERY));
 
   let queryResult;
   try {

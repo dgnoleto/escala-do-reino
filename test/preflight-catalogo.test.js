@@ -15,16 +15,20 @@ import fs from 'node:fs';
 import path from 'node:path';
 import {
   MANDATORY_CATEGORIES,
+  ALLOWED_USERS,
   ALLOWED_DB_PATTERN,
   ALLOWED_CONTAINER_PATTERN,
   FORBIDDEN_CONTAINER_SUBSTRINGS,
   CATALOG_QUERY,
   DEFAULT_MANIFEST_PATH,
+  SESSION_READ_ONLY_CMD,
   validateDatabaseName,
   validateContainerName,
+  validateUser,
   validateManifestData,
   parseCatalogOutput,
   compareCatalog,
+  buildPsqlArgs,
   runPreflightCatalog,
   parseCliArgs,
 } from '../tools/preflight-catalogo.js';
@@ -123,6 +127,23 @@ describe('Validação de Contêiner e Bloqueio de Alvos Proibidos', () => {
   test('rejeita caracteres perigosos no nome de contêiner', () => {
     assert.equal(validateContainerName('container; rm -rf /').valid, false);
     assert.equal(validateContainerName('cont&echo 1').valid, false);
+  });
+});
+
+describe('Validação de Usuário (Achado 2)', () => {
+  test('aceita usuário padrão postgres', () => {
+    assert.equal(validateUser('postgres').valid, true);
+    assert.equal(validateUser(null).valid, true);
+    assert.equal(validateUser(undefined).valid, true);
+  });
+
+  test('recusa usuários não autorizados fora da lista fechada', () => {
+    const unauthorized = ['root', 'admin', 'supabase_admin', 'usuario_aleatorio', 'postgres; drop'];
+    for (const u of unauthorized) {
+      const res = validateUser(u);
+      assert.equal(res.valid, false);
+      assert.match(res.error, /não autorizado/i);
+    }
   });
 });
 
@@ -267,6 +288,60 @@ table_acl|26|c6738a31abbcf941146f45b9855114d7
     const res = parseCatalogOutput(badHash);
     assert.equal(res.success, false);
     assert.match(res.error, /Hash MD5 inválido/i);
+  });
+});
+
+describe('Garantia de Somente Leitura e Argumentos do Cliente psql (Achado 2)', () => {
+  test('buildPsqlArgs inclui -X para desabilitar .psqlrc', () => {
+    const args = buildPsqlArgs({
+      container: 'supabase_db_ensaio-58',
+      banco: 'postgres',
+      user: 'postgres',
+      sql: CATALOG_QUERY,
+      isDocker: true,
+    });
+    assert.ok(args.includes('-X'), "Deve conter a flag '-X' para ignorar .psqlrc");
+  });
+
+  test('buildPsqlArgs inclui -q para modo silencioso', () => {
+    const args = buildPsqlArgs({
+      container: 'supabase_db_ensaio-58',
+      banco: 'postgres',
+      user: 'postgres',
+      sql: CATALOG_QUERY,
+      isDocker: true,
+    });
+    assert.ok(args.includes('-q'), "Deve conter a flag '-q' para silenciar respostas de SET");
+  });
+
+  test('buildPsqlArgs injeta transação somente leitura no início da sessão', () => {
+    const args = buildPsqlArgs({
+      container: 'supabase_db_ensaio-58',
+      banco: 'postgres',
+      user: 'postgres',
+      sql: CATALOG_QUERY,
+      isDocker: true,
+    });
+    const cIndices = args.reduce((acc, arg, i) => (arg === '-c' ? [...acc, i] : acc), []);
+    assert.ok(cIndices.length >= 2, 'Deve conter pelo menos 2 chamadas -c');
+
+    const firstCmd = args[cIndices[0] + 1];
+    assert.equal(firstCmd, SESSION_READ_ONLY_CMD);
+    assert.equal(SESSION_READ_ONLY_CMD, 'set session characteristics as transaction read only');
+  });
+
+  test('buildPsqlArgs formata execução docker com docker exec -i', () => {
+    const args = buildPsqlArgs({
+      container: 'supabase_db_ensaio-58',
+      banco: 'postgres',
+      user: 'postgres',
+      sql: CATALOG_QUERY,
+      isDocker: true,
+    });
+    assert.equal(args[0], 'exec');
+    assert.equal(args[1], '-i');
+    assert.equal(args[2], 'supabase_db_ensaio-58');
+    assert.equal(args[3], 'psql');
   });
 });
 
@@ -530,6 +605,29 @@ table_acl|26|c6738a31abbcf941146f45b9855114d7`;
     assert.equal(res.success, false);
     assert.equal(called, false);
     assert.match(res.error, /estritamente proibido por regra de governança/i);
+  });
+
+  test('retorna código 2 sem chamar executor se o usuário não for autorizado', async () => {
+    let called = false;
+    const mockExec = async () => {
+      called = true;
+      return { code: 0, stdout: '', stderr: '' };
+    };
+
+    const res = await runPreflightCatalog(
+      {
+        banco: 'postgres',
+        container: 'supabase_db_ensaio-58',
+        manifesto: DEFAULT_MANIFEST_PATH,
+        user: 'usuario_invalido',
+      },
+      mockExec
+    );
+
+    assert.equal(res.code, 2);
+    assert.equal(res.success, false);
+    assert.equal(called, false);
+    assert.match(res.error, /Usuário 'usuario_invalido' não autorizado/i);
   });
 
   test('retorna código 2 se a saída for vazia ou malformada (Achado 1)', async () => {
