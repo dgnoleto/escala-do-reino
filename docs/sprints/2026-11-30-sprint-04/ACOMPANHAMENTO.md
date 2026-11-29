@@ -10,6 +10,7 @@ Estado do registro: **planning aprovada pelo responsável em 29/11/2026, com cin
 | Campo | Sprint, tipo Iteration |
 | Iteração | **Sprint 4 — ainda não criada no Project.** Criação pendente de autorização do responsável. |
 | Início | 30/11/2026 (decisão do responsável em 29/11/2026) |
+| Início efetivo | **29/11/2026** (antecipado por decisão do responsável; as datas do cronograma permanecem as mesmas, de 30/11 a 13/12/2026) |
 | Duração | 14 dias inclusivos (decisão do responsável em 29/11/2026) |
 | Término inclusivo | 13/12/2026 (calculado a partir do início e da duração) |
 | Fuso | America/Sao_Paulo |
