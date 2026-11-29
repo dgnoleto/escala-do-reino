@@ -9,15 +9,25 @@
  * 1. Opera em modo fail-closed: recusa instalação futura se o catálogo divergir do manifesto.
  * 2. Somente leitura: executa exclusivamente uma consulta SELECT sobre pg_catalog / information_schema.
  *    Sem SET de estado, sem DDL e sem DML.
- * 3. Validação estrita do banco-alvo (--banco): aceita apenas escala_rehearsal_[a-z0-9_]{1,40} ou postgres.
- * 4. Bloqueio fail-safe contra alvos de produção/piloto remotos.
- * 5. Não executa nenhum SQL de instalação.
+ * 3. Validação estrita do manifesto e da saída: exige exatamente as 4 categorias obrigatórias
+ *    (constraints, function_acl, indexes, table_acl), recusando manifesto vazio,
+ *    saída vazia, campos extras, inteiros com sufixo ou categorias duplicadas (Achado 1).
+ * 4. Validação estrita do banco-alvo (--banco): aceita apenas escala_rehearsal_[a-z0-9_]{1,40} ou postgres.
+ * 5. Bloqueio fail-safe contra alvos de produção/piloto remotos.
+ * 6. Não executa nenhum SQL de instalação.
  */
 
 import fs from 'node:fs';
 import path from 'node:path';
 import { spawn } from 'node:child_process';
 import { pathToFileURL } from 'node:url';
+
+export const MANDATORY_CATEGORIES = Object.freeze([
+  'constraints',
+  'function_acl',
+  'indexes',
+  'table_acl',
+]);
 
 export const ALLOWED_DB_PATTERN = /^(escala_rehearsal_[a-z0-9_]{1,40}|postgres)$/;
 export const ALLOWED_CONTAINER_PATTERN = /^[a-zA-Z0-9_\-\.]{1,63}$/;
@@ -73,28 +83,165 @@ export function validateContainerName(container) {
   return { valid: true, value: trimmed };
 }
 
-export function parseCatalogOutput(rawText) {
-  if (!rawText || typeof rawText !== 'string') {
-    return [];
+export function validateManifestData(manifestData) {
+  if (!manifestData || typeof manifestData !== 'object' || Array.isArray(manifestData)) {
+    return {
+      valid: false,
+      error: 'Manifesto deve ser um objeto JSON válido.',
+    };
   }
+
+  const aggregates = manifestData.aggregates;
+  if (!Array.isArray(aggregates)) {
+    return {
+      valid: false,
+      error: "Campo 'aggregates' não encontrado ou não é um array no manifesto.",
+    };
+  }
+
+  if (aggregates.length !== MANDATORY_CATEGORIES.length) {
+    return {
+      valid: false,
+      error: `Manifesto inválido: esperado exatamente ${MANDATORY_CATEGORIES.length} agregados obrigatórios (${MANDATORY_CATEGORIES.join(', ')}), mas encontrados ${aggregates.length}.`,
+    };
+  }
+
+  const seenCategories = new Set();
+  const allowedKeys = new Set(['category', 'count', 'hash']);
+
+  for (let i = 0; i < aggregates.length; i++) {
+    const item = aggregates[i];
+    if (!item || typeof item !== 'object' || Array.isArray(item)) {
+      return {
+        valid: false,
+        error: `Item ${i} em aggregates não é um objeto válido.`,
+      };
+    }
+
+    const itemKeys = Object.keys(item);
+    for (const key of itemKeys) {
+      if (!allowedKeys.has(key)) {
+        return {
+          valid: false,
+          error: `Item ${i} em aggregates contém campo excedente não autorizado: '${key}'.`,
+        };
+      }
+    }
+
+    const { category, count, hash } = item;
+
+    if (!category || typeof category !== 'string' || !MANDATORY_CATEGORIES.includes(category)) {
+      return {
+        valid: false,
+        error: `Categoria inválida ou não obrigatória no item ${i}: '${category}'.`,
+      };
+    }
+
+    if (seenCategories.has(category)) {
+      return {
+        valid: false,
+        error: `Categoria duplicada no manifesto: '${category}'.`,
+      };
+    }
+    seenCategories.add(category);
+
+    if (typeof count !== 'number' || !Number.isInteger(count) || count < 0) {
+      return {
+        valid: false,
+        error: `Contagem 'count' inválida no item '${category}': deve ser inteiro não-negativo.`,
+      };
+    }
+
+    if (typeof hash !== 'string' || !/^[0-9a-f]{32}$/i.test(hash.trim())) {
+      return {
+        valid: false,
+        error: `Hash 'hash' inválido no item '${category}': deve ser hash MD5 hexadecimal com exatamente 32 caracteres.`,
+      };
+    }
+  }
+
+  for (const mandatory of MANDATORY_CATEGORIES) {
+    if (!seenCategories.has(mandatory)) {
+      return {
+        valid: false,
+        error: `Categoria obrigatória ausente no manifesto: '${mandatory}'.`,
+      };
+    }
+  }
+
+  return { valid: true, value: aggregates };
+}
+
+export function parseCatalogOutput(rawText) {
+  if (!rawText || typeof rawText !== 'string' || rawText.trim().length === 0) {
+    return {
+      success: false,
+      error: 'Saída do psql vazia ou sem registros de catálogo.',
+    };
+  }
+
   const lines = rawText
     .split(/\r?\n/)
     .map(line => line.trim())
     .filter(line => line.length > 0 && !line.startsWith('--'));
 
-  const records = [];
-  for (const line of lines) {
-    const parts = line.split('|').map(p => p.trim());
-    if (parts.length >= 3) {
-      const category = parts[0];
-      const count = Number.parseInt(parts[1], 10);
-      const hash = parts[2];
-      if (category && !Number.isNaN(count) && hash) {
-        records.push({ category, count, hash });
-      }
-    }
+  if (lines.length === 0) {
+    return {
+      success: false,
+      error: 'Nenhum registro retornado pelo catálogo após filtragem.',
+    };
   }
-  return records;
+
+  const records = [];
+  const seenCategories = new Set();
+
+  for (const line of lines) {
+    const parts = line.split('|');
+    if (parts.length !== 3) {
+      return {
+        success: false,
+        error: `Linha malformada na saída do catálogo (esperados exatamente 3 campos delimitados por '|', obtidos ${parts.length}): '${line}'`,
+      };
+    }
+
+    const category = parts[0].trim();
+    const countStr = parts[1].trim();
+    const hash = parts[2].trim();
+
+    if (!category || !/^[a-z_]{1,30}$/.test(category)) {
+      return {
+        success: false,
+        error: `Nome de categoria inválido na saída: '${category}'`,
+      };
+    }
+
+    if (seenCategories.has(category)) {
+      return {
+        success: false,
+        error: `Categoria duplicada '${category}' detectada na saída do catálogo.`,
+      };
+    }
+    seenCategories.add(category);
+
+    if (!/^\d+$/.test(countStr)) {
+      return {
+        success: false,
+        error: `Contagem não-inteira estrita na saída para categoria '${category}': '${countStr}'`,
+      };
+    }
+    const count = Number.parseInt(countStr, 10);
+
+    if (!/^[0-9a-f]{32}$/i.test(hash)) {
+      return {
+        success: false,
+        error: `Hash MD5 inválido na saída para categoria '${category}': '${hash}'`,
+      };
+    }
+
+    records.push({ category, count, hash });
+  }
+
+  return { success: true, records };
 }
 
 export function compareCatalog(expectedAggregates, actualAggregates) {
@@ -108,13 +255,13 @@ export function compareCatalog(expectedAggregates, actualAggregates) {
     actualMap.set(item.category, { count: item.count, hash: item.hash });
   }
 
-  const allCategories = Array.from(
-    new Set([...expectedMap.keys(), ...actualMap.keys()])
-  ).sort();
-
   let allMatch = true;
   const categoriesResult = {};
   const divergenceList = [];
+
+  const allCategories = Array.from(
+    new Set([...MANDATORY_CATEGORIES, ...actualMap.keys()])
+  ).sort();
 
   for (const cat of allCategories) {
     const exp = expectedMap.get(cat);
@@ -131,7 +278,7 @@ export function compareCatalog(expectedAggregates, actualAggregates) {
       catResult.diffs.push(`Categoria extra presente no banco-alvo: não esperada no manifesto.`);
       allMatch = false;
     } else if (!act) {
-      catResult.diffs.push(`Categoria ausente no banco-alvo: esperada contagem ${exp.count} e hash ${exp.hash}.`);
+      catResult.diffs.push(`Categoria obrigatória ausente no banco-alvo: esperada contagem ${exp.count} e hash ${exp.hash}.`);
       allMatch = false;
     } else {
       if (exp.count !== act.count) {
@@ -155,7 +302,7 @@ export function compareCatalog(expectedAggregates, actualAggregates) {
 
   let summary = '';
   if (allMatch) {
-    summary = `APROVADO: Todos os agregados do catálogo (${allCategories.length} categorias) coincidem com o manifesto canônico.`;
+    summary = `APROVADO: Todos os agregados do catálogo (${MANDATORY_CATEGORIES.length} categorias obrigatórias) coincidem perfeitamente com o manifesto canônico.`;
   } else {
     summary = `RECUSADO: Divergência de catálogo detectada em ${divergenceList.length} categoria(s). Instalação de SQL futuro proibida.`;
   }
@@ -174,7 +321,6 @@ export function parseCliArgs(argv) {
     banco: null,
     container: 'supabase_db_ensaio-58',
     manifesto: DEFAULT_MANIFEST_PATH,
-    modo: 'docker',
     user: 'postgres',
     help: false,
   };
@@ -188,8 +334,6 @@ export function parseCliArgs(argv) {
       options.container = arg.slice('--container='.length);
     } else if (arg.startsWith('--manifesto=')) {
       options.manifesto = arg.slice('--manifesto='.length);
-    } else if (arg.startsWith('--modo=')) {
-      options.modo = arg.slice('--modo='.length);
     } else if (arg.startsWith('--user=')) {
       options.user = arg.slice('--user='.length);
     }
@@ -287,13 +431,15 @@ export async function runPreflightCatalog(options, execFn = null) {
     };
   }
 
-  if (!manifestData.aggregates || !Array.isArray(manifestData.aggregates)) {
+  const manifestValidation = validateManifestData(manifestData);
+  if (!manifestValidation.valid) {
     return {
       code: 2,
       success: false,
-      error: `Formato de manifesto inválido: array 'aggregates' não encontrado em ${manifestPath}`,
+      error: manifestValidation.error,
     };
   }
+  const expectedAggregates = manifestValidation.value;
 
   const queryExecutor = execFn || (async () => executeQueryInDocker(container, banco, options.user || 'postgres', CATALOG_QUERY));
 
@@ -316,15 +462,24 @@ export async function runPreflightCatalog(options, execFn = null) {
     };
   }
 
-  const actualAggregates = parseCatalogOutput(queryResult.stdout);
-  const comparison = compareCatalog(manifestData.aggregates, actualAggregates);
+  const parseResult = parseCatalogOutput(queryResult.stdout);
+  if (!parseResult.success) {
+    return {
+      code: 2,
+      success: false,
+      error: parseResult.error,
+    };
+  }
+  const actualAggregates = parseResult.records;
+
+  const comparison = compareCatalog(expectedAggregates, actualAggregates);
 
   return {
     code: comparison.match ? 0 : 1,
     success: comparison.match,
     comparison,
     actualAggregates,
-    expectedAggregates: manifestData.aggregates,
+    expectedAggregates,
   };
 }
 
@@ -340,9 +495,9 @@ Parâmetros:
   --help, -h             Exibe esta mensagem de ajuda.
 
 Códigos de saída:
-  0: Sucesso. Catálogo coincide com o manifesto.
+  0: Sucesso. Catálogo coincide integralmente com as 4 categorias obrigatórias do manifesto.
   1: Divergência de catálogo detectada (fail-closed).
-  2: Erro de parâmetro, segurança ou execução.
+  2: Erro operacional, parâmetro inválido, manifesto inválido, saída malformada ou falha de execução.
 `);
 }
 

@@ -14,6 +14,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import {
+  MANDATORY_CATEGORIES,
   ALLOWED_DB_PATTERN,
   ALLOWED_CONTAINER_PATTERN,
   FORBIDDEN_CONTAINER_SUBSTRINGS,
@@ -21,6 +22,7 @@ import {
   DEFAULT_MANIFEST_PATH,
   validateDatabaseName,
   validateContainerName,
+  validateManifestData,
   parseCatalogOutput,
   compareCatalog,
   runPreflightCatalog,
@@ -124,6 +126,150 @@ describe('Validação de Contêiner e Bloqueio de Alvos Proibidos', () => {
   });
 });
 
+describe('Validação Estrita do Manifesto (Achado 1)', () => {
+  const validCanonicalAggs = [
+    { category: 'constraints', count: 26, hash: '34ea855ae3b5e80f2a6f7f5dfb917d0a' },
+    { category: 'function_acl', count: 2, hash: '8c7fed22a6187006abfc4eab690a4b1f' },
+    { category: 'indexes', count: 26, hash: 'd534f9ba4bd656c0e975a86823038b97' },
+    { category: 'table_acl', count: 26, hash: 'c6738a31abbcf941146f45b9855114d7' },
+  ];
+
+  test('aprova manifesto canônico completo com as 4 categorias obrigatórias', () => {
+    const res = validateManifestData({ aggregates: validCanonicalAggs });
+    assert.equal(res.valid, true);
+    assert.equal(res.value.length, 4);
+  });
+
+  test('rejeita manifesto nulo, não-objeto ou array', () => {
+    assert.equal(validateManifestData(null).valid, false);
+    assert.equal(validateManifestData(undefined).valid, false);
+    assert.equal(validateManifestData([]).valid, false);
+    assert.equal(validateManifestData('texto').valid, false);
+  });
+
+  test('rejeita manifesto com aggregates vazio (falso positivo impedido)', () => {
+    const res = validateManifestData({ aggregates: [] });
+    assert.equal(res.valid, false);
+    assert.match(res.error, /esperado exatamente 4 agregados/i);
+  });
+
+  test('rejeita manifesto com categorias a menos ou a mais', () => {
+    const incomplete = validCanonicalAggs.slice(0, 3);
+    assert.equal(validateManifestData({ aggregates: incomplete }).valid, false);
+
+    const extra = [
+      ...validCanonicalAggs,
+      { category: 'sequences', count: 0, hash: '00000000000000000000000000000000' },
+    ];
+    assert.equal(validateManifestData({ aggregates: extra }).valid, false);
+  });
+
+  test('rejeita manifesto com categorias duplicadas (sobrescrita impedida)', () => {
+    const dup = [
+      { category: 'constraints', count: 26, hash: '34ea855ae3b5e80f2a6f7f5dfb917d0a' },
+      { category: 'constraints', count: 26, hash: '34ea855ae3b5e80f2a6f7f5dfb917d0a' },
+      { category: 'indexes', count: 26, hash: 'd534f9ba4bd656c0e975a86823038b97' },
+      { category: 'table_acl', count: 26, hash: 'c6738a31abbcf941146f45b9855114d7' },
+    ];
+    const res = validateManifestData({ aggregates: dup });
+    assert.equal(res.valid, false);
+    assert.match(res.error, /Categoria duplicada no manifesto/i);
+  });
+
+  test('rejeita manifesto com campos extras não autorizados em item', () => {
+    const withExtraField = [
+      { category: 'constraints', count: 26, hash: '34ea855ae3b5e80f2a6f7f5dfb917d0a', campo_espúrio: true },
+      { category: 'function_acl', count: 2, hash: '8c7fed22a6187006abfc4eab690a4b1f' },
+      { category: 'indexes', count: 26, hash: 'd534f9ba4bd656c0e975a86823038b97' },
+      { category: 'table_acl', count: 26, hash: 'c6738a31abbcf941146f45b9855114d7' },
+    ];
+    const res = validateManifestData({ aggregates: withExtraField });
+    assert.equal(res.valid, false);
+    assert.match(res.error, /campo excedente não autorizado/i);
+  });
+
+  test('rejeita contagem não-inteira ou negativa e hash não-MD5', () => {
+    const invalidCount = [
+      { category: 'constraints', count: -1, hash: '34ea855ae3b5e80f2a6f7f5dfb917d0a' },
+      ...validCanonicalAggs.slice(1),
+    ];
+    assert.equal(validateManifestData({ aggregates: invalidCount }).valid, false);
+
+    const invalidHash = [
+      { category: 'constraints', count: 26, hash: 'hash_invalido_curto' },
+      ...validCanonicalAggs.slice(1),
+    ];
+    assert.equal(validateManifestData({ aggregates: invalidHash }).valid, false);
+  });
+});
+
+describe('Validação e Parser Estrito de Saída do Catálogo (Achado 1)', () => {
+  test('interpreta corretamente as 4 categorias em linhas delimitadas por pipe', () => {
+    const raw = `
+constraints|26|34ea855ae3b5e80f2a6f7f5dfb917d0a
+function_acl|2|8c7fed22a6187006abfc4eab690a4b1f
+indexes|26|d534f9ba4bd656c0e975a86823038b97
+table_acl|26|c6738a31abbcf941146f45b9855114d7
+`;
+    const res = parseCatalogOutput(raw);
+    assert.equal(res.success, true);
+    assert.equal(res.records.length, 4);
+    assert.deepEqual(res.records[0], {
+      category: 'constraints',
+      count: 26,
+      hash: '34ea855ae3b5e80f2a6f7f5dfb917d0a',
+    });
+  });
+
+  test('rejeita saída vazia ou contendo apenas espaços/comentários', () => {
+    assert.equal(parseCatalogOutput('').success, false);
+    assert.equal(parseCatalogOutput('   \n  \t  ').success, false);
+    assert.equal(parseCatalogOutput('-- apenas comentário\n-- outro').success, false);
+    assert.equal(parseCatalogOutput(null).success, false);
+  });
+
+  test('rejeita linhas com campos a mais ou a menos (excedentes)', () => {
+    const extraField = 'constraints|26|34ea855ae3b5e80f2a6f7f5dfb917d0a|campo_extra';
+    const resExtra = parseCatalogOutput(extraField);
+    assert.equal(resExtra.success, false);
+    assert.match(resExtra.error, /esperados exatamente 3 campos/i);
+
+    const missingField = 'constraints|26';
+    const resMissing = parseCatalogOutput(missingField);
+    assert.equal(resMissing.success, false);
+    assert.match(resMissing.error, /esperados exatamente 3 campos/i);
+  });
+
+  test('rejeita contagens não-inteiras estritas ou inteiros com sufixo', () => {
+    const suffix = 'constraints|26abc|34ea855ae3b5e80f2a6f7f5dfb917d0a';
+    const resSuffix = parseCatalogOutput(suffix);
+    assert.equal(resSuffix.success, false);
+    assert.match(resSuffix.error, /Contagem não-inteira estrita/i);
+
+    const floatVal = 'constraints|26.5|34ea855ae3b5e80f2a6f7f5dfb917d0a';
+    assert.equal(parseCatalogOutput(floatVal).success, false);
+  });
+
+  test('rejeita categorias duplicadas na saída (sobrescrita impedida)', () => {
+    const rawDup = `
+constraints|26|34ea855ae3b5e80f2a6f7f5dfb917d0a
+constraints|26|34ea855ae3b5e80f2a6f7f5dfb917d0a
+indexes|26|d534f9ba4bd656c0e975a86823038b97
+table_acl|26|c6738a31abbcf941146f45b9855114d7
+`;
+    const res = parseCatalogOutput(rawDup);
+    assert.equal(res.success, false);
+    assert.match(res.error, /Categoria duplicada 'constraints' detectada/i);
+  });
+
+  test('rejeita hash MD5 inválido ou malformado na saída', () => {
+    const badHash = 'constraints|26|hash_curto_invalido';
+    const res = parseCatalogOutput(badHash);
+    assert.equal(res.success, false);
+    assert.match(res.error, /Hash MD5 inválido/i);
+  });
+});
+
 describe('Auditoria de Segurança da Consulta de Catálogo (Sem DDL / Sem DML)', () => {
   test('a consulta CATALOG_QUERY inicia estritamente com SELECT', () => {
     const trimmed = CATALOG_QUERY.trim().toLowerCase();
@@ -172,60 +318,6 @@ describe('Auditoria de Segurança da Consulta de Catálogo (Sem DDL / Sem DML)',
   });
 });
 
-describe('Parser de Saída Delimitada do Catálogo', () => {
-  test('interpreta corretamente linhas delimitadas por pipe', () => {
-    const raw = `
-constraints|26|34ea855ae3b5e80f2a6f7f5dfb917d0a
-function_acl|2|8c7fed22a6187006abfc4eab690a4b1f
-indexes|26|d534f9ba4bd656c0e975a86823038b97
-table_acl|26|c6738a31abbcf941146f45b9855114d7
-`;
-    const parsed = parseCatalogOutput(raw);
-    assert.equal(parsed.length, 4);
-    assert.deepEqual(parsed[0], {
-      category: 'constraints',
-      count: 26,
-      hash: '34ea855ae3b5e80f2a6f7f5dfb917d0a',
-    });
-    assert.deepEqual(parsed[1], {
-      category: 'function_acl',
-      count: 2,
-      hash: '8c7fed22a6187006abfc4eab690a4b1f',
-    });
-    assert.deepEqual(parsed[2], {
-      category: 'indexes',
-      count: 26,
-      hash: 'd534f9ba4bd656c0e975a86823038b97',
-    });
-    assert.deepEqual(parsed[3], {
-      category: 'table_acl',
-      count: 26,
-      hash: 'c6738a31abbcf941146f45b9855114d7',
-    });
-  });
-
-  test('ignora linhas vazias e comentários', () => {
-    const raw = `
--- comentário de saída
-   
-constraints|10|abc12345
-`;
-    const parsed = parseCatalogOutput(raw);
-    assert.equal(parsed.length, 1);
-    assert.deepEqual(parsed[0], {
-      category: 'constraints',
-      count: 10,
-      hash: 'abc12345',
-    });
-  });
-
-  test('retorna array vazio para entradas inválidas ou nulas', () => {
-    assert.deepEqual(parseCatalogOutput(''), []);
-    assert.deepEqual(parseCatalogOutput(null), []);
-    assert.deepEqual(parseCatalogOutput(undefined), []);
-  });
-});
-
 describe('Mecanismo de Comparação Fail-Closed (Fixtures Fictícias)', () => {
   const CANONICAL_FIXTURES = [
     { category: 'constraints', count: 26, hash: '34ea855ae3b5e80f2a6f7f5dfb917d0a' },
@@ -234,7 +326,7 @@ describe('Mecanismo de Comparação Fail-Closed (Fixtures Fictícias)', () => {
     { category: 'table_acl', count: 26, hash: 'c6738a31abbcf941146f45b9855114d7' },
   ];
 
-  test('aprova com código 0 quando todas as categorias coincidem perfeitamente', () => {
+  test('aprova com código 0 quando todas as 4 categorias coincidem perfeitamente', () => {
     const actual = [
       { category: 'constraints', count: 26, hash: '34ea855ae3b5e80f2a6f7f5dfb917d0a' },
       { category: 'function_acl', count: 2, hash: '8c7fed22a6187006abfc4eab690a4b1f' },
@@ -317,16 +409,15 @@ describe('Mecanismo de Comparação Fail-Closed (Fixtures Fictícias)', () => {
     assert.equal(comp.categories.table_acl.match, false);
   });
 
-  test('detecta categoria ausente no alvo', () => {
+  test('detecta categoria obrigatória ausente no alvo', () => {
     const actual = [
       { category: 'constraints', count: 26, hash: '34ea855ae3b5e80f2a6f7f5dfb917d0a' },
       { category: 'function_acl', count: 2, hash: '8c7fed22a6187006abfc4eab690a4b1f' },
       { category: 'indexes', count: 26, hash: 'd534f9ba4bd656c0e975a86823038b97' },
-      // table_acl ausente
     ];
     const comp = compareCatalog(CANONICAL_FIXTURES, actual);
     assert.equal(comp.match, false);
-    assert.match(comp.categories.table_acl.diffs[0], /Categoria ausente no banco-alvo/i);
+    assert.match(comp.categories.table_acl.diffs[0], /Categoria obrigatória ausente/i);
   });
 
   test('detecta categoria extra inesperada no alvo (ex.: sequences com rows)', () => {
@@ -341,8 +432,6 @@ describe('Mecanismo de Comparação Fail-Closed (Fixtures Fictícias)', () => {
 });
 
 describe('Execução Isolada com Executor Injetado (Mocks em Memória)', () => {
-  const validManifestPath = path.resolve(process.cwd(), DEFAULT_MANIFEST_PATH);
-
   test('retorna código 0 quando o executor injetado retorna saída idêntica ao manifesto', async () => {
     const mockOutput = `constraints|26|34ea855ae3b5e80f2a6f7f5dfb917d0a
 function_acl|2|8c7fed22a6187006abfc4eab690a4b1f
@@ -360,6 +449,7 @@ table_acl|26|c6738a31abbcf941146f45b9855114d7`;
         banco: 'postgres',
         container: 'supabase_db_ensaio-58',
         manifesto: DEFAULT_MANIFEST_PATH,
+        user: 'postgres',
       },
       mockExec
     );
@@ -386,6 +476,7 @@ table_acl|26|c6738a31abbcf941146f45b9855114d7`;
         banco: 'escala_rehearsal_deploy',
         container: 'supabase_db_ensaio-58',
         manifesto: DEFAULT_MANIFEST_PATH,
+        user: 'postgres',
       },
       mockExec
     );
@@ -407,6 +498,7 @@ table_acl|26|c6738a31abbcf941146f45b9855114d7`;
         banco: 'banco_proibido_prod',
         container: 'supabase_db_ensaio-58',
         manifesto: DEFAULT_MANIFEST_PATH,
+        user: 'postgres',
       },
       mockExec
     );
@@ -429,6 +521,7 @@ table_acl|26|c6738a31abbcf941146f45b9855114d7`;
         banco: 'postgres',
         container: 'jvpctgqudvjealzileib',
         manifesto: DEFAULT_MANIFEST_PATH,
+        user: 'postgres',
       },
       mockExec
     );
@@ -437,6 +530,48 @@ table_acl|26|c6738a31abbcf941146f45b9855114d7`;
     assert.equal(res.success, false);
     assert.equal(called, false);
     assert.match(res.error, /estritamente proibido por regra de governança/i);
+  });
+
+  test('retorna código 2 se a saída for vazia ou malformada (Achado 1)', async () => {
+    const resEmpty = await runPreflightCatalog(
+      {
+        banco: 'postgres',
+        container: 'supabase_db_ensaio-58',
+        manifesto: DEFAULT_MANIFEST_PATH,
+        user: 'postgres',
+      },
+      async () => ({ code: 0, stdout: '', stderr: '' })
+    );
+    assert.equal(resEmpty.code, 2);
+    assert.match(resEmpty.error, /Saída do psql vazia/i);
+
+    const resMalformed = await runPreflightCatalog(
+      {
+        banco: 'postgres',
+        container: 'supabase_db_ensaio-58',
+        manifesto: DEFAULT_MANIFEST_PATH,
+        user: 'postgres',
+      },
+      async () => ({ code: 0, stdout: 'constraints|26|34ea855ae3b5e80f2a6f7f5dfb917d0a|extra', stderr: '' })
+    );
+    assert.equal(resMalformed.code, 2);
+    assert.match(resMalformed.error, /Linha malformada/i);
+
+    const resDup = await runPreflightCatalog(
+      {
+        banco: 'postgres',
+        container: 'supabase_db_ensaio-58',
+        manifesto: DEFAULT_MANIFEST_PATH,
+        user: 'postgres',
+      },
+      async () => ({
+        code: 0,
+        stdout: `constraints|26|34ea855ae3b5e80f2a6f7f5dfb917d0a\nconstraints|26|34ea855ae3b5e80f2a6f7f5dfb917d0a\nindexes|26|d534f9ba4bd656c0e975a86823038b97\ntable_acl|26|c6738a31abbcf941146f45b9855114d7`,
+        stderr: '',
+      })
+    );
+    assert.equal(resDup.code, 2);
+    assert.match(resDup.error, /Categoria duplicada/i);
   });
 });
 
@@ -454,6 +589,9 @@ describe('Integridade do Manifesto Canônico Versionado (Disco)', () => {
     assert.equal(data.version, '1.0.0');
     assert.ok(data.source.includes('ensaio-58'));
     assert.deepEqual(data.schemas, ['app_private', 'public']);
+
+    const validRes = validateManifestData(data);
+    assert.equal(validRes.valid, true, `Validação estrita do manifesto deve passar: ${validRes.error}`);
 
     const aggs = data.aggregates;
     assert.equal(aggs.length, 4);
