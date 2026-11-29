@@ -259,7 +259,7 @@ Localizados em `docs/sql/`:
 
 ### 5.1 Testes Automatizados Locais
 Executados com sucesso via Node.js nativo com o comando `npm.cmd test`:
-- **Total:** **117 resultados registrados** em **23 suítes** (100% de aprovação, 0 falhas). Os seis arquivos versionados em `test/` contêm exatamente **116 testes automatizados** em **23 suítes**. O comando geral `npm.cmd test` (que executa `node --test`) descobre também o arquivo `tools/local-auth-test.js` pelo padrão `*test.js`, reportando-o como resultado adicional sem falhas. A execução explícita dos arquivos de teste via `node --test (Get-ChildItem test/*.test.js)` reporta exatamente 116 testes em 23 suítes.
+- **Total:** **117 resultados registrados** em **23 suítes** (100% de aprovação, 0 falhas). Os seis arquivos versionados em `test/` contêm exatamente **116 testes automatizados** em **23 suítes**. O comando geral `npm.cmd test` (que executa `node --test`) descobre também o arquivo `tools/local-auth-lab.js` pelo padrão `*test.js`, reportando-o como resultado adicional sem falhas. A execução explícita dos arquivos de teste via `node --test (Get-ChildItem test/*.test.js)` reporta exatamente 116 testes em 23 suítes.
 - **Testes dedicados de criação de igreja e regressões (`test/church-command-cycle.test.js` — 35 testes, 8 suítes):**
   1. *Normalização e validação de entrada:* conversão NFD para NFC, preservação de apóstrofos e cedilhas, rejeição de nomes em branco, validação de limites de comprimento, políticas aceitas (`warn`/`block`) e formato estrito de URL do Google Maps.
   2. *Classificação de erros:* separação de códigos Postgres definitivos (`23505`, `23514`, `P0001`, `42501`) e falhas de transporte/5xx como respostas incertas.
@@ -321,7 +321,7 @@ Para viabilizar o teste local pontual contra a instância Supabase do laboratór
    - Utiliza análise de URL pelo construtor WHATWG `new URL` com comparação exata de hostname.
    - Em produção (`DEV = false`), preserva a exigência estrita de HTTPS.
    - Rejeita credenciais embutidas na URL, URLs malformadas, IPs de rede local privada e falsos hosts.
-2. **Ferramenta Separada de Autenticação (`tools/local-auth-test.html` e `tools/local-auth-test.js`):**
+2. **Ferramenta Separada de Autenticação (`tools/local-auth-test.html` e `tools/local-auth-lab.js`):**
    - Disponível apenas em desenvolvimento no endereço `http://127.0.0.1:3000/tools/local-auth-test.html`.
    - Opera fora da interface de produto, sem inclusão em `public/` e sem impacto no bundle de produção.
    - Executa guardas em runtime antes de qualquer chamada Auth: exige `DEV = true`, página em loopback e backend em `http://<loopback>:54321`.
