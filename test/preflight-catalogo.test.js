@@ -20,6 +20,8 @@ import {
   ALLOWED_CONTAINER_PATTERN,
   FORBIDDEN_CONTAINER_SUBSTRINGS,
   DEFAULT_MANIFEST_PATH,
+  DEFAULT_INTERNAL_HOST,
+  DEFAULT_INTERNAL_PORT,
   SESSION_READ_ONLY_CMD,
   SESSION_SEARCH_PATH_CMD,
   CATALOG_QUERY,
@@ -30,6 +32,7 @@ import {
   parseCatalogOutput,
   validateCatalogOutputCategories,
   compareCatalog,
+  sanitizeLibpqEnv,
   buildPsqlArgs,
   runPreflightCatalog,
   parseCliArgs,
@@ -424,6 +427,81 @@ describe('Garantia de Somente Leitura e Argumentos do Cliente psql (Achado 2)', 
     assert.equal(args[1], '-i');
     assert.equal(args[2], 'supabase_db_ensaio-58');
     assert.equal(args[3], 'psql');
+  });
+
+  test('buildPsqlArgs fixa explicitamente host e porta internos padrão (Achado 2)', () => {
+    const args = buildPsqlArgs({
+      container: 'supabase_db_ensaio-58',
+      banco: 'postgres',
+      user: 'postgres',
+      sql: CATALOG_QUERY,
+      isDocker: true,
+    });
+    const hIndex = args.indexOf('-h');
+    assert.ok(hIndex !== -1, "Deve conter a flag '-h'");
+    assert.equal(args[hIndex + 1], DEFAULT_INTERNAL_HOST);
+    assert.equal(DEFAULT_INTERNAL_HOST, '127.0.0.1');
+
+    const pIndex = args.indexOf('-p');
+    assert.ok(pIndex !== -1, "Deve conter a flag '-p'");
+    assert.equal(args[pIndex + 1], DEFAULT_INTERNAL_PORT);
+    assert.equal(DEFAULT_INTERNAL_PORT, '5432');
+  });
+
+  test('buildPsqlArgs permite customizar host e port se fornecidos (Achado 2)', () => {
+    const args = buildPsqlArgs({
+      container: 'supabase_db_ensaio-58',
+      banco: 'postgres',
+      user: 'postgres',
+      host: 'localhost',
+      port: 5433,
+      sql: CATALOG_QUERY,
+      isDocker: false,
+    });
+    const hIndex = args.indexOf('-h');
+    assert.equal(args[hIndex + 1], 'localhost');
+    const pIndex = args.indexOf('-p');
+    assert.equal(args[pIndex + 1], '5433');
+  });
+
+  test('sanitizeLibpqEnv remove todas as variáveis PG* e preserva variáveis padrão (Achado 2)', () => {
+    const mockEnv = {
+      PATH: '/usr/bin:/bin',
+      NODE_ENV: 'test',
+      PGHOST: 'remote.evil.com',
+      PGHOSTADDR: '10.0.0.1',
+      PGPORT: '5433',
+      PGDATABASE: 'production',
+      PGUSER: 'superuser',
+      PGPASSWORD: 'secretpassword',
+      PGPASSFILE: '/tmp/.pgpass',
+      PGSERVICE: 'prodsrv',
+      PGSERVICEFILE: '/tmp/pg_service.conf',
+      pgcustom: 'lowercase_pg_var',
+      HOME: '/home/runner',
+    };
+
+    const clean = sanitizeLibpqEnv(mockEnv);
+
+    assert.equal(clean.PATH, '/usr/bin:/bin');
+    assert.equal(clean.NODE_ENV, 'test');
+    assert.equal(clean.HOME, '/home/runner');
+
+    assert.equal(clean.PGHOST, undefined);
+    assert.equal(clean.PGHOSTADDR, undefined);
+    assert.equal(clean.PGPORT, undefined);
+    assert.equal(clean.PGDATABASE, undefined);
+    assert.equal(clean.PGUSER, undefined);
+    assert.equal(clean.PGPASSWORD, undefined);
+    assert.equal(clean.PGPASSFILE, undefined);
+    assert.equal(clean.PGSERVICE, undefined);
+    assert.equal(clean.PGSERVICEFILE, undefined);
+    assert.equal(clean.pgcustom, undefined);
+
+    // Não deve conter nenhuma chave iniciada por PG (case-insensitive)
+    for (const key of Object.keys(clean)) {
+      assert.equal(/^PG/i.test(key), false, `Chave ${key} não deveria estar no ambiente sanitizado`);
+    }
   });
 });
 

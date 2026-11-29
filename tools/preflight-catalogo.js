@@ -45,6 +45,9 @@ export const FORBIDDEN_CONTAINER_SUBSTRINGS = [
 
 export const DEFAULT_MANIFEST_PATH = 'docs/sql/preflight/manifest-catalogo.json';
 
+export const DEFAULT_INTERNAL_HOST = '127.0.0.1';
+export const DEFAULT_INTERNAL_PORT = '5432';
+
 export const SESSION_READ_ONLY_CMD = 'set session characteristics as transaction read only';
 export const SESSION_SEARCH_PATH_CMD = 'set search_path = pg_catalog, public';
 
@@ -421,11 +424,31 @@ export function parseCliArgs(argv) {
   return options;
 }
 
-export function buildPsqlArgs({ container, banco, user, sql, isDocker = true }) {
+export function sanitizeLibpqEnv(sourceEnv = process.env) {
+  const cleanEnv = {};
+  for (const [key, val] of Object.entries(sourceEnv)) {
+    if (!/^PG/i.test(key)) {
+      cleanEnv[key] = val;
+    }
+  }
+  return cleanEnv;
+}
+
+export function buildPsqlArgs({
+  container,
+  banco,
+  user,
+  host = DEFAULT_INTERNAL_HOST,
+  port = DEFAULT_INTERNAL_PORT,
+  sql,
+  isDocker = true,
+}) {
   const psqlBaseArgs = [
     'psql',
     '-X', // Ignora .psqlrc (garantia contra configurações externas)
     '-q', // Modo quiet (silencia respostas de SET)
+    '-h', host,
+    '-p', String(port),
     '-U', user,
     '-d', banco,
     '-v', 'ON_ERROR_STOP=1',
@@ -446,8 +469,12 @@ export function buildPsqlArgs({ container, banco, user, sql, isDocker = true }) 
 
 export async function executeQueryInDocker(container, banco, user, sql) {
   const spawnArgs = buildPsqlArgs({ container, banco, user, sql, isDocker: true });
+  const cleanEnv = sanitizeLibpqEnv(process.env);
   return new Promise((resolve, reject) => {
-    const proc = spawn('docker', spawnArgs, { stdio: ['pipe', 'pipe', 'pipe'] });
+    const proc = spawn('docker', spawnArgs, {
+      env: cleanEnv,
+      stdio: ['pipe', 'pipe', 'pipe'],
+    });
 
     let stdout = '';
     let stderr = '';
