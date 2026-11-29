@@ -111,6 +111,88 @@ Referência conservadora: 38 horas.
 | 29/11/2026 | #100 validada e aceita; atualização datada da linha anterior | Validação no app real da Designação da Liturgia em ambiente de laboratório descartável, no código `3dd7227`, com dados fictícios. Critérios 1 a 7 verificados (o critério 4 foi complementado na segunda execução: permissão observada na tela com a permissão revogada durante a sessão, e recusa do servidor para a conta de membro). Aceita pelo responsável com ressalvas registradas na issue: mensagem técnica na resposta perdida, rótulo "Papéis: membro ()" ainda visível e "Criar minha igreja" para membro já vinculado (evidência para a #85). A linha anterior registra o estado da manhã e é complementada por esta. A #101 segue aberta até a decisão do responsável sobre o aceite. | Comentários de 29/11/2026 na #100 (`7257304578` e `7257438714`); issue #100 fechada como concluída; decisão do responsável de 29/11/2026. |
 | 29/11/2026 | #101 aceita e encerrada; PRs #104 e #105 mergeados | **PR #104** (correção da #101: busca o líder atual ao abrir a Administração, sem depender de F5) mergeado após revisão do responsável, com teste (xiii) que falha no código anterior e passa na correção; suíte completa 748/748 em clone descartável; validação na tela em laboratório descartável (aba reaberta sem F5 mostrou o líder gravado por outra aba). **Aceite do responsável** com ressalvas registradas: não verificado no piloto nem em PostgreSQL/PostgREST de produção; comportamento com aba em segundo plano sem foco não testado. **PR #105** (este acompanhamento, com as linhas de 29/11) mergeado. As linhas de 29/11 anteriores registram o estado do dia e são complementadas por esta. Com isso, #100 e #101 estão fechadas nesta sprint. | PR #104 (merge `098be97`); PR #105 (merge `4512685`); comentários de 29/11/2026 na #101 (`7258046111`) e fechamento da #101 com aceite do responsável em 29/11/2026; #100 fechada com aceite em 29/11/2026.
 
-## 4. Encerramento do ciclo — ainda não realizado
+## 4. Encerramento do ciclo
 
-Período: 16/11/2026 a 29/11/2026 (14 dias), conforme decisão do responsável em 22/11/2026, que ratifica a configuração do Project. A verificação de encerramento começa em 30/11/2026. Preencher nesta seção, conforme o [modelo de encerramento](../../modelos/sprints/ENCERRAMENTO.md): resultado frente ao objetivo, entregas comprovadas, pendências, aprendizados e passagem de contexto.
+Estado do registro: **rascunho — encerramento consolidado em 29/11/2026; aceite do responsável pendente.**
+
+Antecipação: a seção 1 previa a verificação de encerramento a partir de 30/11/2026. Em 29/11/2026, o responsável pediu o encerramento no próprio dia. Este registro segue o modelo de [encerramento](../../modelos/sprints/ENCERRAMENTO.md) e não altera as datas da seção 1.
+
+### Identificação
+
+- Projeto/quadro: [Plataforma do Reino](https://github.com/users/dgnoleto/projects/2).
+- Objetivo e período inclusivo: entrega da Sprint 3 (planejamento e edição de culto, #28 a #30 e #51), de 16/11/2026 a 29/11/2026; fuso America/Sao_Paulo.
+- Consolidação: Claude (orquestração), em 29/11/2026, a pedido do responsável.
+- Corte das evidências: estado da `main` em 29/11/2026, após os merges dos PRs #104, #105 e #106 (`main` em `edc7992`).
+- Planning de referência: planning de 14/11/2026, registrada na seção 2 deste documento.
+
+### Resultado frente ao objetivo
+
+A Sprint 3 entregou **três das quatro issues do compromisso** (#28, #29 e #30, com fechamento e aceite registrados). **A #51 (integração à navegação autenticada) não foi concluída** e segue aberta. O apoio da #58 segue aberto e bloqueado. Além do compromisso, a sprint fechou a #89 (designação da liturgia gravada no servidor) e as validações de tela #100 e #101.
+
+O fim do período não comprova conclusão: cada item abaixo tem o status comprovado na issue, não o status do calendário.
+
+### Entregas comprovadas
+
+| Issue/resultado | Critérios atendidos | PR/versão e evidência | Método de validação | Limites |
+|---|---|---|---|---|
+| #28 criar edição de culto | Homologada pelo Codex na aplicação autenticada contra o piloto (17/11); aceita e fechada pelo responsável | PR #75 (`6e12ada`); comentário de 17/11 na #28 | Navegador autenticado, piloto (edição sintética) | Confirmação em piloto; não cobre todos os perfis |
+| #29 programação e serviços paralelos | Fechada em 22/11 com ressalvas: conteúdo real de `assignments` e "preserva histórico" não provados | PR #78 (`86cfc46`); PR #79 (`d880e22`); comentário de 22/11 | Testes de contrato e validação de tela | Ressalvas na issue; CA03 e CA04 do corpo seguem `[ ]` |
+| #30 duração e publicação | Fechada em 21/11 com ressalvas: CA01 a CA03 provados; CA04 parcial | PR #78 (`86cfc46`); comentário de 21/11 | Homologação funcional no piloto | Conflitos de pessoas dependem da #31; culto em execução não testado; risco N-4 mantido |
+| #89 designação gravada no servidor (complementar) | Fechada em 27/11 com o PR #98; pareceres do Codex: Rejeitado (`92aa77f`), Aceito com Ressalvas (`40c386e`), Aprovado (`52c2dd1`) | PR #98 (`fad519c`) | Ensaios de concorrência em PostgreSQL 17.11 local e HTTP (PostgREST) | Ensaios com ressalvas registradas |
+| #100 validação de tela da designação | Critérios 1 a 7 verificados em laboratório descartável; aceita com ressalvas em 29/11 | Comentários de 29/11 (`7257304578`, `7257438714`) | Navegador em laboratório descartável, dados fictícios | Não é o piloto; ressalvas: mensagem técnica na resposta perdida, rótulo "Papéis: membro ()" |
+| #101 líder atual desatualizado na designação | Aceita em 29/11 | PR #103 (`3dd7227`); PR #104 (`098be97`); comentário `7258046111` | Testes automatizados (748/748 em clone) e validação de tela em laboratório | Não verificado no piloto nem em PostgreSQL/PostgREST de produção |
+| #80 17 testes falhando na `main` | Os 17 testes foram corrigidos (PR #83) | PR #83 (`94a7912`) | Execução local no Windows | A parte de CI segue aberta, por decisão do responsável |
+
+Não declarar funcionamento ou aceite com base só em commit, merge ou contagem de testes: os critérios desta tabela foram verificados pelas evidências indicadas.
+
+### Pendências e motivos
+
+| Item | Critério pendente | Motivo/causa e grau de certeza | Impacto/dependência | Próximo passo proposto | Decisão do PO/PM |
+|---|---|---|---|---|---|
+| #51 integração à navegação autenticada | CA04 adiado (exige segunda igreja); CA05, CA07 e CA08 parciais; CA06 não atendido | Confirmado no comentário de 22/11 | Compromisso da sprint não concluído | Decidir se entra na próxima sprint ou fica no Backlog | Pendente |
+| #58 laboratório (apoio) | Ensaio do banco descartável e recuperação verificada | Confirmado: rótulo `bloqueado` | Dependência do #91 e da #69 | Manter bloqueada até a condição de desbloqueio registrada na issue | Pendente |
+| #69 `npm test` no banco do laboratório | Sem entrega registrada | Confirmado: entrou na sprint sem esforço estimado | Pré-requisito do #91 e da #58 | Decidir se fica na próxima sprint | Pendente |
+| #31 e #44 escala nominal | Fora da sprint por decisão de 22/11 | Decisão do responsável | Ressalva da #30 depende da #31 | Entrar na próxima planning | Pendente |
+| #88 nomes de membros para não-admin | Fase 1 validada em 22/11 (PR #95); fase 2 (permissão SQL) adiada | Confirmado | Dependência da permissão de dirigente | Abrir subissue para a fase 2 | Pendente |
+| #80 CI de testes | Execução automática em CI não configurada | Confirmado | Testes não rodam em PR | Decidir sobre CI no GitHub Actions | Pendente |
+| Migrações 024 a 026 no piloto | Registro no histórico de migrações do piloto | Confirmado: as funções existem, mas o histórico registra só 020 a 023 | Operação de banco não concluída | Executar o SQL da seção 8 do registro de 27/11 ou liberar a ferramenta | Pendente (decisão do responsável) |
+| Exposição do `EscalaReinoLab` | Portas 54321 a 54329 publicadas em `0.0.0.0` | Confirmado no host; regra de firewall não aplicada (exige administrador) | Risco de segurança na rede local | Aplicar a regra de bloqueio como administrador | Pendente |
+| IP `54.232.189.113` no host | Confirmação de endereço público | Hipótese, não confirmada | Possível exposição à internet | Confirmar com operadora ou roteador | Pendente |
+| `Papéis: membro ()` | Rótulo vazio no seletor | Confirmado no build `3dd7227`; diverge do comentário de 22/11 na #88 | Exibição | Verificar e corrigir em frente própria | Pendente |
+| "Criar minha igreja" para membro já vinculado | Opção indevida | Confirmado em laboratório | Evidência para a #85 | Tratar na #85 | Pendente |
+
+### Qualidade, riscos e verificações
+
+| Verificação/risco | Evidência e resultado | Classe | Tratamento/condição de liberação |
+|---|---|---|---|
+| Suíte completa | 748/748 em clone descartável (código da #104) | Teste local | Conferir em CI quando houver (#80) |
+| Designação com banco real local | PostgreSQL 17.11 local e HTTP (PostgREST v16.4) nos ensaios de 27/11 | Serviço real local | Piloto não verificado para a #101 |
+| Validação de tela em laboratório | #100 (critérios 1 a 7) e #101 (aba reaberta sem F5) | Navegador em laboratório descartável | Não substitui validação no piloto |
+| Revisão independente (Codex) | #89 revisada; #28 homologada; #101 e #103 com revisão auxiliar, que não substitui o Codex | Independente / auxiliar | #101 e #103 são de risco proporcional (AGENTS §3, item 2), sem convocação |
+| Exposição de portas do laboratório | Confirmada no host | Não executado | Firewall como administrador, pelo responsável |
+| Arquivos temporários com senhas de teste | Apagados entre 27 e 29/11 | Aprovado | Nenhum segredo em commits ou issues |
+
+### Decisões e situação do acompanhamento
+
+- Decisões do responsável: término em 29/11/2026 e #31/#44 fora da sprint (22/11); papéis de orquestração v1.5 (26/11); aceite do #89 (27/11); aceite da #100 com ressalvas e da #101 (29/11); encerramento antecipado para 29/11 (29/11).
+- Autorizações pendentes: registro das migrações 024 a 026 no piloto; regra de firewall; decisão sobre a exposição definitiva do `EscalaReinoLab`; CI de testes.
+- Issues fechadas nesta sprint: #28, #29, #30, #89, #100 e #101.
+- Ajustes manuais pendentes: campo `Sprint` de #51 e #69 no Project, não verificado nesta conferência; confirmar pelo responsável conforme a sprint seguinte.
+- Melhorias futuras: #85, #86, #87, #91 e #97 seguem abertas (estado conferido em 29/11/2026; atribuição de sprint não conferida); a #88 segue com a fase 2 pendente.
+
+### Passagem para a próxima conversa
+
+- Estado atual e versão de referência: `main` em `edc7992`. Este rascunho de encerramento está na branch `docs/encerramento-sprint-03`, ainda sem commit.
+- Ambiente relevante: nenhum ambiente de laboratório ativo; `lab-101` derrubado e removido em 29/11/2026.
+- Leituras essenciais: comentário da #101 (`7258046111`), seção 3 deste documento e os comentários de 29/11 nas #100 e #101.
+- Último passo comprovado: aceite e fechamento da #101 (29/11/2026), com PRs #104, #105 e #106 mergeados.
+- Próximo passo e seus limites: decidir o destino da #51 e das pendências de infraestrutura. Qualquer ação de banco, firewall ou CI depende de autorização expressa do responsável.
+- Planejamento seguinte: **não há planning da Sprint 4 registrada no repositório.** Registrar a planning ou a pendência antes de iniciar a próxima sprint.
+
+### Revisão, aceite e complementos
+
+- Conferência do registro: Claude (orquestração), em 29/11/2026, por leitura das issues, PRs e comentários citados. Não houve revisão independente deste documento.
+- Aceite do encerramento pelo PO/PM: **pendente**.
+- Complementos posteriores: esta seção é o retrato de 29/11/2026; atualizações futuras entram como linhas datadas.
+
+Referência de processo: [guia de trabalho no GitHub](../../operacao/GUIA-TRABALHO-GITHUB.md). Manter o estado presente no documento de estado atual e o retrato datado neste encerramento.
