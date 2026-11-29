@@ -35,14 +35,17 @@ A validação exige **estritamente as quatro categorias obrigatórias**, sem cat
 O executor de catálogo impõe proteções ativas contra interferências de ambiente:
 1. **`-X`**: Ignora `.psqlrc` do sistema ou usuário.
 2. **`-q`**: Execução silenciosa (quiet), eliminando ecos de comandos de configuração de sessão.
-3. **Destino de Rede e Porta Fixados**: Passa explicitamente `-h 127.0.0.1 -p 5432` nos argumentos do cliente `psql`, impedindo conexão a sockets Unix inesperados ou instâncias secundárias.
-4. **Neutralização de Variáveis libpq**: O subprocesso é iniciado com ambiente sanitizado sem variáveis `PG*` do host (`PGHOST`, `PGPORT`, `PGDATABASE`, `PGUSER`, `PGPASSFILE`, `PGSERVICE`, etc.).
-5. **Sessão Somente Leitura**: Executa explicitamente `set session characteristics as transaction read only` na abertura da sessão, antes da consulta de catálogo, assegurando que o motor do PostgreSQL recuse qualquer mutação de estado.
-6. **Contexto de Serialização Fixado (`search_path`)**: Executa explicitamente `set search_path = pg_catalog, public` antes da consulta. Isso fixa o contexto de serialização do cast `regprocedure::text` em `pg_proc`, impedindo variações de hash decorrentes de divergências de visibilidade entre sessões.
-7. **Usuário Restrito**: Acesso permitido exclusivamente ao usuário `postgres`.
+3. **Destino de Rede e Porta Fixados**: Passa explicitamente `-h 127.0.0.1 -p 5432` nos argumentos do cliente `psql`. Essa fixação direciona o cliente à interface de loopback e à porta padrão do PostgreSQL, evitando uso acidental de sockets Unix padrão do sistema ou portas não especificadas. Contudo, não impede conexões a instâncias redirecionadas ou configurações de proxy/túnel de rede anômalas no próprio ambiente do contêiner.
+4. **Isolamento de Ambiente no Contêiner (`env -i PATH=...`)**: O comando executado no contêiner utiliza o wrapper `env -i PATH=<containerPath> psql ...`. Isso garante que o processo do cliente `psql` seja iniciado com tabela de variáveis de ambiente limpa, neutralizando parâmetros internos do contêiner (como `PGHOSTADDR`, `PGSERVICEFILE`, `PGPASSFILE`, `PGSSLMODE`, `PGCONNECT_TIMEOUT`, `PGOPTIONS`) que poderiam desviar a conexão ou alterar o comportamento do cliente.
+5. **Neutralização de Variáveis libpq no Host**: O subprocesso `docker` no host é iniciado com ambiente sanitizado sem variáveis `PG*` do host (`PGHOST`, `PGPORT`, `PGDATABASE`, `PGUSER`, `PGPASSFILE`, `PGSERVICE`, etc.), atuando como defesa em profundidade.
+6. **Sessão Somente Leitura**: Executa explicitamente `set session characteristics as transaction read only` na abertura da sessão, antes da consulta de catálogo, assegurando que o motor do PostgreSQL recuse qualquer mutação de estado.
+7. **Contexto de Serialização Fixado (`search_path`)**: Executa explicitamente `set search_path = pg_catalog, public` antes da consulta. Isso fixa o contexto de serialização do cast `regprocedure::text` em `pg_proc`, impedindo variações de hash decorrentes de divergências de visibilidade entre sessões.
+8. **Usuário Restrito**: Acesso permitido exclusivamente ao usuário `postgres`.
 
 > [!NOTE]
-> **Nota sobre Hermeticidade:** O script neutraliza ativamente o ambiente do host e impõe flags estritas de conexão no cliente `psql`. Contudo, a hermeticidade interna final depende da configuração da imagem Docker e do ambiente em execução dentro do contêiner.
+> **Garantias Efetivas e Limites de Dependência do Ambiente:**
+> - **O que a ferramenta garante:** (a) neutralização das variáveis `PG*` do host no processo Docker; (b) limpeza completa das variáveis herdadas do contêiner via wrapper `env -i PATH=...` antes de iniciar o `psql`; (c) destino de rede e porta explícitos na linha de comando (`-h 127.0.0.1 -p 5432`); (d) sessão psql em modo estritamente somente leitura (`transaction_read_only = on`); (e) fixação determinística do `search_path = pg_catalog, public`.
+> - **O que depende do ambiente:** a resolução interna de loopback no contêiner (ausência de túneis, proxies ou regras de redirecionamento anômalas na rede do contêiner) e a integridade da imagem Docker subjacente.
 
 ### 3.2 Consulta de Catálogo (Somente Leitura)
 A ferramenta executa exclusivamente uma única consulta `SELECT` sobre os metadados do PostgreSQL (`pg_class`, `pg_namespace`, `pg_index`, `pg_constraint`, `pg_sequences`, `pg_proc`), sem qualquer comando DDL ou DML:

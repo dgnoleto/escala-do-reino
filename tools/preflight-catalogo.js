@@ -49,6 +49,9 @@ export const DEFAULT_MANIFEST_PATH = 'docs/sql/preflight/manifest-catalogo.json'
 export const DEFAULT_INTERNAL_HOST = '127.0.0.1';
 export const DEFAULT_INTERNAL_PORT = '5432';
 
+export const DEFAULT_CONTAINER_PATH =
+  '/nix/var/nix/profiles/default/bin:/usr/lib/postgresql/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin';
+
 export const SESSION_READ_ONLY_CMD = 'set session characteristics as transaction read only';
 export const SESSION_SEARCH_PATH_CMD = 'set search_path = pg_catalog, public';
 
@@ -455,6 +458,7 @@ export function buildPsqlArgs({
   port = DEFAULT_INTERNAL_PORT,
   sql,
   isDocker = true,
+  containerPath = DEFAULT_CONTAINER_PATH,
 }) {
   const psqlBaseArgs = [
     'psql',
@@ -475,7 +479,15 @@ export function buildPsqlArgs({
   ];
 
   if (isDocker) {
-    return ['exec', '-i', container, ...psqlBaseArgs];
+    return [
+      'exec',
+      '-i',
+      container,
+      'env',
+      '-i',
+      `PATH=${containerPath}`,
+      ...psqlBaseArgs,
+    ];
   }
   return psqlBaseArgs;
 }

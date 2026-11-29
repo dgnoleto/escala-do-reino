@@ -23,6 +23,7 @@ import {
   DEFAULT_MANIFEST_PATH,
   DEFAULT_INTERNAL_HOST,
   DEFAULT_INTERNAL_PORT,
+  DEFAULT_CONTAINER_PATH,
   SESSION_READ_ONLY_CMD,
   SESSION_SEARCH_PATH_CMD,
   CATALOG_QUERY,
@@ -472,7 +473,7 @@ describe('Garantia de Somente Leitura e Argumentos do Cliente psql (Achado 2)', 
     assert.equal(thirdCmd, CATALOG_QUERY);
   });
 
-  test('buildPsqlArgs formata execução docker com docker exec -i', () => {
+  test('buildPsqlArgs formata execução docker com docker exec -i e isolamento env -i (Achado 2)', () => {
     const args = buildPsqlArgs({
       container: 'supabase_db_ensaio-58',
       banco: 'postgres',
@@ -483,7 +484,46 @@ describe('Garantia de Somente Leitura e Argumentos do Cliente psql (Achado 2)', 
     assert.equal(args[0], 'exec');
     assert.equal(args[1], '-i');
     assert.equal(args[2], 'supabase_db_ensaio-58');
-    assert.equal(args[3], 'psql');
+    assert.equal(args[3], 'env');
+    assert.equal(args[4], '-i');
+    assert.equal(args[5], `PATH=${DEFAULT_CONTAINER_PATH}`);
+    assert.equal(args[6], 'psql');
+  });
+
+  test('garante montagem com wrapper env -i sem herança de variáveis internas (Achado 2 Rodada 3)', () => {
+    // Teste estrito sem conexão: inspeciona exclusivamente a montagem dos argumentos
+    const customPath = '/usr/bin:/bin';
+    const args = buildPsqlArgs({
+      container: 'supabase_db_ensaio-58',
+      banco: 'escala_rehearsal_test',
+      user: 'postgres',
+      sql: 'SELECT 1;',
+      isDocker: true,
+      containerPath: customPath,
+    });
+
+    // 1. O comando interno no contêiner inicia com 'env' '-i'
+    const envIdx = args.indexOf('env');
+    assert.ok(envIdx !== -1, "Deve invocar o binário 'env'");
+    assert.equal(args[envIdx + 1], '-i', "Deve passar a flag '-i' para limpar completamente o ambiente herdado");
+    assert.equal(args[envIdx + 2], `PATH=${customPath}`, 'Deve repassar apenas a variável PATH controlada');
+    assert.equal(args[envIdx + 3], 'psql', "O cliente psql deve ser invocado imediatamente após 'env -i PATH=...'");
+
+    // 2. Não utiliza a flag -e do docker exec (que não neutralizaria variáveis preexistentes)
+    assert.equal(args.includes('-e'), false, "Não deve utilizar a flag '-e' do docker exec");
+
+    // 3. Nenhum parâmetro libpq (PG*) é injetado como variável de ambiente no comando do contêiner
+    const psqlIdx = args.indexOf('psql');
+    const envVars = args.slice(envIdx + 2, psqlIdx);
+    assert.equal(envVars.length, 1, "Apenas a variável PATH deve ser repassada ao wrapper 'env -i'");
+    assert.match(envVars[0], /^PATH=/, `Apenas PATH deve ser configurado no wrapper env -i, encontrado: ${envVars[0]}`);
+
+    // Garante que nenhuma flag ou argumento contenha PG* em formato de variável de ambiente
+    for (const token of args) {
+      if (token.includes('=')) {
+        assert.equal(/^PG/i.test(token), false, `Nenhuma variável PG* pode ser configurada: ${token}`);
+      }
+    }
   });
 
   test('buildPsqlArgs fixa explicitamente host e porta internos padrão (Achado 2)', () => {
