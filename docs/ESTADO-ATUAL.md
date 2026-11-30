@@ -1,6 +1,28 @@
 # Estado atual — Escala do Reino
 
-Atualização do checkpoint local: 14/11/2026. As versões de main e provas históricas abaixo conservam a data de sua conferência original. Este documento resume o estado conhecido e deve ser atualizado a cada entrega relevante. Relatórios históricos preservam os fatos de sua própria data; consultar também as issues abertas.
+Atualização do checkpoint local: 29/11/2026 (checkpoint atual, no topo). As versões de main e provas históricas abaixo conservam a data de sua conferência original. Este documento resume o estado conhecido e deve ser atualizado a cada entrega relevante. Relatórios históricos preservam os fatos de sua própria data; consultar também as issues abertas.
+
+## Atualização de 30/11/2026 — firewall do EscalaReinoLab
+
+- **Regra aplicada pelo responsável:** "Bloqueio portas EscalaReinoLab (54321-54329)", entrada, TCP 54321 a 54329, ação de bloqueio, todos os perfis. Conferida como habilitada.
+- **Teste:** celular e PC da rede local não acessam pelo caminho informado. `http://127.0.0.1:54321/` responde (HTTP 404 na raiz do gateway), então o serviço continua no ar para o próprio computador.
+- **Risco ainda aberto:** as portas seguem publicadas em `0.0.0.0` no `EscalaReinoLab` (54321, 54322, 54323, 54324 e 54327). A regra é barreira no Windows, não correção. A correção definitiva é recriar o contêiner publicando só em `127.0.0.1`, o que interrompe o ambiente e exige autorização separada.
+- **IP `54.232.189.113`:** aparece atribuído ao adaptador "Topaz Loopback". Natureza (público, interno ou de software de VPN) não confirmada. Pendência continua aberta.
+- **#58 (reconciliação de baseline):** os critérios de ACL, índices, constraints e sequências e de banco de ensaio equivalente ao piloto foram marcados como atendidos em 30/11/2026, com a decisão do responsável. O critério de preflight foi marcado com ressalva: verifica catálogo, não corpos de função. As seis funções divergentes seguem com #86 e #91. Evidências publicadas: PR #114 (relatório do passo 3), PR #115 (plano aprovado) e PR #116 (comparação com o piloto, mesclado). O banco e o contêiner de ensaio foram removidos. Aceite final e fechamento da issue dependem do responsável.
+
+## Checkpoint de 29/11/2026 — Sprint 3 encerrada; Sprint 4 em andamento; #69 concluída
+
+**Repositório.** `main` em `3262e39` (PR #111, merge da correção da #69). Checkout local em `main`, sem alterações pendentes.
+
+**Sprint 3 (16 a 29/11/2026).** Encerrada documentalmente, com aceite do responsável registrado em 29/11/2026 (PR #107 e PR #108). Entregas: #28, #29 e #30 fechadas com ressalvas; #89 fechada (PR #98); #100 e #101 fechadas com aceite em 29/11 (PRs #103 e #104). Não concluídas: #51 (carry-over, no Backlog); #58 (bloqueada, no Backlog ao encerrar a Sprint 3; depois incluída na Sprint 4). Pendências registradas: migrações 024 a 026 sem registro no histórico do piloto; portas do `EscalaReinoLab` expostas em `0.0.0.0`, com regra de firewall ainda não aplicada; IP `54.232.189.113` a confirmar; rótulo "Papéis: membro ()"; "Criar minha igreja" para membro já vinculado (#85).
+
+**Sprint 4 (30/11 a 13/12/2026, 14 dias; início efetivo em 29/11, sem alteração das datas).** Objetivo: finalizar os cadastros iniciais antes da etapa em que o culto acontece. Capacidade: 1 a 1,5 hora por dia. Iteração criada no Project e conferida. Itens: #69 concluída em 29/11; #91, #86, #72 e #85 em "Pronto para iniciar". #58 foi desbloqueada em 29/11 (#69 corrigida, autorização expressa para SQL e para o contêiner de ensaio) e incluída na Sprint 4; o estado posterior está na atualização de 30/11 acima. #91 depende do ensaio, que depende da #58.
+
+**Suíte e scripts de ensaio.** `npm test` roda somente `test/**/*.test.js` (746 testes, 746 passando, em clone descartável, com espião de `child_process` sem chamadas a Docker ou psql). O script de deploy/rollback virou `tools/deploy-rollback-rehearsal.js` e exige confirmação e banco `escala_rehearsal_*`. O módulo de autenticação de navegador virou `tools/local-auth-lab.js`. **A restrição de 14/11 (não executar `npm test` sem caminho) deixa de valer**, porque a correção foi entregue e a #69 está fechada.
+
+**Laboratório.** A função residual `app_private.has_church_settings_access` foi removida do banco `postgres` do contêiner `supabase_db_escala-convites-http-lab`, por decisão do responsável em 29/11 (sem dependentes; definição guardada em arquivo local). Os demais bancos desse contêiner (`escala_rehearsal_024`, `escala_recovery_verify_024`, `escala_concurrency_057`, `escala_rehearsal_057_contido`) foram preservados. O ambiente `lab-101` criado para as validações da #100 e da #101 foi derrubado e removido em 29/11.
+
+**Pendências abertas com dono.** Aplicação de firewall e confirmação do IP (responsável); registro das migrações 024 a 026 no piloto (responsável, com SQL na seção 8 do registro de 27/11); CI de testes (#80, decisão do responsável); fase 2 da permissão de dirigente (#88); acesso de agentes ao piloto (#72, na Sprint 4).
 
 ## Checkpoint de 14/11/2026 — Issue #57 concluída no piloto; planejamento na tela real com defeitos conhecidos
 
