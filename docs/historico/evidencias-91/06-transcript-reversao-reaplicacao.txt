@@ -1,0 +1,37 @@
+### Transcript #91 — reversão e reaplicação no ensaio escala_rehearsal_021 — 2026-11-30T23:32:12Z
+### 1) Aplicação de 02-reversao (80a159c)
+BEGIN
+CREATE FUNCTION
+CREATE FUNCTION
+CREATE FUNCTION
+CREATE FUNCTION
+COMMIT
+exit=0
+### 2) Hashes e ACL após reversão
+                        funcao                         |            md5_corpo             |                      acl                       
+-------------------------------------------------------+----------------------------------+------------------------------------------------
+ app_private.is_event_type_used(uuid,uuid,text)        | 4cc649f14ed654baf091b50f1f074662 | {postgres=X/postgres}
+ app_private.is_standard_activity_used(uuid,uuid,text) | 742317345cad3e3504d2babc91a0ebef | {postgres=X/postgres}
+ delete_event_type(uuid,uuid,uuid)                     | 6abfc98d628d4ea6d0628987f136fd1b | {postgres=X/postgres,authenticated=X/postgres}
+ delete_standard_activity(uuid,uuid,uuid)              | 617c45805f69f81ed16d4c4e1fea29c0 | {postgres=X/postgres,authenticated=X/postgres}
+(4 rows)
+
+### 3) Aplicação de 01-aplicacao (8743f7d/main)
+BEGIN
+CREATE FUNCTION
+CREATE FUNCTION
+CREATE FUNCTION
+CREATE FUNCTION
+COMMIT
+exit=0
+### 4) Hashes e ACL após aplicação
+                        funcao                         |            md5_corpo             |                      acl                       
+-------------------------------------------------------+----------------------------------+------------------------------------------------
+ app_private.is_event_type_used(uuid,uuid,text)        | 1706da6fcdb89b856d5e70ccf267bfe3 | {postgres=X/postgres}
+ app_private.is_standard_activity_used(uuid,uuid,text) | 9a9f11d961ba92cfc6b8c02291e785eb | {postgres=X/postgres}
+ delete_event_type(uuid,uuid,uuid)                     | 58ad2f44178fd205fa457706cc2a5f45 | {postgres=X/postgres,authenticated=X/postgres}
+ delete_standard_activity(uuid,uuid,uuid)              | 4ad3ee0cb24293bf28ffa2bc40d78f1d | {postgres=X/postgres,authenticated=X/postgres}
+(4 rows)
+
+### 5) Fixtures residuais
+0
