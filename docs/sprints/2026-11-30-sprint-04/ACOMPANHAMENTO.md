@@ -1,6 +1,6 @@
 # Sprint 4 — acompanhamento
 
-Estado do registro: **planning aprovada pelo responsável em 29/11/2026, com cinco itens selecionados. Aplicação no Project pendente de autorização expressa. Não é aceite de entrega.**
+Estado do registro: **planning aprovada pelo responsável em 29/11/2026, com seis itens selecionados (#58 incluída em 30/11/2026, após desbloqueio registrado em 29/11/2026). Aplicação no Project pendente de conferência e de autorização expressa. Não é aceite de entrega.**
 
 ## 1. Calendário e fonte
 
@@ -32,7 +32,9 @@ Estado do registro: **planning aprovada pelo responsável em 29/11/2026, com cin
 
 Base: a disponibilidade informada multiplicada pelos dias da sprint. Nenhuma issue está estimada, e a capacidade precisa cobrir implementação, testes, revisão e aceite.
 
-### 2.3 Itens selecionados (redução de 12 para 5)
+### 2.3 Itens selecionados (redução de 12 para 6)
+
+Atualização de 30/11/2026: a #58 passou para a Sprint 4 depois de desbloqueada na issue, com autorização expressa registrada em 29/11/2026 (registro do dia 29/11). Ela deixou a seção 2.4.
 
 A lista original tinha 12 issues sem estimativa para 14 a 21 horas. A redução abaixo prioriza segurança, dependências e frentes pequenas, e segue a regra de uma frente complexa por vez (AGENTS, seção 1.7, item 6). Ela pode ser revista pelo responsável.
 
@@ -45,13 +47,13 @@ Itens que já estavam fechados antes da planning e por isso não entram: #89 e #
 | [#86](https://github.com/dgnoleto/escala-do-reino/issues/86) deriva entre banco e repositório | `list_church_members_admin` e `manage_church_admin` com versão não versionada; tela Membros retorna 403 | Verificação do piloto e do repositório | Não estimado | Selecionada; bug de uso real | Sprint 4 · Pronto para iniciar |
 | [#72](https://github.com/dgnoleto/escala-do-reino/issues/72) conter acesso MCP de agentes ao piloto | Restringir o acesso dos agentes ao piloto Supabase | Decisão do responsável sobre o escopo de acesso | Não estimado | Selecionada; natureza de segurança | Sprint 4 · Pronto para iniciar, após a decisão |
 | [#85](https://github.com/dgnoleto/escala-do-reino/issues/85) "Criar minha igreja" exibida a convidado ou membro já vinculado | Opção indevida removida para quem já é membro | Nenhuma | Não estimado. Frente pequena | Selecionada | Sprint 4 · Pronto para iniciar |
+| [#58](https://github.com/dgnoleto/escala-do-reino/issues/58) laboratório (Gate 3 SQL 024) | Passo 4 (preflight de catálogo) implementado e aprovado na terceira reauditoria do Codex; PR [#112](https://github.com/dgnoleto/escala-do-reino/pull/112) aberto, aguardando decisão de merge. Evidências versionadas do plano e dos relatórios ainda pendentes | #69 concluída; condição de desbloqueio e autorização registradas nos comentários da issue | Não estimado | Selecionada após desbloqueio (29/11/2026) | Sprint 4 · Pronto para iniciar |
 
 ### 2.4 Itens fora da sprint (Backlog)
 
 | Issue | Motivo da saída na redução |
 |---|---|
 | [#51](https://github.com/dgnoleto/escala-do-reino/issues/51) integração à navegação autenticada (carry-over) | Frente grande; CA04 exige segunda igreja de teste. Pode voltar se o responsável decidir priorizá-la |
-| [#58](https://github.com/dgnoleto/escala-do-reino/issues/58) laboratório (Gate 3 SQL 024) | Bloqueada. Entra no Backlog até a condição de desbloqueio ser registrada na issue |
 | [#88](https://github.com/dgnoleto/escala-do-reino/issues/88) fase 2 (permissão para dirigente) | Exige autorização SQL e revisão do Codex; frente complexa, a ser priorizada depois de #91 |
 | [#80](https://github.com/dgnoleto/escala-do-reino/issues/80) CI de testes | Depende da decisão do responsável sobre GitHub Actions |
 | [#87](https://github.com/dgnoleto/escala-do-reino/issues/87) leitura da programação negada | Depende de decisão de regra de negócio do responsável |
@@ -65,7 +67,7 @@ Itens que já estavam fechados antes da planning e por isso não entram: #89 e #
 | Item | O que falta e motivo | Impacto | Destino proposto | Decisão do PO/PM |
 |---|---|---|---|---|
 | [#51](https://github.com/dgnoleto/escala-do-reino/issues/51) | Critérios CA04 a CA08 não concluídos | Compromisso da Sprint 3 não entregue | Backlog (seção 2.4) | Pendente de confirmação |
-| [#58](https://github.com/dgnoleto/escala-do-reino/issues/58) | Bloqueada desde 22/11 | Dependência de #91 | Backlog até desbloqueio | Pendente de confirmação |
+| [#58](https://github.com/dgnoleto/escala-do-reino/issues/58) | Bloqueada desde 22/11; desbloqueada em 29/11/2026 com autorização registrada na issue. Passo 4 aguarda merge do PR #112 | Dependência de #91 | Sprint 4 (seção 2.3) | Desbloqueio registrado pelo responsável (registro de 29/11/2026) |
 | Migrações 024 a 026 no piloto | Histórico registra só 020 a 023; SQL pronto na seção 8 do registro de 27/11 | Operação de banco não concluída | Executar com autorização ou liberar a ferramenta | Pendente |
 | Portas do `EscalaReinoLab` | Publicadas em `0.0.0.0`; firewall não aplicado (exige administrador) | Risco de segurança na rede local | Tratar como prioridade de segurança | Pendente |
 | IP `54.232.189.113` | Confirmação de endereço público pendente | Possível exposição à internet | Confirmar com operadora ou roteador | Pendente |
@@ -75,7 +77,7 @@ Itens que já estavam fechados antes da planning e por isso não entram: #89 e #
 
 - **Fora do escopo:** itens da seção 2.4.
 - **Riscos fundamentados:**
-  - #91 depende do ensaio com #58, que está bloqueada. Se #58 não for desbloqueada, #91 fica parada na etapa de ensaio. Tratamento: decidir o desbloqueio ou aceitar que #91 fica só na preparação.
+  - #91 depende do ensaio com #58. A #58 foi desbloqueada em 29/11/2026, mas o ensaio só deve seguir depois do merge do PR #112 e da conclusão da #58. Tratamento: decisão de merge do PR #112 e conclusão da #58 antes do ensaio da #91; sem isso, #91 fica só na preparação.
   - Portas do laboratório expostas na rede local (confirmado no host). Tratamento: regra de firewall como administrador.
   - Acesso de agentes ao piloto (#72). Tratamento: decisão do responsável sobre o escopo.
 - **Critérios de saída:** evidência por issue, conforme o método de validação de cada uma. Não declarar aceite por commit, merge ou contagem de testes.
@@ -86,13 +88,14 @@ Itens que já estavam fechados antes da planning e por isso não entram: #89 e #
 | Item/campo | Decisão autorizada | Resultado conferido | Pendência manual para PO/PM |
 |---|---|---|---|
 | Iteração Sprint 4 (início 30/11/2026, 14 dias) | Decisão registrada, aplicação não autorizada | Não aplicado | Criar a iteração no Project, ou autorizar a criação |
-| Campo Sprint das 5 issues selecionadas | Decisão registrada, aplicação não autorizada | Não aplicado | Atribuir Sprint 4 após a criação da iteração |
-| Status das 5 issues selecionadas | Decisão registrada, aplicação não autorizada | Não aplicado | Pronto para iniciar |
-| #51 e #58 | Decisão de Backlog registrada, aplicação não autorizada | Não aplicado | Retirar Sprint 4 se já tiverem sido atribuídas |
+| Campo Sprint das 6 issues selecionadas | Decisão registrada, aplicação não autorizada | Não aplicado nesta atualização | Atribuir Sprint 4 após a criação da iteração |
+| Status das 6 issues selecionadas | Decisão registrada, aplicação não autorizada | Não aplicado nesta atualização | Pronto para iniciar |
+| #58 | Desbloqueio e inclusão na Sprint 4 registrados no registro de 29/11 (aplicação no Project relatada, não conferida nesta atualização) | Não conferido | Conferir Sprint e status da #58 no Project |
+| #51 | Decisão de Backlog registrada, aplicação não autorizada | Não aplicado | Retirar Sprint 4 se já tiver sido atribuída |
 
 ## 6. Aprovação e próximo passo
 
-- **Decisão do PO/PM:** planning aprovada em 29/11/2026, com início em 30/11/2026, duração de 14 dias, capacidade de 1 a 1,5 hora por dia, objetivo de cadastros iniciais e os cinco itens da seção 2.3. #51, #58 e os demais itens da seção 2.4 ficam no Backlog.
+- **Decisão do PO/PM:** planning aprovada em 29/11/2026, com início em 30/11/2026, duração de 14 dias, capacidade de 1 a 1,5 hora por dia, objetivo de cadastros iniciais e os seis itens da seção 2.3, incluindo a #58 após desbloqueio (atualização de 30/11/2026). #51 e os demais itens da seção 2.4 ficam no Backlog.
 - **Próxima tarefa autorizada:** criar a iteração e aplicar os campos no Project, somente após autorização.
 - **Próxima revisão/planning:** a definir pelo responsável.
 
