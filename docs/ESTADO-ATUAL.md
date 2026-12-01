@@ -8,9 +8,9 @@ Atualização do checkpoint local: 29/11/2026 (checkpoint atual, no topo). As ve
 - **Arquivos de runtime do Kong:** `kong.yml` e o certificado `localhost.crt`/`.key` gerados pela CLI foram copiados do contêiner original para o novo. Sem eles, o Kong não ficava saudável.
 - **Contêineres de rollback:** os originais renomeados para `-pre127` foram removidos em 01/12. Os volumes foram mantidos.
 - **Escala-ensaio-021:** removido em 01/12, por decisão do responsável. Não havia volume nomeado; o banco existia só na camada do contêiner e não foi preservado.
-- **Pendente:** a regra de firewall "Bloqueio portas EscalaReinoLab (54321-54329)" segue ativa. A remoção exige PowerShell elevado, que não foi executado; ela é redundante com a publicação em `127.0.0.1`.
-- **Pendente:** `supabase_vector_EscalaReinoLab` segue em loop de reinício. Sem ele, o banco, a API e a autenticação funcionam; perde-se apenas a coleta de logs do Studio. A causa é o `DOCKER_HOST=http://host.docker.internal:2375` do contêiner, sem socket montado.
-- **Risco de reaplicação:** a CLI do Supabase (2.119.0) criou esse projeto com publicação em `0.0.0.0` e não oferece opção de IP de publicação no `config.toml`. Executar `supabase stop` ou `supabase start` nesse projeto recria as portas em `0.0.0.0`. Ver o registro em `docs/ambientes/LABORATORIOS.md`.
+- **Firewall:** a regra "Bloqueio portas EscalaReinoLab (54321-54329)" foi removida pelo responsável em 01/12, por ser redundante com a publicação em `127.0.0.1`.
+- **Vector:** `supabase_vector_EscalaReinoLab` (loop de reinício) foi removido em 01/12, por decisão do responsável. Sem ele, banco, API e autenticação seguem funcionando; deixa de haver coleta de logs para o Studio.
+- **Decisão sobre a CLI:** o projeto `EscalaReinoLab` deixa de ser gerenciado pela CLI do Supabase. Não executar `supabase stop`, `supabase start` nem `supabase db reset` nele, porque a CLI 2.119.0 recria as portas em `0.0.0.0`. Ver o aviso em `docs/ambientes/LABORATORIOS.md`.
 - **IP `54.232.189.113` no adaptador "Topaz Loopback":** o adaptador é um "Microsoft KM-TEST Loopback Adapter" instalado manualmente em 06/10/2026. O IP foi configurado à mão. Quem fez essa configuração não foi identificado pelos registros do Windows; pendência aberta com o responsável.
 
 ## Atualização de 30/11/2026 — firewall do EscalaReinoLab
