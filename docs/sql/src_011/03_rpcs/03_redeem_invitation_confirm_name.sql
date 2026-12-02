@@ -74,6 +74,8 @@ begin
 
   -- Trava por e-mail normalizado da conta antes de qualquer bloqueio de linha de domínio (mesma chave de create_my_church e da emissão de convites).
   perform pg_catalog.pg_advisory_xact_lock(pg_catalog.hashtextextended('escala_elegibilidade_email:' || ((select pg_catalog.lower(pg_catalog.btrim(u.email)) from auth.users u where u.id = v_user_id)), 0));
+$U
+  perform pg_catalog.pg_advisory_xact_lock(pg_catalog.hashtextextended('escala_elegibilidade_usuario:' || v_user_id::text, 0));
 
   -- Reconsulta de recibo existente
   select cr.action, cr.params_hash, cr.result_payload

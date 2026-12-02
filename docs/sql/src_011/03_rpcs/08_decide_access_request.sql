@@ -153,6 +153,8 @@ begin
   -- Aprovar concede vínculo à conta do e-mail; a mesma chave é usada por create_my_church e pelos resgates.
   -- Ordem global de travas: comando/quota -> e-mail -> linhas de domínio, para evitar ciclos.
   perform pg_catalog.pg_advisory_xact_lock(pg_catalog.hashtextextended('escala_elegibilidade_email:' || ((select pg_catalog.lower(pg_catalog.btrim(ai.recipient_email)) from app_private.access_invitations ai where ai.id = v_invitation_id)), 0));
+  -- Trava complementar por user_id do solicitante (imutável), lida antes das travas de linha.
+  perform pg_catalog.pg_advisory_xact_lock(pg_catalog.hashtextextended('escala_elegibilidade_usuario:' || (select ar.requester_user_id::text from app_private.access_requests ar where ar.id = p_request_id and ar.church_id = p_church_id), 0));
 
   -- 1) Igreja SHARE
   select c.id into v_church_id

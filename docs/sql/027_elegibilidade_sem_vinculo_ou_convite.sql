@@ -115,6 +115,20 @@ begin
     return;
   end if;
 
+  -- Decisão 02/12/2026 (#85, achado do Antigravity confirmado): solicitação de nome pendente conta como convite em andamento
+  if exists (
+    select 1
+    from app_private.access_requests ar
+    join app_private.churches c on c.id = ar.church_id and c.status = 'active'
+    join app_private.members m on m.church_id = ar.church_id and m.id = ar.member_id and m.status = 'active'
+    where ar.requester_user_id = v_user_id
+      and ar.status = 'pending'
+      and ar.expires_at > clock_timestamp()
+  ) then
+    return query select false, 'pending_access_request'::text, null::text, null::uuid;
+    return;
+  end if;
+
   return query select true, 'eligible'::text, null::text, null::uuid;
 end;
 $function$;
@@ -249,6 +263,10 @@ begin
   -- Assim a checagem de elegibilidade abaixo enxerga o efeito de qualquer operação concorrente já confirmada.
   perform pg_catalog.pg_advisory_xact_lock(hashtextextended('escala_elegibilidade_email:' || ((select pg_catalog.lower(pg_catalog.btrim(u.email)) from auth.users u where u.id = v_user_id)), 0));
 
+  -- Trava complementar por user_id (imutável): cobre escritores que conhecem a conta mas não o e-mail
+  -- (resgate, aprovação e proposta de nome). Ordem: cota -> e-mail -> usuário -> linhas de domínio.
+  perform pg_catalog.pg_advisory_xact_lock(hashtextextended('escala_elegibilidade_usuario:' || v_user_id::text, 0));
+
   -- Verificação de status da conta em auth.users
   select
     u.email_confirmed_at is not null,
@@ -350,6 +368,18 @@ begin
       and ai.expires_at > clock_timestamp()
   ) then
     raise exception 'Conta com convite de acesso pendente não pode criar nova igreja.' using errcode = '42501';
+  end if;
+
+  if exists (
+    select 1
+    from app_private.access_requests ar
+    join app_private.churches c on c.id = ar.church_id and c.status = 'active'
+    join app_private.members m on m.church_id = ar.church_id and m.id = ar.member_id and m.status = 'active'
+    where ar.requester_user_id = v_user_id
+      and ar.status = 'pending'
+      and ar.expires_at > clock_timestamp()
+  ) then
+    raise exception 'Conta com solicitação de nome pendente não pode criar nova igreja.' using errcode = '42501';
   end if;
 
   -- Limite técnico de taxa compartilhada para criação de igrejas (10 por dia)

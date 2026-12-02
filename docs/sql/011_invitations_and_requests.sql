@@ -727,6 +727,8 @@ begin
 
   -- Trava por e-mail normalizado da conta antes de qualquer bloqueio de linha de domínio (mesma chave de create_my_church e da emissão de convites).
   perform pg_catalog.pg_advisory_xact_lock(pg_catalog.hashtextextended('escala_elegibilidade_email:' || ((select pg_catalog.lower(pg_catalog.btrim(u.email)) from auth.users u where u.id = v_user_id)), 0));
+$U
+  perform pg_catalog.pg_advisory_xact_lock(pg_catalog.hashtextextended('escala_elegibilidade_usuario:' || v_user_id::text, 0));
 
   -- Reconsulta de recibo existente
   select cr.action, cr.params_hash, cr.result_payload
@@ -981,6 +983,10 @@ begin
 
   -- Serialização transacional do comando por (auth.uid(), command_id) antes de bloqueios de domínio
   perform pg_catalog.pg_advisory_xact_lock(pg_catalog.hashtext(v_user_id::text), pg_catalog.hashtext(p_command_id::text));
+n  -- Trava por e-mail normalizado da conta (mesma chave de create_my_church e dos convites): proposta cria solicitação pendente, que impede criação de igreja.
+  perform pg_catalog.pg_advisory_xact_lock(pg_catalog.hashtextextended('escala_elegibilidade_email:' || ((select pg_catalog.lower(pg_catalog.btrim(u.email)) from auth.users u where u.id = v_user_id)), 0));
+  -- Trava complementar por user_id (imutável), após a trava por e-mail e antes das linhas de domínio.
+  perform pg_catalog.pg_advisory_xact_lock(pg_catalog.hashtextextended('escala_elegibilidade_usuario:' || v_user_id::text, 0));
 
   -- Reconsulta de recibo existente
   select cr.action, cr.params_hash, cr.result_payload
@@ -1607,6 +1613,8 @@ begin
   -- Aprovar concede vínculo à conta do e-mail; a mesma chave é usada por create_my_church e pelos resgates.
   -- Ordem global de travas: comando/quota -> e-mail -> linhas de domínio, para evitar ciclos.
   perform pg_catalog.pg_advisory_xact_lock(pg_catalog.hashtextextended('escala_elegibilidade_email:' || ((select pg_catalog.lower(pg_catalog.btrim(ai.recipient_email)) from app_private.access_invitations ai where ai.id = v_invitation_id)), 0));
+  -- Trava complementar por user_id do solicitante (imutável), lida antes das travas de linha.
+  perform pg_catalog.pg_advisory_xact_lock(pg_catalog.hashtextextended('escala_elegibilidade_usuario:' || (select ar.requester_user_id::text from app_private.access_requests ar where ar.id = p_request_id and ar.church_id = p_church_id), 0));
 
   -- 1) Igreja SHARE
   select c.id into v_church_id
