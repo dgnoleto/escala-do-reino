@@ -574,6 +574,14 @@ export default function AccessPendingPage() {
                 <p>Esta conta tem um convite de acesso em aberto. Conclua o acesso pelo convite recebido.</p>
               </div>
             </div>
+          ) : eligibilityData?.reason === 'pending_access_request' ? (
+            <div className="status-notice status-notice--warning" role="note">
+              <AlertCircle size={18} className="status-notice-icon" />
+              <div className="status-notice-text">
+                <strong>Solicitação de nome em análise</strong>
+                <p>Esta conta tem uma solicitação de nome de igreja aguardando decisão. A criação de nova igreja fica disponível após a decisão ou o vencimento da solicitação.</p>
+              </div>
+            </div>
           ) : (
             <div className="status-notice status-notice--warning" role="note">
               <AlertCircle size={18} className="status-notice-icon" />

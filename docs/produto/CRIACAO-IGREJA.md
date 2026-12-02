@@ -24,7 +24,7 @@ A identidade do usuário é derivada exclusivamente de `auth.uid()`. Nenhum endp
   ```
 - **Campos retornados:**
   - `eligible` (`boolean`): indica se a conta pode prosseguir com a criação.
-  - `reason` (`text`): código estruturado do motivo (`'eligible'`, `'already_admin'`, `'active_member'`, `'pending_invitation'`, `'email_not_confirmed'`, `'anonymous_user'`, `'blocked'`, `'account_deleted'`, `'user_not_found'`).
+  - `reason` (`text`): código estruturado do motivo (`'eligible'`, `'already_admin'`, `'active_member'`, `'pending_invitation'`, `'pending_access_request'`, `'email_not_confirmed'`, `'anonymous_user'`, `'blocked'`, `'account_deleted'`, `'user_not_found'`).
   - `active_admin_church_id` (`uuid`): identificador da igreja que a conta já administra ativamente (quando `reason = 'already_admin'`).
   - `active_admin_church_name` (`text`): nome da igreja que a conta já administra ativamente (quando `reason = 'already_admin'`).
 - **Critérios de elegibilidade avaliados:**

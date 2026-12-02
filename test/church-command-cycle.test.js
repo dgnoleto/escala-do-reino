@@ -342,6 +342,26 @@ describe('4. Verificação de Elegibilidade no Cliente', () => {
     assert.equal(res.reason, 'pending_invitation');
   });
 
+  it('solicitação de nome pendente retorna motivo dedicado (pending_access_request) e não elegível', async () => {
+    const mockSupabase = {
+      schema() {
+        return {
+          rpc() {
+            return Promise.resolve({
+              data: [{ eligible: false, reason: 'pending_access_request', active_admin_church_name: null }],
+              error: null,
+            });
+          },
+        };
+      },
+    };
+
+    const res = await checkChurchCreationEligibility(mockSupabase);
+    assert.equal(res.success, true);
+    assert.equal(res.eligible, false);
+    assert.equal(res.reason, 'pending_access_request');
+  });
+
   it('falha ao consultar elegibilidade não equivale a permissão (retorna success: false)', async () => {
     const mockSupabase = {
       schema() {
