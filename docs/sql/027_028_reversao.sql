@@ -1,32 +1,55 @@
 -- Escala do Reino: issue #85. Reversão do pacote 027 + 028 (027_028_instalacao_pacote.sql).
 -- Restaura as seis definições de partida (estado da 016 e da 009/027 anterior), copiadas do banco de ensaio
--- escala_rehearsal_024, cujas definições são idênticas às do piloto (md5 conferido por leitura somente leitura).
--- Pré-condição: o pacote já aplicado (estado novo). Tudo ou nada: uma única transação.
+-- escala_rehearsal_024, cujas definições e catálogo são idênticos aos do piloto (lidos por SELECT).
+-- Pré-condição: o catálogo do estado novo (validado antes). Pós-condição: catálogo de partida (validado depois).
+-- Tudo ou nada: uma única transação.
 -- STATUS: gerado localmente, não aplicado. Aplicar somente com autorização expressa do responsável.
 begin;
 set local lock_timeout = '5s';
 set local statement_timeout = '30s';
 
--- PREFLIGHT: confirma que o estado atual é o pacote aplicado
+-- PREFLIGHT: catálogo do estado novo (pacote aplicado)
 do $pre$
 declare
-  v_expected record;
-  v_md5 text;
-  v_vol "char";
+  v_e record;
+  v_n integer;
+  v_p record;
+  v_acl text[];
 begin
-  for v_expected in select * from (values
-    ('check_church_creation_eligibility','afffbe5395fd618758c6986d0e4a7fed','v'),
-    ('create_my_church','faf8ba19d10c2783fef68bd52c247079','v'),
-    ('issue_church_invitation','d61a544d564f72e598b6125a8559f471','v'),
-    ('redeem_invitation_confirm_name','f5fb92e6b311a1c92b225f77eeaadc69','v'),
-    ('redeem_invitation_propose_name','c1f96139a7183688c3fd412b6123af42','v'),
-    ('decide_access_request','42184eec20bda11047372e51ae6bbcbb','v')
-  ) as t(proname, md5, vol) loop
-    select md5(replace(p.prosrc, chr(13), '')), p.provolatile into v_md5, v_vol
-      from pg_proc p join pg_namespace n on n.oid = p.pronamespace
-      where n.nspname = 'public' and p.proname = v_expected.proname;
-    if v_md5 is distinct from v_expected.md5 or v_vol <> v_expected.vol::"char" then
-      raise exception 'Preflight: divergência em %', v_expected.proname;
+  for v_e in select * from (values
+    ('check_church_creation_eligibility','','TABLE(eligible boolean, reason text, active_admin_church_name text, active_admin_church_id uuid)','edab8f8f6c05a1cfad03a39afd47363b','v'),
+    ('create_my_church','p_command_id uuid, p_name text, p_creator_name text, p_timezone text, p_address text, p_google_maps_url text, p_default_duration_policy text','TABLE(church_id uuid, church_name text, member_id uuid, display_name text, timezone text, default_duration_policy text, is_admin boolean, already_existed boolean)','d049790db1702fe54358296115433ebb','v'),
+    ('issue_church_invitation','p_command_id uuid, p_church_id uuid, p_member_id uuid, p_recipient_email text','TABLE(invitation_id uuid, church_id uuid, member_id uuid, recipient_email text, raw_token text, expires_at timestamp with time zone, issued_at timestamp with time zone, previous_invitation_revoked boolean, previous_request_cancelled boolean)','c3337d308f82b8b18eaa7cb0ef26ea70','v'),
+    ('redeem_invitation_confirm_name','p_command_id uuid, p_raw_token text, p_expected_display_name text','TABLE(church_id uuid, church_name text, member_id uuid, display_name text, access_granted boolean, onboarding_completed_at timestamp with time zone)','3586b7b5a0349e13bd3c222ea4b45f23','v'),
+    ('redeem_invitation_propose_name','p_command_id uuid, p_raw_token text, p_proposed_display_name text','TABLE(request_id uuid, church_id uuid, member_id uuid, original_display_name text, proposed_display_name text, status text, expires_at timestamp with time zone, submitted_at timestamp with time zone)','96eeb2e76cff97febf2f43ccbb474c65','v'),
+    ('decide_access_request','p_command_id uuid, p_church_id uuid, p_request_id uuid, p_decision text','TABLE(request_id uuid, member_id uuid, final_display_name text, decision text, access_granted boolean, decided_at timestamp with time zone, error_code text)','b9e1b19e87cd28bfd561d352fb4df940','v')
+  ) as t(proname, args, res, md5, vol) loop
+    select count(*) into v_n from pg_proc p join pg_namespace n on n.oid = p.pronamespace
+      where n.nspname = 'public' and p.proname = v_e.proname;
+    if v_n <> 1 then
+      raise exception 'Preflight: % deve ter exatamente uma sobrecarga, encontrado %', v_e.proname, v_n;
+    end if;
+    select p.* into v_p from pg_proc p join pg_namespace n on n.oid = p.pronamespace
+      where n.nspname = 'public' and p.proname = v_e.proname;
+    if pg_get_function_identity_arguments(v_p.oid) <> v_e.args
+       or pg_get_function_result(v_p.oid) <> v_e.res then
+      raise exception 'Preflight: assinatura ou retorno divergente em %', v_e.proname;
+    end if;
+    if pg_get_userbyid(v_p.proowner) <> 'postgres' or not v_p.prosecdef then
+      raise exception 'Preflight: owner ou SECURITY DEFINER divergente em %', v_e.proname;
+    end if;
+    if cardinality(v_p.proconfig) <> 2
+       or not ('search_path=""' = any(v_p.proconfig))
+       or not ('statement_timeout=5s' = any(v_p.proconfig)) then
+      raise exception 'Preflight: proconfig divergente em %', v_e.proname;
+    end if;
+    select array_agg(pg_get_userbyid(a.grantee) order by pg_get_userbyid(a.grantee)) into v_acl
+      from aclexplode(v_p.proacl) a where a.privilege_type = 'EXECUTE';
+    if v_acl is distinct from array['authenticated','postgres'] then
+      raise exception 'Preflight: ACL EXECUTE divergente em % (%)', v_e.proname, v_acl;
+    end if;
+    if md5(replace(v_p.prosrc, chr(13), '')) <> v_e.md5 or v_p.provolatile::text <> v_e.vol then
+      raise exception 'Preflight: corpo ou volatilidade divergente em %', v_e.proname;
     end if;
   end loop;
 end
@@ -1611,26 +1634,48 @@ $function$
 
 
 
--- PÓS-CHECK: confirma que o estado voltou ao de partida
+-- PÓS-CHECK: catálogo do estado de partida
 do $post$
 declare
-  v_expected record;
-  v_md5 text;
-  v_vol "char";
+  v_e record;
+  v_n integer;
+  v_p record;
+  v_acl text[];
 begin
-  for v_expected in select * from (values
-    ('check_church_creation_eligibility','e16bfe51ac7c2322470869d9280a8169','s'),
-    ('create_my_church','3d10983a8f71f51bdbaf3532707b01f0','v'),
-    ('issue_church_invitation','3bcc6db61e5809ddc832e0a0ed6ff240','v'),
-    ('redeem_invitation_confirm_name','ac3f49f6e05eaf2fc212f4792838cd18','v'),
-    ('redeem_invitation_propose_name','a8fc4caa9c06dc8d6d010ce598d6d727','v'),
-    ('decide_access_request','51f41a3d6e20c3615db32cb05d958e21','v')
-  ) as t(proname, md5, vol) loop
-    select md5(replace(p.prosrc, chr(13), '')), p.provolatile into v_md5, v_vol
-      from pg_proc p join pg_namespace n on n.oid = p.pronamespace
-      where n.nspname = 'public' and p.proname = v_expected.proname;
-    if v_md5 is distinct from v_expected.md5 or v_vol <> v_expected.vol::"char" then
-      raise exception 'Pós-check: divergência em %', v_expected.proname;
+  for v_e in select * from (values
+    ('check_church_creation_eligibility','','TABLE(eligible boolean, reason text, active_admin_church_name text, active_admin_church_id uuid)','e16bfe51ac7c2322470869d9280a8169','s'),
+    ('create_my_church','p_command_id uuid, p_name text, p_creator_name text, p_timezone text, p_address text, p_google_maps_url text, p_default_duration_policy text','TABLE(church_id uuid, church_name text, member_id uuid, display_name text, timezone text, default_duration_policy text, is_admin boolean, already_existed boolean)','3d10983a8f71f51bdbaf3532707b01f0','v'),
+    ('issue_church_invitation','p_command_id uuid, p_church_id uuid, p_member_id uuid, p_recipient_email text','TABLE(invitation_id uuid, church_id uuid, member_id uuid, recipient_email text, raw_token text, expires_at timestamp with time zone, issued_at timestamp with time zone, previous_invitation_revoked boolean, previous_request_cancelled boolean)','3bcc6db61e5809ddc832e0a0ed6ff240','v'),
+    ('redeem_invitation_confirm_name','p_command_id uuid, p_raw_token text, p_expected_display_name text','TABLE(church_id uuid, church_name text, member_id uuid, display_name text, access_granted boolean, onboarding_completed_at timestamp with time zone)','ac3f49f6e05eaf2fc212f4792838cd18','v'),
+    ('redeem_invitation_propose_name','p_command_id uuid, p_raw_token text, p_proposed_display_name text','TABLE(request_id uuid, church_id uuid, member_id uuid, original_display_name text, proposed_display_name text, status text, expires_at timestamp with time zone, submitted_at timestamp with time zone)','a8fc4caa9c06dc8d6d010ce598d6d727','v'),
+    ('decide_access_request','p_command_id uuid, p_church_id uuid, p_request_id uuid, p_decision text','TABLE(request_id uuid, member_id uuid, final_display_name text, decision text, access_granted boolean, decided_at timestamp with time zone, error_code text)','51f41a3d6e20c3615db32cb05d958e21','v')
+  ) as t(proname, args, res, md5, vol) loop
+    select count(*) into v_n from pg_proc p join pg_namespace n on n.oid = p.pronamespace
+      where n.nspname = 'public' and p.proname = v_e.proname;
+    if v_n <> 1 then
+      raise exception 'Pós-check: % deve ter exatamente uma sobrecarga, encontrado %', v_e.proname, v_n;
+    end if;
+    select p.* into v_p from pg_proc p join pg_namespace n on n.oid = p.pronamespace
+      where n.nspname = 'public' and p.proname = v_e.proname;
+    if pg_get_function_identity_arguments(v_p.oid) <> v_e.args
+       or pg_get_function_result(v_p.oid) <> v_e.res then
+      raise exception 'Pós-check: assinatura ou retorno divergente em %', v_e.proname;
+    end if;
+    if pg_get_userbyid(v_p.proowner) <> 'postgres' or not v_p.prosecdef then
+      raise exception 'Pós-check: owner ou SECURITY DEFINER divergente em %', v_e.proname;
+    end if;
+    if cardinality(v_p.proconfig) <> 2
+       or not ('search_path=""' = any(v_p.proconfig))
+       or not ('statement_timeout=5s' = any(v_p.proconfig)) then
+      raise exception 'Pós-check: proconfig divergente em %', v_e.proname;
+    end if;
+    select array_agg(pg_get_userbyid(a.grantee) order by pg_get_userbyid(a.grantee)) into v_acl
+      from aclexplode(v_p.proacl) a where a.privilege_type = 'EXECUTE';
+    if v_acl is distinct from array['authenticated','postgres'] then
+      raise exception 'Pós-check: ACL EXECUTE divergente em % (%)', v_e.proname, v_acl;
+    end if;
+    if md5(replace(v_p.prosrc, chr(13), '')) <> v_e.md5 or v_p.provolatile::text <> v_e.vol then
+      raise exception 'Pós-check: corpo ou volatilidade divergente em %', v_e.proname;
     end if;
   end loop;
 end

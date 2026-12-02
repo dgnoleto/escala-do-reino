@@ -37,7 +37,7 @@ begin
   end if;
 
   select
-    u.email_confirmed_at is not null,
+    (u.email_confirmed_at is not null and coalesce(pg_catalog.btrim(u.email), '') <> ''),
     u.deleted_at is null,
     not coalesce(u.is_anonymous, false),
     (u.banned_until is null or u.banned_until <= statement_timestamp())
@@ -264,6 +264,11 @@ begin
 
   -- Trava por e-mail normalizado: mesma chave da emissão de convite (011, 01) e dos resgates/aprovações que concedem vínculo (011, 03 e 08).
   -- Assim a checagem de elegibilidade abaixo enxerga o efeito de qualquer operação concorrente já confirmada.
+  -- Linha da conta bloqueada (FOR SHARE) antes da validação do e-mail: o e-mail não muda até o fim da transação.
+  perform 1 from auth.users u where u.id = v_user_id for share;
+  if coalesce(pg_catalog.btrim((select u.email from auth.users u where u.id = v_user_id)), '') = '' then
+    raise exception 'Conta sem e-mail válido.' using errcode = '42501';
+  end if;
   perform pg_catalog.pg_advisory_xact_lock(hashtextextended('escala_elegibilidade_email:' || ((select pg_catalog.lower(pg_catalog.btrim(u.email)) from auth.users u where u.id = v_user_id for share)), 0));
 
   -- Trava complementar por user_id (imutável): cobre escritores que conhecem a conta mas não o e-mail
@@ -272,7 +277,7 @@ begin
 
   -- Verificação de status da conta em auth.users
   select
-    u.email_confirmed_at is not null,
+    (u.email_confirmed_at is not null and coalesce(pg_catalog.btrim(u.email), '') <> ''),
     u.deleted_at is null,
     not coalesce(u.is_anonymous, false),
     (u.banned_until is null or u.banned_until <= statement_timestamp())

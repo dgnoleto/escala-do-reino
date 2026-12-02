@@ -130,25 +130,34 @@ begin
     raise exception 'Solicitação não encontrada nesta igreja.' using errcode = 'P0002';
   end if;
 
-  -- Autoridade prévia por leitura simples, ANTES da trava compartilhada por e-mail: operador sem autoridade
-  -- administrativa não disputa a trava do convite. A conferência definitiva com bloqueio (passo 2) continua abaixo.
-  if not exists (
-    select 1
-    from app_private.church_access ca
-    join auth.users u on u.id = ca.user_id
-    join app_private.members m on m.church_id = ca.church_id and m.id = ca.member_id
-    where ca.church_id = p_church_id
-      and ca.user_id = v_user_id
-      and ca.is_admin = true
-      and ca.status = 'active'
-      and ca.onboarding_completed_at is not null
-      and m.status = 'active'
-      and u.email_confirmed_at is not null
-      and u.deleted_at is null
-      and not coalesce(u.is_anonymous, false)
-      and (u.banned_until is null or u.banned_until <= clock_timestamp())
-  ) then
-    raise exception 'Acesso administrativo não autorizado nesta igreja.' using errcode = '42501';
+  -- Pré-checagem de autoridade por leitura simples, ANTES da trava compartilhada (sem trava).
+  -- Preserva a precedência da 016: sem recibo deste comando, o impedimento de existência/estado (P0002) vem antes de 42501.
+  -- Com recibo, a colisão e o replay decidem, como na 016.
+  if not exists (select 1 from app_private.command_receipts cr where cr.user_id = v_user_id and cr.command_id = p_command_id) then
+    if not exists (select 1 from app_private.access_requests ar where ar.id = p_request_id and ar.church_id = p_church_id) then
+      raise exception 'Solicitação não encontrada nesta igreja.' using errcode = 'P0002';
+    end if;
+    if not exists (select 1 from app_private.churches c where c.id = p_church_id and c.status = 'active') then
+      raise exception 'Igreja não encontrada ou inativa.' using errcode = 'P0002';
+    end if;
+    if not exists (
+      select 1
+      from app_private.church_access ca
+      join auth.users u on u.id = ca.user_id
+      join app_private.members m on m.church_id = ca.church_id and m.id = ca.member_id
+      where ca.church_id = p_church_id
+        and ca.user_id = v_user_id
+        and ca.is_admin = true
+        and ca.status = 'active'
+        and ca.onboarding_completed_at is not null
+        and m.status = 'active'
+        and u.email_confirmed_at is not null
+        and u.deleted_at is null
+        and not coalesce(u.is_anonymous, false)
+        and (u.banned_until is null or u.banned_until <= clock_timestamp())
+    ) then
+      raise exception 'Acesso administrativo não autorizado nesta igreja.' using errcode = '42501';
+    end if;
   end if;
 
   -- Bloqueios de domínio na ordem canônica estrita:

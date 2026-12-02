@@ -1,40 +1,57 @@
 -- Escala do Reino: issue #85. Pacote de instalação 027 + 028 (uma única transação).
 -- Aplica a elegibilidade de criação de igreja (027) e as travas efetivas nas RPCs de convite e solicitação (028).
--- Pré-condição: as seis definições de partida idênticas às do piloto (md5 do corpo normalizado sem CR, volatilidade).
--- Reversão: docs/sql/027_028_reversao.sql (restaura as seis definições de partida).
--- Tudo ou nada: falha em qualquer etapa desfaz a transação inteira.
--- STATUS: pacote gerado localmente, não aplicado no piloto. Aplicar somente com autorização expressa do responsável.
--- Ensaio: trocar o COMMIT final por ROLLBACK quando for ensaio descartável.
+-- Pré-condição: o catálogo das seis RPCs idêntico ao do piloto: uma sobrecarga, assinatura, retorno, owner postgres,
+-- SECURITY DEFINER, proconfig (search_path vazio e statement_timeout 5s), ACL EXECUTE exata (authenticated, postgres),
+-- volatilidade e md5 do corpo normalizado sem CR. Divergência em qualquer item recusa a instalação.
+-- Reversão: docs/sql/027_028_reversao.sql. Tudo ou nada: falha em qualquer etapa desfaz a transação inteira.
+-- Ordem de travas do pacote: comando/cota -> continuidade -> linha da conta (FOR SHARE) -> e-mail -> usuário -> linhas.
+-- STATUS: gerado localmente, não aplicado no piloto. Aplicar somente com autorização expressa do responsável.
 begin;
 set local lock_timeout = '5s';
 set local statement_timeout = '30s';
 
--- PREFLIGHT: seis definições de partida (estado da 016 + 009/027 anterior)
+-- PREFLIGHT: catálogo das seis definições de partida
 do $pre$
 declare
-  v_expected record;
-  v_md5 text;
-  v_vol "char";
-  v_count integer;
+  v_e record;
+  v_n integer;
+  v_p record;
+  v_acl text[];
 begin
-  for v_expected in select * from (values
-    ('check_church_creation_eligibility','e16bfe51ac7c2322470869d9280a8169','s'),
-    ('create_my_church','3d10983a8f71f51bdbaf3532707b01f0','v'),
-    ('issue_church_invitation','3bcc6db61e5809ddc832e0a0ed6ff240','v'),
-    ('redeem_invitation_confirm_name','ac3f49f6e05eaf2fc212f4792838cd18','v'),
-    ('redeem_invitation_propose_name','a8fc4caa9c06dc8d6d010ce598d6d727','v'),
-    ('decide_access_request','51f41a3d6e20c3615db32cb05d958e21','v')
-  ) as t(proname, md5, vol) loop
-    select count(*) into v_count from pg_proc p join pg_namespace n on n.oid = p.pronamespace
-      where n.nspname = 'public' and p.proname = v_expected.proname;
-    if v_count <> 1 then
-      raise exception 'Preflight: % deve ter exatamente uma sobrecarga, encontrado %', v_expected.proname, v_count;
+  for v_e in select * from (values
+    ('check_church_creation_eligibility','','TABLE(eligible boolean, reason text, active_admin_church_name text, active_admin_church_id uuid)','e16bfe51ac7c2322470869d9280a8169','s'),
+    ('create_my_church','p_command_id uuid, p_name text, p_creator_name text, p_timezone text, p_address text, p_google_maps_url text, p_default_duration_policy text','TABLE(church_id uuid, church_name text, member_id uuid, display_name text, timezone text, default_duration_policy text, is_admin boolean, already_existed boolean)','3d10983a8f71f51bdbaf3532707b01f0','v'),
+    ('issue_church_invitation','p_command_id uuid, p_church_id uuid, p_member_id uuid, p_recipient_email text','TABLE(invitation_id uuid, church_id uuid, member_id uuid, recipient_email text, raw_token text, expires_at timestamp with time zone, issued_at timestamp with time zone, previous_invitation_revoked boolean, previous_request_cancelled boolean)','3bcc6db61e5809ddc832e0a0ed6ff240','v'),
+    ('redeem_invitation_confirm_name','p_command_id uuid, p_raw_token text, p_expected_display_name text','TABLE(church_id uuid, church_name text, member_id uuid, display_name text, access_granted boolean, onboarding_completed_at timestamp with time zone)','ac3f49f6e05eaf2fc212f4792838cd18','v'),
+    ('redeem_invitation_propose_name','p_command_id uuid, p_raw_token text, p_proposed_display_name text','TABLE(request_id uuid, church_id uuid, member_id uuid, original_display_name text, proposed_display_name text, status text, expires_at timestamp with time zone, submitted_at timestamp with time zone)','a8fc4caa9c06dc8d6d010ce598d6d727','v'),
+    ('decide_access_request','p_command_id uuid, p_church_id uuid, p_request_id uuid, p_decision text','TABLE(request_id uuid, member_id uuid, final_display_name text, decision text, access_granted boolean, decided_at timestamp with time zone, error_code text)','51f41a3d6e20c3615db32cb05d958e21','v')
+  ) as t(proname, args, res, md5, vol) loop
+    select count(*) into v_n from pg_proc p join pg_namespace n on n.oid = p.pronamespace
+      where n.nspname = 'public' and p.proname = v_e.proname;
+    if v_n <> 1 then
+      raise exception 'Preflight: % deve ter exatamente uma sobrecarga, encontrado %', v_e.proname, v_n;
     end if;
-    select md5(replace(p.prosrc, chr(13), '')), p.provolatile into v_md5, v_vol
-      from pg_proc p join pg_namespace n on n.oid = p.pronamespace
-      where n.nspname = 'public' and p.proname = v_expected.proname;
-    if v_md5 <> v_expected.md5 or v_vol <> v_expected.vol::"char" then
-      raise exception 'Preflight: definição de partida divergente em %', v_expected.proname;
+    select p.* into v_p from pg_proc p join pg_namespace n on n.oid = p.pronamespace
+      where n.nspname = 'public' and p.proname = v_e.proname;
+    if pg_get_function_identity_arguments(v_p.oid) <> v_e.args
+       or pg_get_function_result(v_p.oid) <> v_e.res then
+      raise exception 'Preflight: assinatura ou retorno divergente em %', v_e.proname;
+    end if;
+    if pg_get_userbyid(v_p.proowner) <> 'postgres' or not v_p.prosecdef then
+      raise exception 'Preflight: owner ou SECURITY DEFINER divergente em %', v_e.proname;
+    end if;
+    if cardinality(v_p.proconfig) <> 2
+       or not ('search_path=""' = any(v_p.proconfig))
+       or not ('statement_timeout=5s' = any(v_p.proconfig)) then
+      raise exception 'Preflight: proconfig divergente em %', v_e.proname;
+    end if;
+    select array_agg(pg_get_userbyid(a.grantee) order by pg_get_userbyid(a.grantee)) into v_acl
+      from aclexplode(v_p.proacl) a where a.privilege_type = 'EXECUTE';
+    if v_acl is distinct from array['authenticated','postgres'] then
+      raise exception 'Preflight: ACL EXECUTE divergente em % (%)', v_e.proname, v_acl;
+    end if;
+    if md5(replace(v_p.prosrc, chr(13), '')) <> v_e.md5 or v_p.provolatile::text <> v_e.vol then
+      raise exception 'Preflight: corpo ou volatilidade divergente em %', v_e.proname;
     end if;
   end loop;
 end
@@ -69,7 +86,7 @@ begin
   end if;
 
   select
-    u.email_confirmed_at is not null,
+    (u.email_confirmed_at is not null and coalesce(pg_catalog.btrim(u.email), '') <> ''),
     u.deleted_at is null,
     not coalesce(u.is_anonymous, false),
     (u.banned_until is null or u.banned_until <= statement_timestamp())
@@ -296,6 +313,11 @@ begin
 
   -- Trava por e-mail normalizado: mesma chave da emissão de convite (011, 01) e dos resgates/aprovações que concedem vínculo (011, 03 e 08).
   -- Assim a checagem de elegibilidade abaixo enxerga o efeito de qualquer operação concorrente já confirmada.
+  -- Linha da conta bloqueada (FOR SHARE) antes da validação do e-mail: o e-mail não muda até o fim da transação.
+  perform 1 from auth.users u where u.id = v_user_id for share;
+  if coalesce(pg_catalog.btrim((select u.email from auth.users u where u.id = v_user_id)), '') = '' then
+    raise exception 'Conta sem e-mail válido.' using errcode = '42501';
+  end if;
   perform pg_catalog.pg_advisory_xact_lock(hashtextextended('escala_elegibilidade_email:' || ((select pg_catalog.lower(pg_catalog.btrim(u.email)) from auth.users u where u.id = v_user_id for share)), 0));
 
   -- Trava complementar por user_id (imutável): cobre escritores que conhecem a conta mas não o e-mail
@@ -304,7 +326,7 @@ begin
 
   -- Verificação de status da conta em auth.users
   select
-    u.email_confirmed_at is not null,
+    (u.email_confirmed_at is not null and coalesce(pg_catalog.btrim(u.email), '') <> ''),
     u.deleted_at is null,
     not coalesce(u.is_anonymous, false),
     (u.banned_until is null or u.banned_until <= statement_timestamp())
@@ -576,28 +598,34 @@ begin
   -- Serialização transacional do comando por (auth.uid(), command_id) antes de bloqueios de domínio
   perform pg_catalog.pg_advisory_xact_lock(pg_catalog.hashtext(v_user_id::text), pg_catalog.hashtext(p_command_id::text));
 
-  -- 028 (#85, item 5): pré-checagem de autoridade portada da 011, antes de qualquer trava compartilhada.
-  -- Autoridade prévia por leitura simples, ANTES da trava compartilhada: chamadas sem autoridade administrativa
-  -- não disputam a trava do destinatário. A conferência definitiva com bloqueio continua abaixo.
-  if not exists (
-    select 1
-    from app_private.church_access ca
-    join auth.users u on u.id = ca.user_id
-    join app_private.churches c on c.id = ca.church_id
-    join app_private.members m on m.church_id = ca.church_id and m.id = ca.member_id
-    where ca.church_id = p_church_id
-      and ca.user_id = v_user_id
-      and ca.is_admin = true
-      and ca.status = 'active'
-      and ca.onboarding_completed_at is not null
-      and c.status = 'active'
-      and m.status = 'active'
-      and u.email_confirmed_at is not null
-      and u.deleted_at is null
-      and not coalesce(u.is_anonymous, false)
-      and (u.banned_until is null or u.banned_until <= clock_timestamp())
-  ) then
-    raise exception 'Acesso administrativo não autorizado nesta igreja.' using errcode = '42501';
+  -- 028 (#85, item 5): pré-checagem de autoridade (precedência da 016 preservada).
+  -- Pré-checagem de autoridade por leitura simples, ANTES da trava compartilhada (sem trava).
+  -- Preserva a precedência da 016: sem recibo deste comando, o impedimento de existência/estado (P0002) vem antes de 42501.
+  -- Com recibo, a colisão e o replay decidem, como na 016.
+  if not exists (select 1 from app_private.command_receipts cr where cr.user_id = v_user_id and cr.command_id = p_command_id) then
+    if not exists (select 1 from app_private.churches c where c.id = p_church_id and c.status = 'active') then
+      raise exception 'Igreja não encontrada ou inativa.' using errcode = 'P0002';
+    end if;
+    if not exists (
+      select 1
+      from app_private.church_access ca
+      join auth.users u on u.id = ca.user_id
+      join app_private.churches c on c.id = ca.church_id
+      join app_private.members m on m.church_id = ca.church_id and m.id = ca.member_id
+      where ca.church_id = p_church_id
+        and ca.user_id = v_user_id
+        and ca.is_admin = true
+        and ca.status = 'active'
+        and ca.onboarding_completed_at is not null
+        and c.status = 'active'
+        and m.status = 'active'
+        and u.email_confirmed_at is not null
+        and u.deleted_at is null
+        and not coalesce(u.is_anonymous, false)
+        and (u.banned_until is null or u.banned_until <= clock_timestamp())
+    ) then
+      raise exception 'Acesso administrativo não autorizado nesta igreja.' using errcode = '42501';
+    end if;
   end if;
 
   -- 016: antes de qualquer lock de linha, inclusive do operador.
@@ -1014,6 +1042,11 @@ begin
   perform pg_catalog.pg_advisory_xact_lock(hashtext('church_admin_continuity'), hashtext(v_church_id::text));
 
   -- 028 (#85): travas por e-mail e por user_id da conta, após a continuidade e antes das linhas de domínio.
+  -- Linha da conta bloqueada (FOR SHARE) antes da validação do e-mail: o e-mail não muda até o fim da transação.
+  perform 1 from auth.users u where u.id = v_user_id for share;
+  if coalesce(pg_catalog.btrim((select u.email from auth.users u where u.id = v_user_id)), '') = '' then
+    raise exception 'Conta sem e-mail válido.' using errcode = '42501';
+  end if;
   perform pg_catalog.pg_advisory_xact_lock(pg_catalog.hashtextextended('escala_elegibilidade_email:' || ((select pg_catalog.lower(pg_catalog.btrim(u.email)) from auth.users u where u.id = v_user_id for share)), 0));
   perform pg_catalog.pg_advisory_xact_lock(pg_catalog.hashtextextended('escala_elegibilidade_usuario:' || v_user_id::text, 0));
 
@@ -1280,6 +1313,11 @@ begin
   perform pg_catalog.pg_advisory_xact_lock(hashtext('church_admin_continuity'), hashtext(v_church_id::text));
 
   -- 028 (#85): travas por e-mail e por user_id da conta, após a continuidade e antes das linhas de domínio.
+  -- Linha da conta bloqueada (FOR SHARE) antes da validação do e-mail: o e-mail não muda até o fim da transação.
+  perform 1 from auth.users u where u.id = v_user_id for share;
+  if coalesce(pg_catalog.btrim((select u.email from auth.users u where u.id = v_user_id)), '') = '' then
+    raise exception 'Conta sem e-mail válido.' using errcode = '42501';
+  end if;
   perform pg_catalog.pg_advisory_xact_lock(pg_catalog.hashtextextended('escala_elegibilidade_email:' || ((select pg_catalog.lower(pg_catalog.btrim(u.email)) from auth.users u where u.id = v_user_id for share)), 0));
   perform pg_catalog.pg_advisory_xact_lock(pg_catalog.hashtextextended('escala_elegibilidade_usuario:' || v_user_id::text, 0));
 
@@ -1494,26 +1532,35 @@ begin
   -- Serialização transacional do comando por (auth.uid(), command_id) antes de bloqueios de domínio
   perform pg_catalog.pg_advisory_xact_lock(pg_catalog.hashtext(v_user_id::text), pg_catalog.hashtext(p_command_id::text));
 
-  -- 028 (#85, item 5): pré-checagem de autoridade portada da 011, antes de qualquer trava compartilhada.
-  -- Autoridade prévia por leitura simples, ANTES da trava compartilhada por e-mail: operador sem autoridade
-  -- administrativa não disputa a trava do convite. A conferência definitiva com bloqueio (passo 2) continua abaixo.
-  if not exists (
-    select 1
-    from app_private.church_access ca
-    join auth.users u on u.id = ca.user_id
-    join app_private.members m on m.church_id = ca.church_id and m.id = ca.member_id
-    where ca.church_id = p_church_id
-      and ca.user_id = v_user_id
-      and ca.is_admin = true
-      and ca.status = 'active'
-      and ca.onboarding_completed_at is not null
-      and m.status = 'active'
-      and u.email_confirmed_at is not null
-      and u.deleted_at is null
-      and not coalesce(u.is_anonymous, false)
-      and (u.banned_until is null or u.banned_until <= clock_timestamp())
-  ) then
-    raise exception 'Acesso administrativo não autorizado nesta igreja.' using errcode = '42501';
+  -- 028 (#85, item 5): pré-checagem de autoridade (precedência da 016 preservada).
+  -- Pré-checagem de autoridade por leitura simples, ANTES da trava compartilhada (sem trava).
+  -- Preserva a precedência da 016: sem recibo deste comando, o impedimento de existência/estado (P0002) vem antes de 42501.
+  -- Com recibo, a colisão e o replay decidem, como na 016.
+  if not exists (select 1 from app_private.command_receipts cr where cr.user_id = v_user_id and cr.command_id = p_command_id) then
+    if not exists (select 1 from app_private.access_requests ar where ar.id = p_request_id and ar.church_id = p_church_id) then
+      raise exception 'Solicitação não encontrada nesta igreja.' using errcode = 'P0002';
+    end if;
+    if not exists (select 1 from app_private.churches c where c.id = p_church_id and c.status = 'active') then
+      raise exception 'Igreja não encontrada ou inativa.' using errcode = 'P0002';
+    end if;
+    if not exists (
+      select 1
+      from app_private.church_access ca
+      join auth.users u on u.id = ca.user_id
+      join app_private.members m on m.church_id = ca.church_id and m.id = ca.member_id
+      where ca.church_id = p_church_id
+        and ca.user_id = v_user_id
+        and ca.is_admin = true
+        and ca.status = 'active'
+        and ca.onboarding_completed_at is not null
+        and m.status = 'active'
+        and u.email_confirmed_at is not null
+        and u.deleted_at is null
+        and not coalesce(u.is_anonymous, false)
+        and (u.banned_until is null or u.banned_until <= clock_timestamp())
+    ) then
+      raise exception 'Acesso administrativo não autorizado nesta igreja.' using errcode = '42501';
+    end if;
   end if;
 
   -- 016: antes de qualquer lock de linha, inclusive do operador.
@@ -1840,25 +1887,48 @@ end;
 $function$;
 
 
--- PÓS-CHECK: definições novas (md5 do corpo normalizado) e volatilidade
+-- PÓS-CHECK: catálogo das seis definições novas
 do $post$
 declare
-  v_expected record;
-  v_md5 text;
+  v_e record;
+  v_n integer;
+  v_p record;
+  v_acl text[];
 begin
-  for v_expected in select * from (values
-    ('check_church_creation_eligibility','afffbe5395fd618758c6986d0e4a7fed','v'),
-    ('create_my_church','faf8ba19d10c2783fef68bd52c247079','v'),
-    ('issue_church_invitation','d61a544d564f72e598b6125a8559f471','v'),
-    ('redeem_invitation_confirm_name','f5fb92e6b311a1c92b225f77eeaadc69','v'),
-    ('redeem_invitation_propose_name','c1f96139a7183688c3fd412b6123af42','v'),
-    ('decide_access_request','42184eec20bda11047372e51ae6bbcbb','v')
-  ) as t(proname, md5, vol) loop
-    select md5(replace(p.prosrc, chr(13), '')) into v_md5
-      from pg_proc p join pg_namespace n on n.oid = p.pronamespace
-      where n.nspname = 'public' and p.proname = v_expected.proname;
-    if v_md5 is distinct from v_expected.md5 then
-      raise exception 'Pós-check: definição nova inesperada em %', v_expected.proname;
+  for v_e in select * from (values
+    ('check_church_creation_eligibility','','TABLE(eligible boolean, reason text, active_admin_church_name text, active_admin_church_id uuid)','edab8f8f6c05a1cfad03a39afd47363b','v'),
+    ('create_my_church','p_command_id uuid, p_name text, p_creator_name text, p_timezone text, p_address text, p_google_maps_url text, p_default_duration_policy text','TABLE(church_id uuid, church_name text, member_id uuid, display_name text, timezone text, default_duration_policy text, is_admin boolean, already_existed boolean)','d049790db1702fe54358296115433ebb','v'),
+    ('issue_church_invitation','p_command_id uuid, p_church_id uuid, p_member_id uuid, p_recipient_email text','TABLE(invitation_id uuid, church_id uuid, member_id uuid, recipient_email text, raw_token text, expires_at timestamp with time zone, issued_at timestamp with time zone, previous_invitation_revoked boolean, previous_request_cancelled boolean)','c3337d308f82b8b18eaa7cb0ef26ea70','v'),
+    ('redeem_invitation_confirm_name','p_command_id uuid, p_raw_token text, p_expected_display_name text','TABLE(church_id uuid, church_name text, member_id uuid, display_name text, access_granted boolean, onboarding_completed_at timestamp with time zone)','3586b7b5a0349e13bd3c222ea4b45f23','v'),
+    ('redeem_invitation_propose_name','p_command_id uuid, p_raw_token text, p_proposed_display_name text','TABLE(request_id uuid, church_id uuid, member_id uuid, original_display_name text, proposed_display_name text, status text, expires_at timestamp with time zone, submitted_at timestamp with time zone)','96eeb2e76cff97febf2f43ccbb474c65','v'),
+    ('decide_access_request','p_command_id uuid, p_church_id uuid, p_request_id uuid, p_decision text','TABLE(request_id uuid, member_id uuid, final_display_name text, decision text, access_granted boolean, decided_at timestamp with time zone, error_code text)','b9e1b19e87cd28bfd561d352fb4df940','v')
+  ) as t(proname, args, res, md5, vol) loop
+    select count(*) into v_n from pg_proc p join pg_namespace n on n.oid = p.pronamespace
+      where n.nspname = 'public' and p.proname = v_e.proname;
+    if v_n <> 1 then
+      raise exception 'Pós-check: % deve ter exatamente uma sobrecarga, encontrado %', v_e.proname, v_n;
+    end if;
+    select p.* into v_p from pg_proc p join pg_namespace n on n.oid = p.pronamespace
+      where n.nspname = 'public' and p.proname = v_e.proname;
+    if pg_get_function_identity_arguments(v_p.oid) <> v_e.args
+       or pg_get_function_result(v_p.oid) <> v_e.res then
+      raise exception 'Pós-check: assinatura ou retorno divergente em %', v_e.proname;
+    end if;
+    if pg_get_userbyid(v_p.proowner) <> 'postgres' or not v_p.prosecdef then
+      raise exception 'Pós-check: owner ou SECURITY DEFINER divergente em %', v_e.proname;
+    end if;
+    if cardinality(v_p.proconfig) <> 2
+       or not ('search_path=""' = any(v_p.proconfig))
+       or not ('statement_timeout=5s' = any(v_p.proconfig)) then
+      raise exception 'Pós-check: proconfig divergente em %', v_e.proname;
+    end if;
+    select array_agg(pg_get_userbyid(a.grantee) order by pg_get_userbyid(a.grantee)) into v_acl
+      from aclexplode(v_p.proacl) a where a.privilege_type = 'EXECUTE';
+    if v_acl is distinct from array['authenticated','postgres'] then
+      raise exception 'Pós-check: ACL EXECUTE divergente em % (%)', v_e.proname, v_acl;
+    end if;
+    if md5(replace(v_p.prosrc, chr(13), '')) <> v_e.md5 or v_p.provolatile::text <> v_e.vol then
+      raise exception 'Pós-check: corpo ou volatilidade divergente em %', v_e.proname;
     end if;
   end loop;
 end
