@@ -24,7 +24,7 @@ A identidade do usuário é derivada exclusivamente de `auth.uid()`. Nenhum endp
   ```
 - **Campos retornados:**
   - `eligible` (`boolean`): indica se a conta pode prosseguir com a criação.
-  - `reason` (`text`): código estruturado do motivo (`'eligible'`, `'already_admin'`, `'email_not_confirmed'`, `'anonymous_user'`, `'blocked'`, `'account_deleted'`).
+  - `reason` (`text`): código estruturado do motivo (`'eligible'`, `'already_admin'`, `'active_member'`, `'pending_invitation'`, `'email_not_confirmed'`, `'anonymous_user'`, `'blocked'`, `'account_deleted'`, `'user_not_found'`).
   - `active_admin_church_id` (`uuid`): identificador da igreja que a conta já administra ativamente (quando `reason = 'already_admin'`).
   - `active_admin_church_name` (`text`): nome da igreja que a conta já administra ativamente (quando `reason = 'already_admin'`).
 - **Critérios de elegibilidade avaliados:**
@@ -33,7 +33,12 @@ A identidade do usuário é derivada exclusivamente de `auth.uid()`. Nenhum endp
   3. Não anônima (`is_anonymous IS NOT TRUE`).
   4. E-mail confirmado (`email_confirmed_at IS NOT NULL`).
   5. Sem bloqueio vigente (`banned_until IS NULL OR banned_until <= now()`).
-  6. **Sem administração ativa em nenhuma igreja:** não possuir nenhum registro em `app_private.church_access` com `status = 'active'` e `is_admin = true`.
+  6. **Sem administração ativa em nenhuma igreja:** não possuir nenhum registro em `app_private.church_access` com `status = 'active'` e `is_admin = true`. Motivo: `already_admin`.
+  7. **Sem vínculo ativo a nenhuma igreja** (decisão de 02/12/2026, issue #85): não possuir registro em `app_private.church_access` com `status = 'active'` em igreja com `status = 'active'` e membro com `status = 'active'`. Igreja ou membro inativos não contam como vínculo. Motivo: `active_member`.
+  8. **Sem convite de acesso em aberto** (decisão de 02/12/2026, issue #85): não possuir registro em `app_private.access_invitations` cujo `recipient_email`, normalizado por `lower(btrim(...))`, seja igual ao e-mail da conta, com `redeemed_at IS NULL`, `revoked_at IS NULL` e `expires_at > clock_timestamp()`, em igreja e membro `active`. Convite expirado, revogado ou já resgatado não impede. Motivo: `pending_invitation`.
+  - Os critérios 6 a 8 são avaliados nessa ordem; o primeiro que falhar define o motivo retornado.
+  - **Replay:** o recibo de uma criação já concluída é validado antes dos critérios 6 a 8 e continua devolvendo o resultado original, desde que a conta ainda tenha administração ativa na igreja criada.
+  - **Limite conhecido (a corrigir):** os critérios 7 e 8 são consultados em instruções separadas dentro de `create_my_church`, sem trava compartilhada com a emissão e o resgate de convites. Uma corrida pode permitir criação indevida; a correção depende de decisão do responsável (parecer do Codex, PR #120).
 - **Ressalva de segurança:** A consulta de elegibilidade no cliente fornece feedback informativo rápido à interface. No entanto, a elegibilidade é obrigatoriamente revalidada de forma atômica dentro de `public.create_my_church`. Falha ao consultar elegibilidade não equivale a permissão.
 
 ---

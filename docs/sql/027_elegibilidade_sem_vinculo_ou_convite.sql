@@ -18,7 +18,6 @@ returns table (
   active_admin_church_id uuid
 )
 language plpgsql
-stable
 security definer
 set search_path = ''
 set statement_timeout = '5s'
