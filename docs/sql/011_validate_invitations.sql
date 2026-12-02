@@ -248,9 +248,33 @@ begin
   -- Serialização transacional do comando por (auth.uid(), command_id) antes de bloqueios de domínio
   perform pg_catalog.pg_advisory_xact_lock(pg_catalog.hashtext(v_user_id::text), pg_catalog.hashtext(p_command_id::text));
 
+  -- Autoridade prévia por leitura simples, ANTES da trava compartilhada: chamadas sem autoridade administrativa
+  -- não disputam a trava do destinatário. A conferência definitiva com bloqueio continua abaixo.
+  if not exists (
+    select 1
+    from app_private.church_access ca
+    join auth.users u on u.id = ca.user_id
+    join app_private.churches c on c.id = ca.church_id
+    join app_private.members m on m.church_id = ca.church_id and m.id = ca.member_id
+    where ca.church_id = p_church_id
+      and ca.user_id = v_user_id
+      and ca.is_admin = true
+      and ca.status = 'active'
+      and ca.onboarding_completed_at is not null
+      and c.status = 'active'
+      and m.status = 'active'
+      and u.email_confirmed_at is not null
+      and u.deleted_at is null
+      and not coalesce(u.is_anonymous, false)
+      and (u.banned_until is null or u.banned_until <= clock_timestamp())
+  ) then
+    raise exception 'Acesso administrativo não autorizado nesta igreja.' using errcode = '42501';
+  end if;
+
   -- Trava por e-mail normalizado (mesma chave de create_my_church e dos resgates/aprovações que concedem vínculo).
-  -- Emitir convite torna a conta inelegível para criar igreja; a trava deve valer antes da gravação do convite.
-  perform pg_catalog.pg_advisory_xact_lock(pg_catalog.hashtext('escala_elegibilidade_email'), pg_catalog.hashtext(pg_catalog.lower(pg_catalog.btrim(v_clean_email))));
+  -- Namespace reservado: hashtextextended('escala_elegibilidade_email:' || e-mail), chave de 64 bits, distinta das
+  -- travas de duas chaves de 32 bits (comando, cota, continuidade). Emitir convite torna a conta inelegível para criar igreja.
+  perform pg_catalog.pg_advisory_xact_lock(pg_catalog.hashtextextended('escala_elegibilidade_email:' || (pg_catalog.lower(pg_catalog.btrim(v_clean_email))), 0));
 
   -- Reconsulta de recibo existente
   select cr.action, cr.params_hash, cr.result_payload
@@ -707,7 +731,7 @@ begin
   perform pg_catalog.pg_advisory_xact_lock(pg_catalog.hashtext(v_user_id::text), pg_catalog.hashtext(p_command_id::text));
 
   -- Trava por e-mail normalizado da conta antes de qualquer bloqueio de linha de domínio (mesma chave de create_my_church e da emissão de convites).
-  perform pg_catalog.pg_advisory_xact_lock(pg_catalog.hashtext('escala_elegibilidade_email'), pg_catalog.hashtext((select pg_catalog.lower(pg_catalog.btrim(u.email)) from auth.users u where u.id = v_user_id)));
+  perform pg_catalog.pg_advisory_xact_lock(pg_catalog.hashtextextended('escala_elegibilidade_email:' || ((select pg_catalog.lower(pg_catalog.btrim(u.email)) from auth.users u where u.id = v_user_id)), 0));
 
   -- Reconsulta de recibo existente
   select cr.action, cr.params_hash, cr.result_payload
@@ -1562,11 +1586,32 @@ begin
     raise exception 'Solicitação não encontrada nesta igreja.' using errcode = 'P0002';
   end if;
 
+  -- Autoridade prévia por leitura simples, ANTES da trava compartilhada por e-mail: operador sem autoridade
+  -- administrativa não disputa a trava do convite. A conferência definitiva com bloqueio (passo 2) continua abaixo.
+  if not exists (
+    select 1
+    from app_private.church_access ca
+    join auth.users u on u.id = ca.user_id
+    join app_private.members m on m.church_id = ca.church_id and m.id = ca.member_id
+    where ca.church_id = p_church_id
+      and ca.user_id = v_user_id
+      and ca.is_admin = true
+      and ca.status = 'active'
+      and ca.onboarding_completed_at is not null
+      and m.status = 'active'
+      and u.email_confirmed_at is not null
+      and u.deleted_at is null
+      and not coalesce(u.is_anonymous, false)
+      and (u.banned_until is null or u.banned_until <= clock_timestamp())
+  ) then
+    raise exception 'Acesso administrativo não autorizado nesta igreja.' using errcode = '42501';
+  end if;
+
   -- Bloqueios de domínio na ordem canônica estrita:
   -- 0) Trava por e-mail normalizado do convite original, ANTES de qualquer bloqueio de linha de domínio.
   -- Aprovar concede vínculo à conta do e-mail; a mesma chave é usada por create_my_church e pelos resgates.
   -- Ordem global de travas: comando/quota -> e-mail -> linhas de domínio, para evitar ciclos.
-  perform pg_catalog.pg_advisory_xact_lock(pg_catalog.hashtext('escala_elegibilidade_email'), pg_catalog.hashtext((select pg_catalog.lower(pg_catalog.btrim(ai.recipient_email)) from app_private.access_invitations ai where ai.id = v_invitation_id)));
+  perform pg_catalog.pg_advisory_xact_lock(pg_catalog.hashtextextended('escala_elegibilidade_email:' || ((select pg_catalog.lower(pg_catalog.btrim(ai.recipient_email)) from app_private.access_invitations ai where ai.id = v_invitation_id)), 0));
 
   -- 1) Igreja SHARE
   select c.id into v_church_id
