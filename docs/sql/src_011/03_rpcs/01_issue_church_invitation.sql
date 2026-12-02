@@ -73,6 +73,10 @@ begin
   -- Serialização transacional do comando por (auth.uid(), command_id) antes de bloqueios de domínio
   perform pg_catalog.pg_advisory_xact_lock(pg_catalog.hashtext(v_user_id::text), pg_catalog.hashtext(p_command_id::text));
 
+  -- Trava por e-mail normalizado (mesma chave de create_my_church e dos resgates/aprovações que concedem vínculo).
+  -- Emitir convite torna a conta inelegível para criar igreja; a trava deve valer antes da gravação do convite.
+  perform pg_catalog.pg_advisory_xact_lock(pg_catalog.hashtext('escala_elegibilidade_email'), pg_catalog.hashtext(pg_catalog.lower(pg_catalog.btrim(v_clean_email))));
+
   -- Reconsulta de recibo existente
   select cr.action, cr.params_hash, cr.result_payload
   into v_existing_action, v_existing_hash, v_existing_payload

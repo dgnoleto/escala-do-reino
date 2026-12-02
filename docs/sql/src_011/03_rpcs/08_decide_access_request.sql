@@ -128,6 +128,11 @@ begin
   end if;
 
   -- Bloqueios de domínio na ordem canônica estrita:
+  -- 0) Trava por e-mail normalizado do convite original, ANTES de qualquer bloqueio de linha de domínio.
+  -- Aprovar concede vínculo à conta do e-mail; a mesma chave é usada por create_my_church e pelos resgates.
+  -- Ordem global de travas: comando/quota -> e-mail -> linhas de domínio, para evitar ciclos.
+  perform pg_catalog.pg_advisory_xact_lock(pg_catalog.hashtext('escala_elegibilidade_email'), pg_catalog.hashtext((select pg_catalog.lower(pg_catalog.btrim(ai.recipient_email)) from app_private.access_invitations ai where ai.id = v_invitation_id)));
+
   -- 1) Igreja SHARE
   select c.id into v_church_id
   from app_private.churches c

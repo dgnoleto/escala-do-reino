@@ -245,6 +245,10 @@ begin
   -- Bloqueio consultivo transacional serializa criações concorrentes da mesma conta
   perform pg_catalog.pg_advisory_xact_lock(hashtext('create_my_church_quota'), hashtext(v_user_id::text));
 
+  -- Trava por e-mail normalizado: mesma chave da emissão de convite (011, 01) e dos resgates/aprovações que concedem vínculo (011, 03 e 08).
+  -- Assim a checagem de elegibilidade abaixo enxerga o efeito de qualquer operação concorrente já confirmada.
+  perform pg_catalog.pg_advisory_xact_lock(hashtext('escala_elegibilidade_email'), hashtext((select pg_catalog.lower(pg_catalog.btrim(u.email)) from auth.users u where u.id = v_user_id)));
+
   -- Verificação de status da conta em auth.users
   select
     u.email_confirmed_at is not null,

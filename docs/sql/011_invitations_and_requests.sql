@@ -243,6 +243,10 @@ begin
   -- Serialização transacional do comando por (auth.uid(), command_id) antes de bloqueios de domínio
   perform pg_catalog.pg_advisory_xact_lock(pg_catalog.hashtext(v_user_id::text), pg_catalog.hashtext(p_command_id::text));
 
+  -- Trava por e-mail normalizado (mesma chave de create_my_church e dos resgates/aprovações que concedem vínculo).
+  -- Emitir convite torna a conta inelegível para criar igreja; a trava deve valer antes da gravação do convite.
+  perform pg_catalog.pg_advisory_xact_lock(pg_catalog.hashtext('escala_elegibilidade_email'), pg_catalog.hashtext(pg_catalog.lower(pg_catalog.btrim(v_clean_email))));
+
   -- Reconsulta de recibo existente
   select cr.action, cr.params_hash, cr.result_payload
   into v_existing_action, v_existing_hash, v_existing_payload
@@ -696,6 +700,9 @@ begin
 
   -- Serialização transacional do comando por (auth.uid(), command_id) antes de bloqueios de domínio
   perform pg_catalog.pg_advisory_xact_lock(pg_catalog.hashtext(v_user_id::text), pg_catalog.hashtext(p_command_id::text));
+
+  -- Trava por e-mail normalizado da conta antes de qualquer bloqueio de linha de domínio (mesma chave de create_my_church e da emissão de convites).
+  perform pg_catalog.pg_advisory_xact_lock(pg_catalog.hashtext('escala_elegibilidade_email'), pg_catalog.hashtext((select pg_catalog.lower(pg_catalog.btrim(u.email)) from auth.users u where u.id = v_user_id)));
 
   -- Reconsulta de recibo existente
   select cr.action, cr.params_hash, cr.result_payload
@@ -1551,6 +1558,11 @@ begin
   end if;
 
   -- Bloqueios de domínio na ordem canônica estrita:
+  -- 0) Trava por e-mail normalizado do convite original, ANTES de qualquer bloqueio de linha de domínio.
+  -- Aprovar concede vínculo à conta do e-mail; a mesma chave é usada por create_my_church e pelos resgates.
+  -- Ordem global de travas: comando/quota -> e-mail -> linhas de domínio, para evitar ciclos.
+  perform pg_catalog.pg_advisory_xact_lock(pg_catalog.hashtext('escala_elegibilidade_email'), pg_catalog.hashtext((select pg_catalog.lower(pg_catalog.btrim(ai.recipient_email)) from app_private.access_invitations ai where ai.id = v_invitation_id)));
+
   -- 1) Igreja SHARE
   select c.id into v_church_id
   from app_private.churches c
