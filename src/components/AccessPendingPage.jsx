@@ -558,6 +558,22 @@ export default function AccessPendingPage() {
                 <p>Confirme o e-mail da sua conta para poder criar uma nova igreja.</p>
               </div>
             </div>
+          ) : eligibilityData?.reason === 'active_member' ? (
+            <div className="status-notice status-notice--warning" role="note">
+              <AlertCircle size={18} className="status-notice-icon" />
+              <div className="status-notice-text">
+                <strong>Conta já vinculada a uma igreja</strong>
+                <p>Esta conta já participa de uma igreja. A criação de nova igreja não está disponível para contas vinculadas.</p>
+              </div>
+            </div>
+          ) : eligibilityData?.reason === 'pending_invitation' ? (
+            <div className="status-notice status-notice--warning" role="note">
+              <Mail size={18} className="status-notice-icon" />
+              <div className="status-notice-text">
+                <strong>Convite de acesso pendente</strong>
+                <p>Esta conta tem um convite de acesso em aberto. Conclua o acesso pelo convite recebido.</p>
+              </div>
+            </div>
           ) : (
             <div className="status-notice status-notice--warning" role="note">
               <AlertCircle size={18} className="status-notice-icon" />

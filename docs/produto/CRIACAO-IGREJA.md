@@ -217,7 +217,7 @@ Localizados em `docs/sql/`:
   - Subtítulo padronizado com a terminologia "primeiro administrador".
 - **Tela Inicial da Igreja (`ChurchHomePage.jsx`):**
   - Para administradores ativos: exibe aviso sobre o limite de uma administração por conta.
-  - Para membros básicos: consulta a **elegibilidade global** via RPC antes de oferecer a opção de criação; ser membro em uma igreja não comprova ausência de administração ativa em outra.
+  - Para membros básicos: consulta a **elegibilidade global** via RPC antes de oferecer a opção de criação. Decisão do responsável em 02/12/2026 (#85): conta com vínculo ativo a qualquer igreja ou com convite em aberto não é elegível (motivos `active_member` e `pending_invitation`); a opção não aparece para essas contas, e `create_my_church` recusa a nova criação com a mesma regra (`docs/sql/027_elegibilidade_sem_vinculo_ou_convite.sql`, ainda não aplicado).
   - Se elegível: exibe a seção "Quer iniciar sua comunidade?" com o botão "Criar minha igreja".
   - Se for administrador em outra igreja: exibe aviso explicando o limite e identificando a igreja administrada.
   - Se a conta possuir múltiplos vínculos autorizados: exibe o botão "Trocar de comunidade" para alternar entre igrejas sem misturar contextos.

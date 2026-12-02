@@ -302,6 +302,46 @@ describe('4. Verificação de Elegibilidade no Cliente', () => {
     assert.equal(res.activeAdminChurchName, 'Ministério Shalom');
   });
 
+  it('conta com vínculo ativo (membro) não é elegível (#85, decisão 02/12/2026)', async () => {
+    const mockSupabase = {
+      schema() {
+        return {
+          rpc() {
+            return Promise.resolve({
+              data: [{ eligible: false, reason: 'active_member', active_admin_church_name: null }],
+              error: null,
+            });
+          },
+        };
+      },
+    };
+
+    const res = await checkChurchCreationEligibility(mockSupabase);
+    assert.equal(res.success, true);
+    assert.equal(res.eligible, false);
+    assert.equal(res.reason, 'active_member');
+  });
+
+  it('conta com convite pendente não é elegível (#85, decisão 02/12/2026)', async () => {
+    const mockSupabase = {
+      schema() {
+        return {
+          rpc() {
+            return Promise.resolve({
+              data: [{ eligible: false, reason: 'pending_invitation', active_admin_church_name: null }],
+              error: null,
+            });
+          },
+        };
+      },
+    };
+
+    const res = await checkChurchCreationEligibility(mockSupabase);
+    assert.equal(res.success, true);
+    assert.equal(res.eligible, false);
+    assert.equal(res.reason, 'pending_invitation');
+  });
+
   it('falha ao consultar elegibilidade não equivale a permissão (retorna success: false)', async () => {
     const mockSupabase = {
       schema() {
