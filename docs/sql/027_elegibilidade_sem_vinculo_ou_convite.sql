@@ -179,6 +179,9 @@ declare
   v_new_member_id uuid;
   v_recent_creations integer;
 begin
+  if pg_catalog.current_setting('transaction_isolation') <> 'read committed' then
+    raise exception 'Nível de isolamento não suportado: exige READ COMMITTED.' using errcode = '42501';
+  end if;
   v_user_id := (select auth.uid());
   if v_user_id is null then
     raise exception 'Não autenticado.' using errcode = '28000';
@@ -261,7 +264,7 @@ begin
 
   -- Trava por e-mail normalizado: mesma chave da emissão de convite (011, 01) e dos resgates/aprovações que concedem vínculo (011, 03 e 08).
   -- Assim a checagem de elegibilidade abaixo enxerga o efeito de qualquer operação concorrente já confirmada.
-  perform pg_catalog.pg_advisory_xact_lock(hashtextextended('escala_elegibilidade_email:' || ((select pg_catalog.lower(pg_catalog.btrim(u.email)) from auth.users u where u.id = v_user_id)), 0));
+  perform pg_catalog.pg_advisory_xact_lock(hashtextextended('escala_elegibilidade_email:' || ((select pg_catalog.lower(pg_catalog.btrim(u.email)) from auth.users u where u.id = v_user_id for share)), 0));
 
   -- Trava complementar por user_id (imutável): cobre escritores que conhecem a conta mas não o e-mail
   -- (resgate, aprovação e proposta de nome). Ordem: cota -> e-mail -> usuário -> linhas de domínio.

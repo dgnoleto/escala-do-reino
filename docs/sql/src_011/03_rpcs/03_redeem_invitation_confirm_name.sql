@@ -45,6 +45,9 @@ declare
   v_new_access_id uuid;
   v_result_payload jsonb;
 begin
+  if pg_catalog.current_setting('transaction_isolation') <> 'read committed' then
+    raise exception 'Nível de isolamento não suportado: exige READ COMMITTED.' using errcode = '42501';
+  end if;
   v_user_id := (select auth.uid());
   if v_user_id is null then
     raise exception 'Não autenticado.' using errcode = '28000';
@@ -73,8 +76,7 @@ begin
   perform pg_catalog.pg_advisory_xact_lock(pg_catalog.hashtext(v_user_id::text), pg_catalog.hashtext(p_command_id::text));
 
   -- Trava por e-mail normalizado da conta antes de qualquer bloqueio de linha de domínio (mesma chave de create_my_church e da emissão de convites).
-  perform pg_catalog.pg_advisory_xact_lock(pg_catalog.hashtextextended('escala_elegibilidade_email:' || ((select pg_catalog.lower(pg_catalog.btrim(u.email)) from auth.users u where u.id = v_user_id)), 0));
-$U
+  perform pg_catalog.pg_advisory_xact_lock(pg_catalog.hashtextextended('escala_elegibilidade_email:' || ((select pg_catalog.lower(pg_catalog.btrim(u.email)) from auth.users u where u.id = v_user_id for share)), 0));
   perform pg_catalog.pg_advisory_xact_lock(pg_catalog.hashtextextended('escala_elegibilidade_usuario:' || v_user_id::text, 0));
 
   -- Reconsulta de recibo existente

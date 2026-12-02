@@ -46,6 +46,9 @@ declare
   v_prev_inv_revoked boolean := false;
   v_prev_req_cancelled boolean := false;
 begin
+  if pg_catalog.current_setting('transaction_isolation') <> 'read committed' then
+    raise exception 'Nível de isolamento não suportado: exige READ COMMITTED.' using errcode = '42501';
+  end if;
   v_user_id := (select auth.uid());
   if v_user_id is null then
     raise exception 'Não autenticado.' using errcode = '28000';
