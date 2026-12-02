@@ -579,7 +579,7 @@ export default function AccessPendingPage() {
               <AlertCircle size={18} className="status-notice-icon" />
               <div className="status-notice-text">
                 <strong>Solicitação de nome em análise</strong>
-                <p>Esta conta tem uma solicitação de nome de igreja aguardando decisão. A criação de nova igreja fica disponível após a decisão ou o vencimento da solicitação.</p>
+                <p>Enquanto a solicitação de nome estiver em análise, não é possível criar nova igreja. Se ela for recusada ou vencer, esse impedimento deixa de valer. Se for aprovada, a conta passa a ter vínculo com a igreja e a criação continua indisponível.</p>
               </div>
             </div>
           ) : (
