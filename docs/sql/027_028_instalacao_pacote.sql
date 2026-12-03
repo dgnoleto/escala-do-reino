@@ -16,11 +16,12 @@ declare
   v_e record;
   v_n integer;
   v_p record;
-  v_acl text[];
+  v_acl text;
+  v_cfg text[];
 begin
   for v_e in select * from (values
     ('check_church_creation_eligibility','','TABLE(eligible boolean, reason text, active_admin_church_name text, active_admin_church_id uuid)','e16bfe51ac7c2322470869d9280a8169','s'),
-    ('create_my_church','p_command_id uuid, p_name text, p_creator_name text, p_timezone text, p_address text, p_google_maps_url text, p_default_duration_policy text','TABLE(church_id uuid, church_name text, member_id uuid, display_name text, timezone text, default_duration_policy text, is_admin boolean, already_existed boolean)','3d10983a8f71f51bdbaf3532707b01f0','v'),
+    ('create_my_church','p_command_id uuid, p_name text, p_creator_name text, p_timezone text, p_address text DEFAULT NULL::text, p_google_maps_url text DEFAULT NULL::text, p_default_duration_policy text DEFAULT ''warn''::text','TABLE(church_id uuid, church_name text, member_id uuid, display_name text, timezone text, default_duration_policy text, is_admin boolean, already_existed boolean)','3d10983a8f71f51bdbaf3532707b01f0','v'),
     ('issue_church_invitation','p_command_id uuid, p_church_id uuid, p_member_id uuid, p_recipient_email text','TABLE(invitation_id uuid, church_id uuid, member_id uuid, recipient_email text, raw_token text, expires_at timestamp with time zone, issued_at timestamp with time zone, previous_invitation_revoked boolean, previous_request_cancelled boolean)','3bcc6db61e5809ddc832e0a0ed6ff240','v'),
     ('redeem_invitation_confirm_name','p_command_id uuid, p_raw_token text, p_expected_display_name text','TABLE(church_id uuid, church_name text, member_id uuid, display_name text, access_granted boolean, onboarding_completed_at timestamp with time zone)','ac3f49f6e05eaf2fc212f4792838cd18','v'),
     ('redeem_invitation_propose_name','p_command_id uuid, p_raw_token text, p_proposed_display_name text','TABLE(request_id uuid, church_id uuid, member_id uuid, original_display_name text, proposed_display_name text, status text, expires_at timestamp with time zone, submitted_at timestamp with time zone)','a8fc4caa9c06dc8d6d010ce598d6d727','v'),
@@ -33,22 +34,32 @@ begin
     end if;
     select p.* into v_p from pg_proc p join pg_namespace n on n.oid = p.pronamespace
       where n.nspname = 'public' and p.proname = v_e.proname;
-    if pg_get_function_identity_arguments(v_p.oid) <> v_e.args
+    if pg_get_function_arguments(v_p.oid) <> v_e.args
        or pg_get_function_result(v_p.oid) <> v_e.res then
-      raise exception 'Preflight: assinatura ou retorno divergente em %', v_e.proname;
+      raise exception 'Preflight: argumentos (com defaults) ou retorno divergentes em %', v_e.proname;
     end if;
     if pg_get_userbyid(v_p.proowner) <> 'postgres' or not v_p.prosecdef then
       raise exception 'Preflight: owner ou SECURITY DEFINER divergente em %', v_e.proname;
     end if;
-    if cardinality(v_p.proconfig) <> 2
-       or not ('search_path=""' = any(v_p.proconfig))
-       or not ('statement_timeout=5s' = any(v_p.proconfig)) then
-      raise exception 'Preflight: proconfig divergente em %', v_e.proname;
+    if (select l.lanname from pg_language l where l.oid = v_p.prolang) is distinct from 'plpgsql'
+       or v_p.proisstrict is distinct from false or v_p.proleakproof is distinct from false
+       or v_p.proparallel is distinct from 'u' or v_p.prokind is distinct from 'f' then
+      raise exception 'Preflight: linguagem, strict, leakproof, paralelismo ou tipo divergentes em %', v_e.proname;
     end if;
-    select array_agg(pg_get_userbyid(a.grantee) order by pg_get_userbyid(a.grantee)) into v_acl
-      from aclexplode(v_p.proacl) a where a.privilege_type = 'EXECUTE';
-    if v_acl is distinct from array['authenticated','postgres'] then
-      raise exception 'Preflight: ACL EXECUTE divergente em % (%)', v_e.proname, v_acl;
+    v_cfg := v_p.proconfig;
+    if coalesce(cardinality(v_cfg), 0) <> 2
+       or not coalesce('search_path=""' = any(v_cfg), false)
+       or not coalesce('statement_timeout=5s' = any(v_cfg), false) then
+      raise exception 'Preflight: proconfig divergente em % (esperado exatamente search_path vazio e statement_timeout 5s)', v_e.proname;
+    end if;
+    select string_agg(pg_get_userbyid(a.grantee) || ':' || a.privilege_type || ':' || a.is_grantable::text || ':' || pg_get_userbyid(a.grantor), ' | ' order by pg_get_userbyid(a.grantee), a.privilege_type) into v_acl
+      from aclexplode(v_p.proacl) a;
+    if coalesce(v_acl, '') <> 'authenticated:EXECUTE:false:postgres | postgres:EXECUTE:false:postgres' then
+      raise exception 'Preflight: ACL divergente em % (grantee, privilégio, delegação ou grantor): %', v_e.proname, coalesce(v_acl, '(nula)');
+    end if;
+    if has_function_privilege('anon', v_p.oid, 'EXECUTE') or has_function_privilege('service_role', v_p.oid, 'EXECUTE')
+       or not has_function_privilege('authenticated', v_p.oid, 'EXECUTE') then
+      raise exception 'Preflight: permissão efetiva de EXECUTE divergente em %', v_e.proname;
     end if;
     if md5(replace(v_p.prosrc, chr(13), '')) <> v_e.md5 or v_p.provolatile::text <> v_e.vol then
       raise exception 'Preflight: corpo ou volatilidade divergente em %', v_e.proname;
@@ -1893,11 +1904,12 @@ declare
   v_e record;
   v_n integer;
   v_p record;
-  v_acl text[];
+  v_acl text;
+  v_cfg text[];
 begin
   for v_e in select * from (values
     ('check_church_creation_eligibility','','TABLE(eligible boolean, reason text, active_admin_church_name text, active_admin_church_id uuid)','edab8f8f6c05a1cfad03a39afd47363b','v'),
-    ('create_my_church','p_command_id uuid, p_name text, p_creator_name text, p_timezone text, p_address text, p_google_maps_url text, p_default_duration_policy text','TABLE(church_id uuid, church_name text, member_id uuid, display_name text, timezone text, default_duration_policy text, is_admin boolean, already_existed boolean)','d049790db1702fe54358296115433ebb','v'),
+    ('create_my_church','p_command_id uuid, p_name text, p_creator_name text, p_timezone text, p_address text DEFAULT NULL::text, p_google_maps_url text DEFAULT NULL::text, p_default_duration_policy text DEFAULT ''warn''::text','TABLE(church_id uuid, church_name text, member_id uuid, display_name text, timezone text, default_duration_policy text, is_admin boolean, already_existed boolean)','d049790db1702fe54358296115433ebb','v'),
     ('issue_church_invitation','p_command_id uuid, p_church_id uuid, p_member_id uuid, p_recipient_email text','TABLE(invitation_id uuid, church_id uuid, member_id uuid, recipient_email text, raw_token text, expires_at timestamp with time zone, issued_at timestamp with time zone, previous_invitation_revoked boolean, previous_request_cancelled boolean)','c3337d308f82b8b18eaa7cb0ef26ea70','v'),
     ('redeem_invitation_confirm_name','p_command_id uuid, p_raw_token text, p_expected_display_name text','TABLE(church_id uuid, church_name text, member_id uuid, display_name text, access_granted boolean, onboarding_completed_at timestamp with time zone)','3586b7b5a0349e13bd3c222ea4b45f23','v'),
     ('redeem_invitation_propose_name','p_command_id uuid, p_raw_token text, p_proposed_display_name text','TABLE(request_id uuid, church_id uuid, member_id uuid, original_display_name text, proposed_display_name text, status text, expires_at timestamp with time zone, submitted_at timestamp with time zone)','96eeb2e76cff97febf2f43ccbb474c65','v'),
@@ -1910,22 +1922,32 @@ begin
     end if;
     select p.* into v_p from pg_proc p join pg_namespace n on n.oid = p.pronamespace
       where n.nspname = 'public' and p.proname = v_e.proname;
-    if pg_get_function_identity_arguments(v_p.oid) <> v_e.args
+    if pg_get_function_arguments(v_p.oid) <> v_e.args
        or pg_get_function_result(v_p.oid) <> v_e.res then
-      raise exception 'Pós-check: assinatura ou retorno divergente em %', v_e.proname;
+      raise exception 'Pós-check: argumentos (com defaults) ou retorno divergentes em %', v_e.proname;
     end if;
     if pg_get_userbyid(v_p.proowner) <> 'postgres' or not v_p.prosecdef then
       raise exception 'Pós-check: owner ou SECURITY DEFINER divergente em %', v_e.proname;
     end if;
-    if cardinality(v_p.proconfig) <> 2
-       or not ('search_path=""' = any(v_p.proconfig))
-       or not ('statement_timeout=5s' = any(v_p.proconfig)) then
-      raise exception 'Pós-check: proconfig divergente em %', v_e.proname;
+    if (select l.lanname from pg_language l where l.oid = v_p.prolang) is distinct from 'plpgsql'
+       or v_p.proisstrict is distinct from false or v_p.proleakproof is distinct from false
+       or v_p.proparallel is distinct from 'u' or v_p.prokind is distinct from 'f' then
+      raise exception 'Pós-check: linguagem, strict, leakproof, paralelismo ou tipo divergentes em %', v_e.proname;
     end if;
-    select array_agg(pg_get_userbyid(a.grantee) order by pg_get_userbyid(a.grantee)) into v_acl
-      from aclexplode(v_p.proacl) a where a.privilege_type = 'EXECUTE';
-    if v_acl is distinct from array['authenticated','postgres'] then
-      raise exception 'Pós-check: ACL EXECUTE divergente em % (%)', v_e.proname, v_acl;
+    v_cfg := v_p.proconfig;
+    if coalesce(cardinality(v_cfg), 0) <> 2
+       or not coalesce('search_path=""' = any(v_cfg), false)
+       or not coalesce('statement_timeout=5s' = any(v_cfg), false) then
+      raise exception 'Pós-check: proconfig divergente em % (esperado exatamente search_path vazio e statement_timeout 5s)', v_e.proname;
+    end if;
+    select string_agg(pg_get_userbyid(a.grantee) || ':' || a.privilege_type || ':' || a.is_grantable::text || ':' || pg_get_userbyid(a.grantor), ' | ' order by pg_get_userbyid(a.grantee), a.privilege_type) into v_acl
+      from aclexplode(v_p.proacl) a;
+    if coalesce(v_acl, '') <> 'authenticated:EXECUTE:false:postgres | postgres:EXECUTE:false:postgres' then
+      raise exception 'Pós-check: ACL divergente em % (grantee, privilégio, delegação ou grantor): %', v_e.proname, coalesce(v_acl, '(nula)');
+    end if;
+    if has_function_privilege('anon', v_p.oid, 'EXECUTE') or has_function_privilege('service_role', v_p.oid, 'EXECUTE')
+       or not has_function_privilege('authenticated', v_p.oid, 'EXECUTE') then
+      raise exception 'Pós-check: permissão efetiva de EXECUTE divergente em %', v_e.proname;
     end if;
     if md5(replace(v_p.prosrc, chr(13), '')) <> v_e.md5 or v_p.provolatile::text <> v_e.vol then
       raise exception 'Pós-check: corpo ou volatilidade divergente em %', v_e.proname;
