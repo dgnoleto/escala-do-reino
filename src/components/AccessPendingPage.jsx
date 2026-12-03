@@ -558,6 +558,30 @@ export default function AccessPendingPage() {
                 <p>Confirme o e-mail da sua conta para poder criar uma nova igreja.</p>
               </div>
             </div>
+          ) : eligibilityData?.reason === 'active_member' ? (
+            <div className="status-notice status-notice--warning" role="note">
+              <AlertCircle size={18} className="status-notice-icon" />
+              <div className="status-notice-text">
+                <strong>Conta já vinculada a uma igreja</strong>
+                <p>Esta conta já participa de uma igreja. A criação de nova igreja não está disponível para contas vinculadas.</p>
+              </div>
+            </div>
+          ) : eligibilityData?.reason === 'pending_invitation' ? (
+            <div className="status-notice status-notice--warning" role="note">
+              <Mail size={18} className="status-notice-icon" />
+              <div className="status-notice-text">
+                <strong>Convite de acesso pendente</strong>
+                <p>Esta conta tem um convite de acesso em aberto. Conclua o acesso pelo convite recebido.</p>
+              </div>
+            </div>
+          ) : eligibilityData?.reason === 'pending_access_request' ? (
+            <div className="status-notice status-notice--warning" role="note">
+              <AlertCircle size={18} className="status-notice-icon" />
+              <div className="status-notice-text">
+                <strong>Solicitação de nome em análise</strong>
+                <p>Enquanto a solicitação de nome estiver em análise, não é possível criar nova igreja. Se ela for recusada ou vencer, esse impedimento deixa de valer. Se for aprovada, a conta passa a ter vínculo com a igreja e a criação continua indisponível.</p>
+              </div>
+            </div>
           ) : (
             <div className="status-notice status-notice--warning" role="note">
               <AlertCircle size={18} className="status-notice-icon" />
