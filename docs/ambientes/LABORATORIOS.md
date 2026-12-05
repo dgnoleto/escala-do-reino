@@ -1,5 +1,7 @@
 # Ambientes e laboratórios — Escala do Reino
 
+Para a visão geral dos ambientes (piloto, teste e laboratório) e a identificação dos projetos Supabase, ver [AMBIENTES.md](AMBIENTES.md). Este documento trata dos laboratórios locais.
+
 Inventário de referência em 11/10/2026. Antes de executar qualquer ensaio, confirmar o ambiente e o backend efetivos. As referências de portas são específicas do computador atual e não constituem um instalador para outra máquina.
 
 ## Ambientes distintos

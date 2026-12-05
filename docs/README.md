@@ -64,6 +64,7 @@ Este índice organiza regras, orientação operacional, arquitetura e histórico
 ## 7. Ambientes e Laboratórios (`docs/ambientes/`)
 
 - [Mapa de Ambientes e Laboratórios](ambientes/LABORATORIOS.md): topologia de bancos locais, contêineres e piloto Supabase.
+- [Ambientes da Escala do Reino](ambientes/AMBIENTES.md): identificação dos projetos Supabase de produção e de teste, regras e pendências do ambiente de teste.
 
 ---
 
