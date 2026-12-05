@@ -2,6 +2,17 @@
 
 Atualização do checkpoint local: 29/11/2026 (checkpoint atual, no topo). As versões de main e provas históricas abaixo conservam a data de sua conferência original. Este documento resume o estado conhecido e deve ser atualizado a cada entrega relevante. Relatórios históricos preservam os fatos de sua própria data; consultar também as issues abertas.
 
+## Atualização de 01/12/2026 — EscalaReinoLab publicado somente em 127.0.0.1
+
+- **Recriação autorizada pelo responsável e executada:** `supabase_db`, `supabase_kong`, `supabase_studio`, `supabase_inbucket` e `supabase_analytics` do `EscalaReinoLab` foram recriados com publicação em `127.0.0.1` (portas 54321, 54322, 54323, 54324 e 54327). Mesmos nomes, imagens, variáveis, rede e volumes nomeados. Os cinco estão healthy; acesso pelo IP da rede local não responde.
+- **Arquivos de runtime do Kong:** `kong.yml` e o certificado `localhost.crt`/`.key` gerados pela CLI foram copiados do contêiner original para o novo. Sem eles, o Kong não ficava saudável.
+- **Contêineres de rollback:** os originais renomeados para `-pre127` foram removidos em 01/12. Os volumes foram mantidos.
+- **Escala-ensaio-021:** removido em 01/12, por decisão do responsável. Não havia volume nomeado; o banco existia só na camada do contêiner e não foi preservado.
+- **Firewall:** a regra "Bloqueio portas EscalaReinoLab (54321-54329)" foi removida pelo responsável em 01/12, por ser redundante com a publicação em `127.0.0.1`.
+- **Vector:** `supabase_vector_EscalaReinoLab` (loop de reinício) foi removido em 01/12, por decisão do responsável. Sem ele, banco, API e autenticação seguem funcionando; deixa de haver coleta de logs para o Studio.
+- **Decisão sobre a CLI:** o projeto `EscalaReinoLab` deixa de ser gerenciado pela CLI do Supabase. Não executar `supabase stop`, `supabase start` nem `supabase db reset` nele, porque a CLI 2.119.0 recria as portas em `0.0.0.0`. Ver o aviso em `docs/ambientes/LABORATORIOS.md`.
+- **IP `54.232.189.113` no adaptador "Topaz Loopback":** o adaptador é um "Microsoft KM-TEST Loopback Adapter" instalado manualmente em 06/10/2026. O IP foi configurado à mão. Quem fez essa configuração não foi identificado pelos registros do Windows; pendência aberta com o responsável.
+
 ## Atualização de 30/11/2026 — firewall do EscalaReinoLab
 
 - **Regra aplicada pelo responsável:** "Bloqueio portas EscalaReinoLab (54321-54329)", entrada, TCP 54321 a 54329, ação de bloqueio, todos os perfis. Conferida como habilitada.

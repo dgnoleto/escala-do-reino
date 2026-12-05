@@ -8,7 +8,9 @@ Inventário de referência em 11/10/2026. Antes de executar qualquer ensaio, con
 |---|---|---|
 | Piloto Supabase `jvpctgqudvjealzileib` | Backend da igreja piloto, Ministério Shalom. | A interface em localhost:3000 apontava para ele na conferência de 11/10. Não utilizar automaticamente para testes ou fixtures. |
 | `escala-convites-http-lab` | Laboratório recente com Auth, API, banco e caixa de e-mail locais reais, usado nos ensaios pelo navegador. | Cinco serviços ativos na consulta Docker deste dia. Contas, igrejas, membros, convites e evidências existentes devem ser preservados. |
-| `EscalaReinoLab` | Ambiente Supabase local anterior. | Preservado; não equivale ao laboratório HTTP de convites. Alguns serviços estavam parados ou reiniciando. |
+| `EscalaReinoLab` | Ambiente Supabase local anterior, projeto da CLI em `C:\Users\user\Documents\EscalaReinoLab`. | Preservado; não equivale ao laboratório HTTP de convites. Em 01/12/2026, os serviços que publicam portas (Kong 54321, banco 54322, Studio 54323, Inbucket 54324, Analytics 54327) foram recriados em `127.0.0.1`. O contêiner `supabase_vector` foi removido em 01/12 (sem impacto no banco e na API; deixou de haver coleta de logs para o Studio). |
+
+**Aviso para o `EscalaReinoLab`:** o projeto deixou de ser gerenciado pela CLI do Supabase. Não executar `supabase stop`, `supabase start` nem `supabase db reset` nele. A CLI 2.119.0 não tem opção para o IP de publicação das portas e recriaria os contêineres em `0.0.0.0`, reabrindo a exposição na rede local. Qualquer reinício deve ser feito por `docker start`/`docker stop` nos contêineres existentes.
 | `escala-convites-lab-011-20261009` | Contêiner PostgreSQL de ensaios SQL anteriores. | Estava parado; não é o conjunto de Auth/API usado na jornada real de convites. |
 
 O laboratório adicional foi montado para ensaiar convites com dados fictícios próprios, preservando o ambiente anterior. Docker não exige dois laboratórios: essa separação foi uma escolha de isolamento dos ensaios.
