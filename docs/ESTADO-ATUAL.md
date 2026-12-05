@@ -1,6 +1,36 @@
 # Estado atual — Escala do Reino
 
-Atualização do checkpoint local: 29/11/2026 (checkpoint atual, no topo). As versões de main e provas históricas abaixo conservam a data de sua conferência original. Este documento resume o estado conhecido e deve ser atualizado a cada entrega relevante. Relatórios históricos preservam os fatos de sua própria data; consultar também as issues abertas.
+Atualização do checkpoint local: 05/12/2026 (checkpoint atual, no topo). As versões de main e provas históricas abaixo conservam a data de sua conferência original. Este documento resume o estado conhecido e deve ser atualizado a cada entrega relevante. Relatórios históricos preservam os fatos de sua própria data; consultar também as issues abertas.
+
+## Atualização de 05/12/2026: piloto publicado e ambiente de teste decidido
+
+Esta seção resume o que mudou entre 30/11 e 05/12/2026. As seções abaixo permanecem como histórico datado, e este checkpoint prevalece onde houver conflito.
+
+**Publicação do piloto (04/12/2026).** O piloto passou a ser servido em `plataformadoreino.com` pela Hostinger, por build automático a partir da branch `main`. Na publicação, o login com Google falhava por duas causas: a chave pública do Supabase não estava no build e a Site URL do Supabase apontava para `localhost`. Ambas foram corrigidas. A variável `VITE_*` é fixada no build, então alterá-la exige novo build.
+
+**Cadastro público do piloto.** Foi desativada a opção "Allow new users to sign up" no projeto `jvpctgqudvjealzileib`. A confirmação de e-mail permanece ligada. Nessa mesma linha, o login por convite e a recuperação de senha seguem os limites já registrados.
+
+**Issues e PRs fechados desde 30/11.**
+- #91 fechada em 30/11, com PR #118 (registro do parecer e da instalação do endurecimento).
+- #86 fechada em 01/12, após a reconciliação de deriva entre banco e repositório.
+- #85 fechada na noite de 03/12, com PR #120 mesclado.
+- #121 fechada e PR #122 mesclado em `main` (adb3b1d), com Vite 6.4.6 e zero vulnerabilidades npm auditadas.
+
+**Issues e PRs abertos.**
+- #58 (reconciliação de baseline do Gate 3 do SQL 024): aberta, aceite final pendente do responsável.
+- #72 (conter acesso MCP de agentes ao piloto Supabase): aberta.
+- #87, #88 e #97: abertas, sem mudança desde 30/11.
+- #123 (alerta do esbuild 0.25.12 no painel da Hostinger, GHSA-gv7w-rqvm-qjhr): aberta. Não há correção sem risco. O esbuild 0.28.1 é incompatível com o Vite 6 neste projeto.
+- #124 (ambiente de teste separado): aberta, na Sprint 4, com status "Pronto para iniciar". Decisão: piloto com dados reais e autenticação ligada, e ambiente de teste separado em `teste.plataformadoreino.com`, com projeto Supabase próprio, personas fictícias e confirmação de e-mail desligada apenas nele. Nada foi implementado ainda.
+- PR #119 (EscalaReinoLab publicado em 127.0.0.1, de 01/12): aberto.
+
+**Rótulos GitHub.** Foram criados `ambiente:piloto`, `ambiente:teste` e `ambiente:laboratorio`, e aplicados a issues e PRs em andamento e fechados, sem reabri-los.
+
+**Governança.** O AGENTS.md vigente é a versão 1.5.1. Nela, o Claude é o orquestrador principal (decisão de 26/11), o Antigravity é o executor principal de implementação e o Codex é revisor técnico independente por convocação. Merge, deploy, SQL e alterações no piloto exigem autorização expressa do responsável.
+
+**Pendências.** As pendências dos registros de 01/12 a 03/12 seguem em aberto, em especial o histórico de migrações (009, 011, 016, 027 e 028), a rotação do token de acesso antigo do Supabase, a investigação do erro de TLS e a decisão sobre `.gitignore` e a pasta `supabase/`.
+
+---
 
 ## Atualização de 30/11/2026 — firewall do EscalaReinoLab
 
