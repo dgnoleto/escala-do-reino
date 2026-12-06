@@ -89,4 +89,4 @@ Este índice organiza regras, orientação operacional, arquitetura e histórico
 
 ## 9. Scripts e Roteiros SQL (`docs/sql/`)
 
-- Scripts de migração, preflights, ensaios transacionais, verificações e rollbacks de 001 a 024.
+- [Índice de Scripts SQL (`docs/sql/README.md`)](sql/README.md): índice dos scripts `000` a `029`, status, regra de execução da verificação e riscos residuais do `029`, além dos artefatos auxiliares (`concurrency/`, `preflight/` e `src_011/`).
