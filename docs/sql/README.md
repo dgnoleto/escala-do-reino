@@ -50,10 +50,11 @@
 - **TESTE (`yshmtmjqwwsjrclhaqaf`):** aplicado em **06/12/2026**. Verificação aprovada nos blocos **0, 1a, 1b e 2**.
 - **Branch `main`:** mesclado pelo **PR #127** (commit `20347c1`), antes da conclusão da revisão.
 - **PILOTO (`jvpctgqudvjealzileib`):** **não aplicado**. Qualquer aplicação no piloto exige autorização expressa do responsável e nova revisão.
-- **Script de verificação corrigido:** **PR #129** (em rascunho, commit `c93be2476cc305d6410b9d7c722ad37e41c683af`).
+- **Script de verificação corrigido:** **PR #129** mesclado na `main` (commit de merge `06ab64b`; commit do arquivo `c93be2476cc305d6410b9d7c722ad37e41c683af`).
   - Arquivo: `docs/sql/029_verify_revogar_privilegios_anon_public.sql`
   - SHA-256: `c0cc9713692015a877ad32c88ccd87d76eaf2343f3deabcd254c33751a3a68fb`
-- **Reversão preparada:** **PR #128**, em rascunho, **sem decisão**.
+- **Documentação do 029:** **PR #130** mesclado na `main` (commit `c8a8a96`).
+- **Reversão do 029:** **PR #128** fechado sem merge em 06/12/2026, por decisão do responsável; não houve reversão na `main`. Branch `revert/029-revogar-anon-public` mantida no repositório.
 - **Parecer do Codex sobre o 029:** aceito com ressalvas:
   1. Verificação incompleta — corrigida no **PR #129**.
   2. Rollback (`029_rollback_revogar_privilegios_anon_public.sql`) não exato se o piloto tiver grants parciais ou com `WITH GRANT OPTION` — registrado como **pré-condição obrigatória para o piloto** antes de qualquer aplicação ou reversão nesse ambiente.
