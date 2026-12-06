@@ -230,6 +230,12 @@ Registrar versão, referências, autor e resultado na issue, dentro da autoriza�
 - A seção não concedeu nem concede permissões. A avaliação prevista para o encerramento da Sprint 3 deixa de ser exigida por esta seção; os dados disponíveis (por exemplo, o defeito P2 da issue #89 achado pela revisão do Codex depois da validação interna) podem ser registrados no ACOMPANHAMENTO da sprint a critério do responsável.
 - O texto integral da seção está preservado na versão 1.4.
 
+### 2.9 Exceções de execução
+- **Papéis:** Claude orquestra; Antigravity executa; Codex revisa de forma independente.
+- **Exceção para o banco de produção/piloto (projeto Supabase `jvpctgqudvjealzileib`):** toda execução no piloto cabe ao Claude (Claude Code), mesmo que o `AGENTS.md` atribua a execução ao Antigravity. A revisão do Codex continua obrigatória e independente antes de qualquer aplicação no piloto.
+- **Acesso por executor:** o Antigravity e o Codex têm acesso somente ao projeto de teste (`yshmtmjqwwsjrclhaqaf`). Nenhum executor além do Claude tem acesso ao piloto.
+- **Autorização no piloto:** toda ação no piloto exige autorização expressa do responsável, para aquela ação específica, inclusive leituras.
+
 ---
 
 ## 3. Critérios para Convocação de Revisão Independente
