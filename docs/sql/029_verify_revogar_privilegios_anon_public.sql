@@ -35,12 +35,12 @@ order by 1, 2;
 -- BLOCO 2: teste de efeito em tabela nova (DDL transacional, desfeito ao final)
 begin;
 
-do \$\$
+do $$
 begin
   if current_user <> 'postgres' then
     raise exception 'Executar como postgres; papel atual: %', current_user;
   end if;
-end \$\$;
+end $$;
 
 create table public.teste_029_ensaio (id int);
 
