@@ -16,9 +16,9 @@ Atualizado em: 06/12/2026
 2. Administrador B (aparece no app como "Administrador 2") — teste.admin.b@exemplo.com. Recebeu a administração da "Teste A" por convite. Status: admin da "Teste A" (is_admin = true no banco).
 3. Líder de Liturgia — liturgia.teste@exemplo.com. Papel intermediário na Igreja Teste A. Status: a criar.
 4. Liderado — liderado.teste@exemplo.com. Papel mais restrito na Igreja Teste A. Status: a criar.
-5. Convidado — convidado.teste@exemplo.com. Resgata o convite emitido pelo Administrador A. Status: convite usado em 06/12/2026, nome "Convidado A", entrou como Membro da "Teste A". Sem opção de criar igreja (comportamento esperado).
+5. Convidado — convidado.teste@exemplo.com. Resgata o convite emitido pelo Administrador A. Status: convite usado em 06/12/2026, nome "Convidado A", entrou como Membro da "Teste A". Sem opção de criar igreja (comportamento esperado). Não vê a opção de criar igreja. Cadastro do zero mostra a opção.
 5b. Administrador C — teste.admin.c@exemplo.com. Cadastrado sem convite e criou a igreja "Teste B" no primeiro acesso. Usado no teste de isolamento. Status: admin da "Teste B".
-6. Sem sessão — nenhuma conta. Testa o acesso sem login (logos, páginas restritas). Status: a usar.
+6. Sem sessão — nenhuma conta. Testa o acesso sem login (logos, páginas restritas). Status (06/12/2026): testado. Aba anônima mostra a tela de login.
 
 ## B. Personas para testes de volume (escala), a incluir depois
 
@@ -48,4 +48,7 @@ Outros: Oportunidade A, Oportunidade B, Oportunidade C (a confirmar o que signif
   4) list_church_teams (Teste B): controle admin C = 1 linha; admin B = erro 42501.
 Método: cada erro veio do bloco de tentativa, porque o controle do mesmo teste funcionou.
 Observação: o teste feito só pela URL e pela tela não provava isolamento; foi substituído pelo teste no banco.
-Pendente: testes de isolamento pela própria aplicação, com cada persona; list_team_members e permissões de líder de equipe.
+06/12/2026: teste de acesso cruzado APROVADO. O link de membros da Teste A não abre na Teste B (Administrador B).
+06/12/2026: teste sem sessão APROVADO. Aba anônima mostra a tela de login.
+06/12/2026: teste do convidado APROVADO (cadastro do zero mostra opção de criar igreja; convite não mostra).
+Pendente: Líder de Liturgia e Liderado (personas a criar, com testes de permissão pela aplicação); list_team_members e permissões de líder de equipe.
