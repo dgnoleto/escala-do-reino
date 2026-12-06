@@ -1,6 +1,6 @@
 # Escala do Reino — Guia de Governança e Papéis Multiagente
 
-Versão vigente: **1.5.1** — ajuste focal em **27/11/2026** (decisão do responsável de 27/11/2026: sem alteração de regras de segurança, permissões ou limites; ajuste de redação da Etapa 1 do fluxo multiagente quanto à autoridade sobre o escopo, e nota no índice do acervo; ver [`docs/operacao/versoes/README.md`](docs/operacao/versoes/README.md)). Base anterior: versão 1.5 de 26/11/2026 (decisões do responsável de 26/11/2026: Claude passa a orquestrador principal; Codex permanece revisor técnico independente por convocação, com ChatGPT e Codex tratados como o mesmo ator; revogação da troca experimental de funções da seção 2.8) da versão 1.4, preservada em [`docs/operacao/versoes/2026-11-26-AGENTS-v1.4.md`](docs/operacao/versoes/2026-11-26-AGENTS-v1.4.md). O baseline anterior à primeira numeração permanece no [acervo](docs/operacao/versoes/README.md).
+Versão vigente: **1.6.0** — atualizada em **06/12/2026** (decisões do responsável de 06/12/2026: exceção de execução no banco Supabase do piloto `jvpctgqudvjealzileib` e no deploy da aplicação atribuída ao Claude na seção 2.9, mantendo a revisão independente do Codex e as regras de merge/Git das seções 1 e 3, item 1; limitação explícita da decisão de 15/11/2026 na seção 2.3 ao projeto de teste `yshmtmjqwwsjrclhaqaf` para Antigravity e Codex nos dois projetos; explicitação na seção 2.4 sobre evidências coletadas no piloto e condições sem verificação; demais regras preservadas). Versão anterior: **1.5.1** (27/11/2026), preservada integralmente em [`docs/operacao/versoes/2026-12-06-AGENTS-v1.5.1.md`](docs/operacao/versoes/2026-12-06-AGENTS-v1.5.1.md). Versões e baseline anteriores permanecem no [acervo](docs/operacao/versoes/README.md).
 
 Primeira numeração formal adotada para este documento; o baseline anterior não declarava versão numérica e não recebe numeração retroativa.
 
@@ -185,7 +185,7 @@ Registrar versão, referências, autor e resultado na issue, dentro da autoriza�
 - Executa as suítes de testes automatizados (`npm test`, testes focais, build de produção).
 - Conduz os ensaios técnicos autorizados e extrai evidências objetivas e determinísticas.
 - Prepara o empacotamento de commits e documentação, sem publicá-los sem autorização.
-- **Decisão do responsável em 15/11/2026:** as conexões MCP do Antigravity operam com leitura e escrita. A exceção é exclusiva dele, não se estende a outros agentes ou interfaces e não dispensa a autorização expressa para operações em banco, laboratório ou piloto (seções 1, 4 e 5).
+- **Decisão do responsável em 15/11/2026 (delimitada em 06/12/2026):** considerando os dois projetos Supabase (teste `yshmtmjqwwsjrclhaqaf` e piloto `jvpctgqudvjealzileib`), a decisão de 15/11/2026 fica explicitamente limitada ao **TESTE** (`yshmtmjqwwsjrclhaqaf`) para o Antigravity e para o Codex: ambos têm acesso somente ao projeto de teste (`yshmtmjqwwsjrclhaqaf`) e nenhum dos dois tem acesso ao piloto (`jvpctgqudvjealzileib`). A exceção de conexões MCP com leitura e escrita no projeto de teste continua exclusiva do Antigravity, não se estende a outros agentes ou interfaces e não dispensa a autorização expressa para operações em banco ou laboratório (seções 1, 2.9, 4 e 5).
 
 ### 2.4 Codex (Revisor Técnico Independente, por convocação)
 - Realiza auditoria e revisão técnica independente de diffs, implementações e transcripts de execução.
@@ -194,6 +194,7 @@ Registrar versão, referências, autor e resultado na issue, dentro da autoriza�
 - **Independência Operacional:** o terminal usado não comprova nem invalida, por si só, a independência. O Codex deve delimitar o escopo, ler diretamente as fontes e evidências brutas pertinentes e emitir parecer próprio, sem tomar o resumo do executor como prova. Quando o responsável exigir sessão separada, preparar um prompt para essa sessão e não acionar o Codex internamente pelo executor.
 - **Decisão do responsável em 26/11/2026:** ChatGPT e Codex são tratados, na prática, como o mesmo ator. O Codex passa a revisor técnico independente **acionado por convocação** (casos selecionados e os casos de revisão obrigatória da seção 3, item 1), sem exercer a orquestração principal.
 - **Independência reduzida a registrar:** o Codex exerceu a orquestração do projeto até 20/11/2026, quando o Claude assumiu a orquestração temporária (tornada definitiva pela decisão de 26/11/2026); em frentes que ele especificou ou decidiu materialmente, aplica-se a seção 3, item 6, e a independência de sua revisão deve ser avaliada e registrada caso a caso.
+- **Revisão independente com observação no piloto (decisão de 06/12/2026):** a revisão do Codex permanece independente; pareceres que dependam de observação no piloto (`jvpctgqudvjealzileib`), ao qual o Codex não tem acesso direto (seções 2.3 e 2.9), devem indicar explicitamente quais evidências vieram de coleta autorizada e quais condições ficaram sem verificação.
 
 ### 2.5 (Reservada — antigo orquestrador secundário convocável)
 - Seção reservada para preservar a numeração e os vínculos. Em 26/11/2026 o responsável tornou o Claude orquestrador principal (seção 2.2), e a figura do orquestrador secundário convocável deixou de existir. O texto anterior permanece na versão 1.4, preservada em [`docs/operacao/versoes/2026-11-26-AGENTS-v1.4.md`](docs/operacao/versoes/2026-11-26-AGENTS-v1.4.md).
@@ -229,6 +230,13 @@ Registrar versão, referências, autor e resultado na issue, dentro da autoriza�
 - **Revogada pelo responsável em 26/11/2026**, antes do encerramento previsto da Sprint 3. Com o Claude como orquestrador principal (seção 2.2), ele não atua como revisor técnico independente de frente que orquestrou (seção 3, item 6). Voltam a valer as seções 2.4 e 2.6 como escritas, e as menções ao Codex como revisor técnico independente nas seções 1.7, 2.4, 2.6, 2.7 e 3 deixam de ter a leitura alternativa da versão 1.4.
 - A seção não concedeu nem concede permissões. A avaliação prevista para o encerramento da Sprint 3 deixa de ser exigida por esta seção; os dados disponíveis (por exemplo, o defeito P2 da issue #89 achado pela revisão do Codex depois da validação interna) podem ser registrados no ACOMPANHAMENTO da sprint a critério do responsável.
 - O texto integral da seção está preservado na versão 1.4.
+
+### 2.9 Exceções de execução
+- **Decisão do responsável em 06/12/2026 — Papéis:** Claude orquestra; Antigravity executa; Codex revisa de forma independente.
+- **Alcance da exceção (banco do piloto e deploy da aplicação):** a exceção cobre toda execução no banco Supabase de produção/piloto (`jvpctgqudvjealzileib`) e também o **deploy da aplicação**, ambos atribuídos ao Claude (Claude Code), mesmo que outras seções do `AGENTS.md` atribuam a execução ao Antigravity. O **merge** continua sob as regras de Git da seção 1 e da seção 3, item 1 (e seção 5), exigindo autorização expressa do responsável.
+- **Revisão independente do Codex:** a revisão do Codex continua obrigatória e independente antes de qualquer aplicação no piloto. Pareceres que dependam de observação no piloto devem indicar explicitamente quais evidências vieram de coleta autorizada e quais condições ficaram sem verificação (seção 2.4).
+- **Acesso por executor:** considerando os dois projetos Supabase (teste `yshmtmjqwwsjrclhaqaf` e piloto `jvpctgqudvjealzileib`), o Antigravity e o Codex têm acesso somente ao projeto de teste (`yshmtmjqwwsjrclhaqaf`). Nenhum executor além do Claude tem acesso ao piloto (`jvpctgqudvjealzileib`).
+- **Autorização no piloto e no deploy:** toda ação no piloto (inclusive leituras) e todo deploy da aplicação exigem autorização expressa do responsável, para aquela ação específica.
 
 ---
 
