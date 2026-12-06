@@ -1,6 +1,21 @@
 # Estado atual — Escala do Reino
 
-Atualização do checkpoint local: 05/12/2026 (checkpoint atual, no topo). As versões de main e provas históricas abaixo conservam a data de sua conferência original. Este documento resume o estado conhecido e deve ser atualizado a cada entrega relevante. Relatórios históricos preservam os fatos de sua própria data; consultar também as issues abertas.
+Atualização do checkpoint local: 06/12/2026 (checkpoint atual, no topo). As versões de main e provas históricas abaixo conservam a data de sua conferência original. Este documento resume o estado conhecido e deve ser atualizado a cada entrega relevante. Relatórios históricos preservam os fatos de sua própria data; consultar também as issues abertas.
+
+## Atualização de 06/12/2026: status, verificação e regra de execução do script 029
+
+Detalhes completos e índice de scripts `000` a `029` em [`docs/sql/README.md`](sql/README.md).
+
+- **Aplicação no TESTE (`yshmtmjqwwsjrclhaqaf`):** script `029` aplicado em 06/12/2026, com verificação aprovada nos blocos 0, 1a, 1b e 2.
+- **Branch `main`:** mesclado pelo PR #127 (commit `20347c1`), antes da conclusão da revisão.
+- **PILOTO (`jvpctgqudvjealzileib`):** não aplicado. Aplicação no piloto exige autorização expressa e nova revisão.
+- **Verificação corrigida:** PR #129 (em rascunho, commit `c93be2476cc305d6410b9d7c722ad37e41c683af`); SHA-256 de `docs/sql/029_verify_revogar_privilegios_anon_public.sql`: `c0cc9713692015a877ad32c88ccd87d76eaf2343f3deabcd254c33751a3a68fb`.
+- **Reversão preparada:** PR #128, em rascunho, sem decisão.
+- **Parecer do Codex sobre o 029:** aceito com ressalvas — verificação incompleta (corrigida no PR #129) e rollback não exato se o piloto tiver grants parciais ou com `WITH GRANT OPTION` (registrado como pré-condição para o piloto).
+- **Regra de execução da verificação do 029:** blocos 0 e 1 são somente leitura; o bloco 2 cria tabela de ensaio dentro de transação (não é somente leitura) e deve rodar em sessão nova, sem transação pendente, pois o `ROLLBACK` também desfaz trabalho anterior de uma transação já aberta; no piloto, executar apenas blocos 0 e 1, e somente com autorização expressa.
+- **Riscos residuais fora do escopo do 029:** `authenticated` e `service_role` (item próprio) e `supabase_admin` (ACLs padrão com configuração própria da plataforma).
+
+---
 
 ## Atualização de 05/12/2026: piloto publicado e ambiente de teste decidido
 
