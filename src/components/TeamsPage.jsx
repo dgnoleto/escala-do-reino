@@ -692,6 +692,12 @@ export default function TeamsPage({ onBack }) {
 
   const selectedTeam = teams.find((t) => (t.id ?? t.team_id) === selectedTeamId);
 
+  // Gestão de funções e integrantes: admin da igreja ou líder da equipe selecionada.
+  // A autorização real é feita no servidor (RPC); aqui só evitamos mostrar ações negadas.
+  const currentMemberId = liveChurchAccess?.member_id ?? churchAccess?.member_id;
+  const isCurrentTeamLeader = Boolean(selectedTeam && currentMemberId && selectedTeam.leader_member_id === currentMemberId);
+  const canManageSelectedTeam = isAdmin || isCurrentTeamLeader;
+
   return (
     <div className="teams-page-container" style={{ padding: '16px', maxWidth: '1000px', margin: '0 auto' }}>
       {/* Barra superior de navegação */}
@@ -952,7 +958,7 @@ export default function TeamsPage({ onBack }) {
                       </div>
                     )}
 
-                    {/* Form simples para adicionar função */}
+                    {canManageSelectedTeam && (
                     <form onSubmit={handleCreateRole} style={{ display: 'flex', gap: '6px', marginTop: '6px' }}>
                       <input
                         type="text"
@@ -965,6 +971,7 @@ export default function TeamsPage({ onBack }) {
                         Adicionar Função
                       </button>
                     </form>
+                    )}
                   </div>
 
                   {/* Seção: Integrantes da Equipe */}
@@ -1036,7 +1043,7 @@ export default function TeamsPage({ onBack }) {
                                 >
                                   <Award size={13} /> Aptidões
                                 </button>
-                                {!isLeader && (
+                                {canManageSelectedTeam && !isLeader && (
                                   <button
                                     type="button"
                                     onClick={() => handleRemoveMember(memberTargetId)}
@@ -1053,7 +1060,7 @@ export default function TeamsPage({ onBack }) {
                       </div>
                     )}
 
-                    {/* Form para vincular integrante */}
+                    {canManageSelectedTeam && (
                     <form onSubmit={handleAddMember} style={{ display: 'flex', flexDirection: 'column', gap: '6px' }}>
                       {selectedRoleIds.length > 0 && (
                         <div style={{ fontSize: '0.76rem', color: 'var(--text-secondary)', display: 'flex', alignItems: 'center', flexWrap: 'wrap', gap: '4px' }}>
@@ -1100,6 +1107,7 @@ export default function TeamsPage({ onBack }) {
                         </button>
                       </div>
                     </form>
+                    )}
                   </div>
                 </>
               )}
