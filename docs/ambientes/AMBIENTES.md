@@ -31,7 +31,7 @@ Linha de identificação para prompts: `Supabase produção = jvpctgqudvjealzile
 4. Schema é aplicado por migrations versionadas, nos dois ambientes.
 5. SQL, migração e deploy seguem a regra de escopo do AGENTS.md: exigem autorização expressa.
 6. Variáveis `VITE_*` são fixadas no build. Trocar a variável exige novo build.
-7. Conectores e servidores MCP de agentes devem ser configurados para apontar a um único projeto por vez, com o identificador explícito (issue #72). Conforme `AGENTS.md` v1.6.0 (PR #132), o Claude tem acesso aos dois projetos Supabase, enquanto Antigravity e Codex têm acesso somente ao teste (`yshmtmjqwwsjrclhaqaf`).
+7. O acesso dos agentes aos projetos Supabase é definido pelo responsável e registrado no `AGENTS.md` v1.6.0 (PR #132). O Claude tem acesso total aos dois projetos (teste e piloto). Antigravity e Codex têm acesso somente ao projeto de teste (`yshmtmjqwwsjrclhaqaf`). O conector do Claude não é restrito por decisão do responsável em 06/12/2026; a contenção de acesso ao piloto continua em aberto na issue #72.
 
 ## Rótulos no GitHub
 
@@ -45,12 +45,12 @@ Linha de identificação para prompts: `Supabase produção = jvpctgqudvjealzile
 
 - [x] Criar projeto Supabase de teste (`yshmtmjqwwsjrclhaqaf`, região São Paulo)
 - [x] Publicar o app de teste na Hostinger, no endereço temporário
-- [x] Aplicar schema no projeto de teste (`yshmtmjqwwsjrclhaqaf`) — pendente registrar o diff de schema entre teste e piloto no repositório (#124)
+- [ ] Aplicar schema no projeto de teste (`yshmtmjqwwsjrclhaqaf`): aplicado; falta registrar o diff de schema entre teste e piloto no repositório (#124)
 - [x] Desligar confirmação de e-mail somente no projeto de teste
 - [x] Versionar personas de teste sem credenciais em `docs/testes/personas-teste.md` (PR #133) — pendentes criação e testes de Líder de Liturgia e Liderado
 - [ ] Configurar o callback do Google para o projeto de teste
 - [x] Conectar `teste.plataformadoreino.com` ao app de teste na Hostinger (site no ar; issue #124)
-- [ ] Restringir o conector Supabase de produção no claude.ai (issue #72); Antigravity e Codex já restritos ao projeto de teste (`yshmtmjqwwsjrclhaqaf`, PR #132)
+- [x] Decidir o acesso do conector Claude ao piloto (06/12/2026): acesso total mantido. Antigravity e Codex restritos ao projeto de teste (PR #132). Contenção definitiva segue na issue #72.
 
 ## Referências
 
