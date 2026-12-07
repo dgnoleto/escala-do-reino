@@ -2,6 +2,19 @@
 
 Atualização do checkpoint local: 06/12/2026 (checkpoint atual, no topo). As versões de main e provas históricas abaixo conservam a data de sua conferência original. Este documento resume o estado conhecido e deve ser atualizado a cada entrega relevante. Relatórios históricos preservam os fatos de sua própria data; consultar também as issues abertas.
 
+## Atualização de 06/12/2026 (fim do dia)
+
+- **`AGENTS.md` na versão 1.6.0:** mesclado no PR #132 (commit `0e44e5e`). A versão `1.5.1` está preservada integralmente em `docs/operacao/versoes/` (`2026-12-06-AGENTS-v1.5.1.md`).
+- **Personas de teste versionadas:** registradas em [`docs/testes/personas-teste.md`](testes/personas-teste.md) (PR #133, commit `7a56fd3`).
+- **Testes de permissões pela aplicação:** concluídos para Administradores A, B e C, Convidado e Sem sessão. Pendentes: Líder de Liturgia e Liderado (personas a criar) e permissões de líder de equipe.
+- **Issue #124:** comentário de status publicado (https://github.com/dgnoleto/escala-do-reino/issues/124#issuecomment-7467322638). Issue aberta.
+- **Reversão do 029:** PR #128 fechado sem merge. Branch `revert/029-revogar-anon-public` mantida no repositório.
+- **Piloto (`jvpctgqudvjealzileib`):** leitura autorizada dos blocos 0 e 1 do script de verificação do `029`. Resultado: PostgreSQL 17.11; ACL padrão de tabelas com `anon`, `authenticated` e `service_role` com os quatro privilégios, sem `WITH GRANT OPTION`; nenhum objeto existente em `public` com esses privilégios para `anon`. Aplicação do `029` no piloto: pendente de autorização expressa.
+- **Acesso aos projetos Supabase:** o Claude tem acesso total aos dois projetos Supabase. Antigravity e Codex têm acesso somente ao teste (`yshmtmjqwwsjrclhaqaf`). Sem alteração de regra no `AGENTS.md` além da versão `1.6.0`.
+- **Itens pendentes da issue #124:** documento de proposta em `docs/`; diff de schema entre teste e piloto; testes de Líder de Liturgia e Liderado.
+
+---
+
 ## Atualização de 06/12/2026: status, verificação e regra de execução do script 029
 
 Detalhes completos e índice de scripts `000` a `029` em [`docs/sql/README.md`](sql/README.md).
