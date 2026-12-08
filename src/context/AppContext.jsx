@@ -1,4 +1,4 @@
-import React, { createContext, useContext, useState, useEffect, useCallback, useRef } from 'react';
+import React, { createContext, useContext, useState, useEffect, useLayoutEffect, useCallback, useRef } from 'react';
 import { reloadWhenIdle, setWritesBlocked, trackOperation } from '../utils/pendingWrites.js';
 import { useAuth } from './AuthContext';
 import { supabase as defaultSupabaseClient } from '../lib/supabaseClient';
@@ -3294,7 +3294,8 @@ export function AppProvider({
 
   // Troca de igreja ou de vínculo com a sessão ativa: recarrega a página para descartar todo o estado
   // em memória do vínculo anterior. A primeira resolução do vínculo não recarrega.
-  useEffect(() => {
+  // useLayoutEffect: o bloqueio e o aviso são aplicados antes da pintura do novo vínculo.
+  useLayoutEffect(() => {
     const memberId = authContext?.churchAccess?.member_id || null;
     const isAdminNow = Boolean(authContext?.churchAccess?.is_admin);
     if (!effectiveChurchId || !memberId) return;
