@@ -377,8 +377,6 @@ async function assignTeamLeader__impl({
   });
 }
 
-// Alias contratual
-export const transferTeamLeadership = assignTeamLeader;
 
 /**
  * Cria uma função técnica na equipe via RPC (Admin ou Líder da Equipe).
@@ -1128,6 +1126,9 @@ export function formatTeamsListErrorMessage(error, { isRefresh = false } = {}) {
 export const createChurchTeam = trackWrites(createChurchTeam__impl);
 
 export const assignTeamLeader = trackWrites(assignTeamLeader__impl);
+
+// Alias contratual
+export const transferTeamLeadership = assignTeamLeader;
 
 export const createTeamRole = trackWrites(createTeamRole__impl);
 
