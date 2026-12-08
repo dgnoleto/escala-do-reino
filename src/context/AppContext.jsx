@@ -227,6 +227,16 @@ export function AppProvider({
   const [remoteError, setRemoteError] = useState(null);
   const [teamsLoadStatus, setTeamsLoadStatus] = useState(() => (effectiveClient && effectiveChurchId ? 'loading' : 'loaded'));
   const [membersLoadStatus, setMembersLoadStatus] = useState(() => (effectiveClient && effectiveChurchId ? 'loading' : 'loaded'));
+  // Responsáveis do seletor de programação (não admin): escopo próprio por igreja, evento e membro.
+  // Não grava em `members`, que é o estado global de membros.
+  const [eventSelectableState, setEventSelectableState] = useState({ key: null, status: 'idle', members: [] });
+  const getEventSelectableMembers = useCallback((eventId) => {
+    const memberId = authContext?.churchAccess?.member_id || null;
+    const expectedKey = `${effectiveChurchId}:${eventId}:${memberId}`;
+    return eventSelectableState.key === expectedKey && eventSelectableState.status === 'loaded'
+      ? eventSelectableState.members
+      : null;
+  }, [effectiveChurchId, authContext?.churchAccess?.member_id, eventSelectableState]);
 
   // Isolamento Multi-Tenant: Limpa estado e cancela requisições em voo na troca de igreja
   useEffect(() => {
@@ -3123,8 +3133,8 @@ export function AppProvider({
         }
 
         // Dirigente de liturgia (não admin): lista de responsáveis do seletor, restrita a este evento.
-        // Revalida a sequência após o await: resposta substituída não grava no estado.
-        // Falha aqui é não bloqueante e não altera a lista atual de membros.
+        // Revalida a sequência após o await: se outra chamada substituiu esta, encerra sem gravar nada.
+        // Falha aqui é não bloqueante e não altera a programação nem a lista global de membros.
         if (!authContext?.churchAccess?.is_admin) {
           try {
             const { data: selectableData, error: selectableErr } = await effectiveClient.rpc('list_event_selectable_members', {
@@ -3132,17 +3142,25 @@ export function AppProvider({
               p_event_id: eventId,
             });
             const latestEntry = programLoadRequestsRef.current.get(key);
-            const stillCurrent = latestEntry && nextSeq >= latestEntry.seq;
-            if (stillCurrent && !selectableErr && Array.isArray(selectableData) && selectableData.length > 0) {
-              setMembers(selectableData.map(m => ({
-                id: m.member_id,
-                name: m.display_name,
-                roles: ['membro'],
-                active: true,
-                skills: [],
-                teams: [],
-              })));
-              setMembersLoadStatus('loaded');
+            if (!latestEntry || nextSeq < latestEntry.seq) {
+              return { success: false, error: 'Carregamento substituído por solicitação mais recente.' };
+            }
+            const selectableKey = `${cid}:${eventId}:${authContext?.churchAccess?.member_id || null}`;
+            if (!selectableErr && Array.isArray(selectableData) && selectableData.length > 0) {
+              setEventSelectableState({
+                key: selectableKey,
+                status: 'loaded',
+                members: selectableData.map(m => ({
+                  id: m.member_id,
+                  name: m.display_name,
+                  roles: ['membro'],
+                  active: true,
+                  skills: [],
+                  teams: [],
+                })),
+              });
+            } else {
+              setEventSelectableState({ key: selectableKey, status: 'failed', members: [] });
             }
           } catch (_) {
             // não bloqueante
@@ -4007,6 +4025,7 @@ export function AppProvider({
         teamsLoadStatus,
         membersLoadStatus,
         loadEventProgram,
+        getEventSelectableMembers,
         loadEventAssignments,
         getEventAssignmentsRemote,
         calculateEditionScaleConflicts,

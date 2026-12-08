@@ -105,21 +105,24 @@ export default function ChurchHomePage() {
   useEffect(() => {
     let isMounted = true;
     setPlanningAccess(null);
-    if (isAdmin || !supabase || !currentChurchId) {
+    if (isAdmin || !supabase || !currentChurchId || !userId) {
       return () => { isMounted = false; };
     }
     supabase.schema('public').rpc('get_my_planning_read_access', {
       p_church_id: currentChurchId,
     }).then(({ data, error }) => {
       if (!isMounted) return;
-      setPlanningAccess({ churchId: currentChurchId, allowed: !error && data === true });
+      setPlanningAccess({ userId, churchId: currentChurchId, allowed: !error && data === true });
     }).catch(() => {
-      if (isMounted) setPlanningAccess({ churchId: currentChurchId, allowed: false });
+      if (isMounted) setPlanningAccess({ userId, churchId: currentChurchId, allowed: false });
     });
     return () => { isMounted = false; };
-  }, [isAdmin, currentChurchId]);
+  }, [isAdmin, currentChurchId, userId]);
+  // O resultado vale só para o usuário e a igreja em que foi obtido.
   const showPlanningShortcut = isAdmin
-    || (planningAccess?.churchId === currentChurchId && planningAccess?.allowed === true);
+    || (planningAccess?.userId === userId
+      && planningAccess?.churchId === currentChurchId
+      && planningAccess?.allowed === true);
 
   useEffect(() => {
     let isMounted = true;

@@ -65,6 +65,7 @@ export default function PlanningView({ onBack } = {}) {
     members,
     teams,
     membersLoadStatus,
+    getEventSelectableMembers,
     eventTypes = [],
     standardActivities = [],
     serviceTemplates = [],
@@ -1714,7 +1715,7 @@ export default function PlanningView({ onBack } = {}) {
                 value={formResponsible}
                 onChange={e => setFormResponsible(e.target.value)}
               >
-                {members.map(m => (
+                {((!isAdmin && getEventSelectableMembers?.(event?.id)) || members).map(m => (
                   <option key={m.id} value={m.id}>{m.teams?.length ? `${m.name} (${m.teams.join(', ')})` : m.name}</option>
                 ))}
               </select>
