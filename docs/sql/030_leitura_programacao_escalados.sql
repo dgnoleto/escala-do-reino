@@ -6,12 +6,20 @@
 --   * Demais membros: não leem a programação.
 --   * Dirigente de liturgia do evento e administrador: listam membros ativos para escolher o responsável
 --     pela direção no altar. Demais usuários não recebem essa lista.
--- Não altera: list_church_members_for_team (lista de nomes usada para compor equipes), nem tabelas, nem dados.
+--
+-- Revisão 2 (após parecer Rejeitado do Codex sobre 61bda1a, 07/12/2026):
+--   * get_event_program: P0002 (evento inexistente) só para administrador. Para os demais, evento inexistente
+--     e evento sem autorização recebem o mesmo 42501. Mudança de contrato em relação à SQL 026, registrada aqui.
+--   * list_event_selectable_members: exige evento existente na igreja antes de listar. Sem evento válido ou sem
+--     autorização, não devolve membros; o administrador recebe P0002 apenas quando o evento não existe.
+--   * get_my_planning_read_access: inclui o dirigente de liturgia designado em algum evento da igreja.
+--
+-- Não altera: list_church_members_for_team (lista de nomes usada para compor equipes), tabelas ou dados.
 -- Ensaiar no projeto de teste antes de qualquer aplicação. Não aplicar no piloto sem autorização expressa.
 
 begin;
 
--- 1. get_event_program: mesma assinatura e retorno; autorização ampliada.
+-- 1. get_event_program: mesma assinatura e retorno; autorização ampliada; sem vazamento de existência.
 create or replace function public.get_event_program(p_church_id uuid, p_event_id uuid)
 returns table(event jsonb, items jsonb)
 language plpgsql
@@ -31,18 +39,15 @@ declare
   v_event_json jsonb;
   v_items_json jsonb;
 begin
-  -- 1. Autenticação obrigatória
   v_user_id := (select auth.uid());
   if v_user_id is null then
     raise exception 'Não autenticado.' using errcode = '28000';
   end if;
 
-  -- 2. Parâmetros obrigatórios
   if p_church_id is null or p_event_id is null then
     raise exception 'Parâmetros obrigatórios ausentes.' using errcode = '22004';
   end if;
 
-  -- 3. Verificação de vínculo ativo do chamador na igreja
   select ca.member_id, coalesce(ca.is_admin, false)
   into v_caller_member_id, v_is_admin
   from app_private.church_access ca
@@ -64,25 +69,27 @@ begin
     raise exception 'Usuário sem vínculo ativo com a igreja.' using errcode = '42501';
   end if;
 
-  -- 4. Busca do evento com isolamento estrito por church_id
   select e.*
   into v_event
   from app_private.events e
   where e.church_id = p_church_id
     and e.id = p_event_id;
 
+  -- Evento inexistente: só o administrador recebe P0002. Os demais recebem a mesma negativa de sem permissão,
+  -- para não revelar a existência do evento.
   if v_event.id is null then
-    raise exception 'Evento não encontrado.' using errcode = 'P0002';
+    if coalesce(v_is_admin, false) then
+      raise exception 'Evento não encontrado.' using errcode = 'P0002';
+    end if;
+    raise exception 'Permissão insuficiente para visualizar a programação deste evento.' using errcode = '42501';
   end if;
 
-  -- 4.1 Nome do dirigente de liturgia, consultado somente após o evento existir
   select m.display_name
   into v_liturgy_leader_name
   from app_private.members m
   where m.id = v_event.liturgy_leader_member_id
     and m.church_id = v_event.church_id;
 
-  -- 5. Autorização: administrador, dirigente do evento, líder de equipe ativa ou escalado no evento
   select exists (
     select 1 from app_private.teams t
     where t.church_id = p_church_id
@@ -110,7 +117,6 @@ begin
     raise exception 'Permissão insuficiente para visualizar a programação deste evento.' using errcode = '42501';
   end if;
 
-  -- 6. Construção do objeto do evento
   v_event_json := jsonb_build_object(
     'id', v_event.id,
     'church_id', v_event.church_id,
@@ -135,7 +141,6 @@ begin
     'updated_at', v_event.updated_at
   );
 
-  -- 7. Itens ordenados por natureza (liturgical primeiro), ordem, criação e id
   select coalesce(
     jsonb_agg(
       jsonb_build_object(
@@ -177,7 +182,7 @@ begin
 end;
 $function$;
 
--- 2. Nova RPC: membros ativos para o dirigente escolher o responsável pela direção no altar.
+-- 2. list_event_selectable_members: exige evento válido na igreja antes de listar membros.
 create or replace function public.list_event_selectable_members(p_church_id uuid, p_event_id uuid)
 returns table(member_id uuid, display_name text)
 language plpgsql
@@ -190,6 +195,7 @@ declare
   v_user_id uuid;
   v_caller_member_id uuid;
   v_is_admin boolean;
+  v_event_found boolean;
   v_liturgy_leader_member_id uuid;
 begin
   v_user_id := (select auth.uid());
@@ -222,10 +228,17 @@ begin
     raise exception 'Acesso não autorizado nesta igreja.' using errcode = '42501';
   end if;
 
-  select e.liturgy_leader_member_id
-  into v_liturgy_leader_member_id
+  select true, e.liturgy_leader_member_id
+  into v_event_found, v_liturgy_leader_member_id
   from app_private.events e
   where e.church_id = p_church_id and e.id = p_event_id;
+
+  if not coalesce(v_event_found, false) then
+    if coalesce(v_is_admin, false) then
+      raise exception 'Evento não encontrado.' using errcode = 'P0002';
+    end if;
+    raise exception 'Apenas administrador ou dirigente de liturgia do evento pode listar responsáveis.' using errcode = '42501';
+  end if;
 
   if not (
     coalesce(v_is_admin, false) = true
@@ -246,7 +259,8 @@ $function$;
 revoke all on function public.list_event_selectable_members(uuid, uuid) from public, anon;
 grant execute on function public.list_event_selectable_members(uuid, uuid) to authenticated;
 
--- 3. Nova RPC: indica se o usuário pode ler algum planejamento (usada para mostrar o atalho na tela inicial).
+-- 3. get_my_planning_read_access: indica se o usuário pode ler algum planejamento.
+-- Inclui o dirigente de liturgia designado em algum evento da igreja.
 create or replace function public.get_my_planning_read_access(p_church_id uuid)
 returns boolean
 language plpgsql
@@ -298,6 +312,10 @@ begin
     or exists (
       select 1 from app_private.assignments a
       where a.church_id = p_church_id and a.member_id = v_caller_member_id and a.status = 'active'
+    )
+    or exists (
+      select 1 from app_private.events e
+      where e.church_id = p_church_id and e.liturgy_leader_member_id = v_caller_member_id
     );
 end;
 $function$;

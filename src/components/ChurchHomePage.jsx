@@ -98,25 +98,28 @@ export default function ChurchHomePage() {
     return () => { isMounted = false; };
   }, [userId]);
 
-  // Atalho de Planejamento: só para quem pode ler (admin, líder de equipe ou escalado).
-  const [canReadPlanning, setCanReadPlanning] = useState(false);
+  // Atalho de Planejamento: decidido pelo servidor para a igreja atual do usuário.
+  // O resultado só vale para a igreja em que foi obtido; enquanto consulta, o atalho fica oculto.
+  const [planningAccess, setPlanningAccess] = useState(null);
+  const currentChurchId = churchAccess?.church_id ?? null;
   useEffect(() => {
     let isMounted = true;
-    const churchIdForPlanning = churchAccess?.church_id;
-    if (isAdmin || !supabase || !churchIdForPlanning) {
-      setCanReadPlanning(false);
+    setPlanningAccess(null);
+    if (isAdmin || !supabase || !currentChurchId) {
       return () => { isMounted = false; };
     }
     supabase.schema('public').rpc('get_my_planning_read_access', {
-      p_church_id: churchIdForPlanning,
+      p_church_id: currentChurchId,
     }).then(({ data, error }) => {
       if (!isMounted) return;
-      setCanReadPlanning(!error && data === true);
+      setPlanningAccess({ churchId: currentChurchId, allowed: !error && data === true });
     }).catch(() => {
-      if (isMounted) setCanReadPlanning(false);
+      if (isMounted) setPlanningAccess({ churchId: currentChurchId, allowed: false });
     });
     return () => { isMounted = false; };
-  }, [isAdmin, churchAccess?.church_id]);
+  }, [isAdmin, currentChurchId]);
+  const showPlanningShortcut = isAdmin
+    || (planningAccess?.churchId === currentChurchId && planningAccess?.allowed === true);
 
   useEffect(() => {
     let isMounted = true;
@@ -543,7 +546,7 @@ export default function ChurchHomePage() {
           </div>
 
           {/* Bloco de Planejamento de Cultos (admin, líder de equipe ou escalado) */}
-          {(isAdmin || canReadPlanning) && (
+          {showPlanningShortcut && (
           <div className="church-home-admin-section">
             <div className="church-home-admin-box">
               <div className="church-home-admin-icon" aria-hidden="true">
@@ -554,7 +557,7 @@ export default function ChurchHomePage() {
                 <span className="church-home-admin-desc">
                   {isAdmin
                     ? 'Crie e estruture edições de cultos, ordem litúrgica, durações e escalas das equipes.'
-                    : 'Consulte a programação dos cultos em que você está escalado ou lidera uma equipe.'}
+                    : 'Consulte a programação dos cultos em que você está escalado, lidera uma equipe ou dirige a liturgia.'}
                 </span>
               </div>
             </div>

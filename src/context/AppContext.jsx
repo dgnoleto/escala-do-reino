@@ -3122,29 +3122,31 @@ export function AppProvider({
           return { success: false, error: res.error };
         }
 
-        // Dirigente de liturgia do evento (ou admin): lista de responsáveis para o seletor do evento.
-        // Se a lista de membros do contexto estiver vazia ou falhou (caso típico de dirigente não-admin),
-        // usa a lista de membros ativos autorizada para este evento. Erro aqui é não bloqueante.
-        try {
-          const { data: selectableData, error: selectableErr } = await effectiveClient.rpc('list_event_selectable_members', {
-            p_church_id: cid,
-            p_event_id: eventId,
-          });
-          if (!selectableErr && Array.isArray(selectableData) && selectableData.length > 0) {
-            setMembers(prev => (Array.isArray(prev) && prev.length > 0)
-              ? prev
-              : selectableData.map(m => ({
-                  id: m.member_id,
-                  name: m.display_name,
-                  roles: ['membro'],
-                  active: true,
-                  skills: [],
-                  teams: [],
-                })));
-            setMembersLoadStatus('loaded');
+        // Dirigente de liturgia (não admin): lista de responsáveis do seletor, restrita a este evento.
+        // Revalida a sequência após o await: resposta substituída não grava no estado.
+        // Falha aqui é não bloqueante e não altera a lista atual de membros.
+        if (!authContext?.churchAccess?.is_admin) {
+          try {
+            const { data: selectableData, error: selectableErr } = await effectiveClient.rpc('list_event_selectable_members', {
+              p_church_id: cid,
+              p_event_id: eventId,
+            });
+            const latestEntry = programLoadRequestsRef.current.get(key);
+            const stillCurrent = latestEntry && nextSeq >= latestEntry.seq;
+            if (stillCurrent && !selectableErr && Array.isArray(selectableData) && selectableData.length > 0) {
+              setMembers(selectableData.map(m => ({
+                id: m.member_id,
+                name: m.display_name,
+                roles: ['membro'],
+                active: true,
+                skills: [],
+                teams: [],
+              })));
+              setMembersLoadStatus('loaded');
+            }
+          } catch (_) {
+            // não bloqueante
           }
-        } catch (_) {
-          // não bloqueante: mantém o estado atual de membros
         }
 
         const serverEvent = res.event || {};
