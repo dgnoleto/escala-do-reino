@@ -171,7 +171,7 @@ export default function ChurchHomePage() {
   if (currentView === 'planning') {
     return (
       <AppContextWrapper>
-        <PlanningView onBack={() => setCurrentView('home')} />
+        <PlanningView key={`${churchAccess?.church_id ?? ''}:${churchAccess?.member_id ?? ''}:${isAdmin ? 1 : 0}`} onBack={() => setCurrentView('home')} />
       </AppContextWrapper>
     );
   }
