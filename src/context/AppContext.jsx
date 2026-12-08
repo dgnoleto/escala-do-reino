@@ -3287,8 +3287,22 @@ export function AppProvider({
     identityKeyRef.current = identityKey;
     programLoadRequestsRef.current.clear();
     setEventSelectableByKey({});
-    setEvents(prev => (prev.some(ev => ev.isProgramLoading)
-      ? prev.map(ev => (ev.isProgramLoading ? { ...ev, isProgramLoading: false } : ev))
+    // Programação e alocações carregadas sob o vínculo anterior deixam de valer: o carregamento
+    // seguinte (efeito de edição atual ou selectEvent) consulta de novo com o vínculo atual.
+    const isStaleScope = (ev) => ev.isProgramLoading || ev.programLoadedFromServer || ev.programLoadError || ev.activitiesKnownInSession;
+    setEvents(prev => (prev.some(isStaleScope)
+      ? prev.map(ev => (isStaleScope(ev)
+        ? {
+          ...ev,
+          isProgramLoading: false,
+          programLoadedFromServer: false,
+          programLoadError: null,
+          activitiesKnownInSession: false,
+          activities: [],
+          parallelServices: [],
+          assignments: [],
+        }
+        : ev))
       : prev));
   }, [effectiveChurchId, authContext?.churchAccess?.member_id, authContext?.churchAccess?.is_admin]);
 
