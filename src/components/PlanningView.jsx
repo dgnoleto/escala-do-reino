@@ -145,6 +145,11 @@ export default function PlanningView({ onBack } = {}) {
   const editionScaleConflictsResult = useMemo(() => {
     return calculateEditionScaleConflicts(event, event?.assignments || [], members);
   }, [event, members]);
+
+  // Responsáveis autorizados para esta edição (não admin) e nomes conhecidos para exibição.
+  const scopedEventMembers = (!isAdmin && event?.id && getEventSelectableMembers?.(event.id)) || null;
+  const selectorMembers = scopedEventMembers?.length ? scopedEventMembers : (members || []);
+  const nameLookupMembers = [...(members || []), ...(scopedEventMembers || [])];
   const editionScaleConflicts = editionScaleConflictsResult?.conflicts || [];
 
   // Modal de Criação / Edição de Apoio Paralelo (Issue #29 / #30)
@@ -1235,7 +1240,7 @@ export default function PlanningView({ onBack } = {}) {
 
       <div className="planning-activities-list">
         {event.activities.map((act, index) => {
-          const responsibleName = members?.find(m => m.id === act.responsibleMemberId)?.name || 'Responsável não identificado';
+          const responsibleName = nameLookupMembers.find(m => m.id === act.responsibleMemberId)?.name || 'Responsável não identificado';
           return (
           <div key={act.id} className="card planning-activity-card">
             <div className="planning-act-left">
@@ -1715,7 +1720,7 @@ export default function PlanningView({ onBack } = {}) {
                 value={formResponsible}
                 onChange={e => setFormResponsible(e.target.value)}
               >
-                {((!isAdmin && getEventSelectableMembers?.(event?.id)) || members).map(m => (
+                {selectorMembers.map(m => (
                   <option key={m.id} value={m.id}>{m.teams?.length ? `${m.name} (${m.teams.join(', ')})` : m.name}</option>
                 ))}
               </select>

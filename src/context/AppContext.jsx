@@ -229,14 +229,13 @@ export function AppProvider({
   const [membersLoadStatus, setMembersLoadStatus] = useState(() => (effectiveClient && effectiveChurchId ? 'loading' : 'loaded'));
   // Responsáveis do seletor de programação (não admin): escopo próprio por igreja, evento e membro.
   // Não grava em `members`, que é o estado global de membros.
-  const [eventSelectableState, setEventSelectableState] = useState({ key: null, status: 'idle', members: [] });
+  // Um resultado por escopo (igreja, evento, membro): responder uma edição não apaga a outra.
+  const [eventSelectableByKey, setEventSelectableByKey] = useState({});
   const getEventSelectableMembers = useCallback((eventId) => {
     const memberId = authContext?.churchAccess?.member_id || null;
-    const expectedKey = `${effectiveChurchId}:${eventId}:${memberId}`;
-    return eventSelectableState.key === expectedKey && eventSelectableState.status === 'loaded'
-      ? eventSelectableState.members
-      : null;
-  }, [effectiveChurchId, authContext?.churchAccess?.member_id, eventSelectableState]);
+    const entry = eventSelectableByKey[`${effectiveChurchId}:${eventId}:${memberId}`];
+    return entry?.status === 'loaded' ? entry.members : null;
+  }, [effectiveChurchId, authContext?.churchAccess?.member_id, eventSelectableByKey]);
 
   // Isolamento Multi-Tenant: Limpa estado e cancela requisições em voo na troca de igreja
   useEffect(() => {
@@ -3111,7 +3110,8 @@ export function AppProvider({
       return existingReq.promise;
     }
 
-    const nextSeq = (existingReq?.seq || 0) + 1;
+    const requestToken = {};
+    const isCurrentRequest = () => programLoadRequestsRef.current.get(key)?.token === requestToken;
 
     setEvents(prev => prev.map(ev => ev.id === eventId
       ? { ...ev, isProgramLoading: true, programLoadError: null }
@@ -3120,8 +3120,7 @@ export function AppProvider({
     const loadPromise = (async () => {
       try {
         const res = await getEventProgramRemote(effectiveClient, cid, eventId);
-        const currentEntry = programLoadRequestsRef.current.get(key);
-        if (!currentEntry || nextSeq < currentEntry.seq) {
+        if (!isCurrentRequest()) {
           return { success: false, error: 'Carregamento substituído por solicitação mais recente.' };
         }
 
@@ -3136,35 +3135,39 @@ export function AppProvider({
         // Revalida a sequência após o await: se outra chamada substituiu esta, encerra sem gravar nada.
         // Falha aqui é não bloqueante e não altera a programação nem a lista global de membros.
         if (!authContext?.churchAccess?.is_admin) {
+          let selectableData = null;
+          let selectableErr = null;
           try {
-            const { data: selectableData, error: selectableErr } = await effectiveClient.rpc('list_event_selectable_members', {
+            ({ data: selectableData, error: selectableErr } = await effectiveClient.rpc('list_event_selectable_members', {
               p_church_id: cid,
               p_event_id: eventId,
-            });
-            const latestEntry = programLoadRequestsRef.current.get(key);
-            if (!latestEntry || nextSeq < latestEntry.seq) {
-              return { success: false, error: 'Carregamento substituído por solicitação mais recente.' };
-            }
-            const selectableKey = `${cid}:${eventId}:${authContext?.churchAccess?.member_id || null}`;
-            if (!selectableErr && Array.isArray(selectableData) && selectableData.length > 0) {
-              setEventSelectableState({
-                key: selectableKey,
-                status: 'loaded',
-                members: selectableData.map(m => ({
-                  id: m.member_id,
-                  name: m.display_name,
-                  roles: ['membro'],
-                  active: true,
-                  skills: [],
-                  teams: [],
-                })),
-              });
-            } else {
-              setEventSelectableState({ key: selectableKey, status: 'failed', members: [] });
-            }
+            }));
           } catch (_) {
-            // não bloqueante
+            selectableErr = true; // não bloqueante
           }
+          if (!isCurrentRequest()) {
+            return { success: false, error: 'Carregamento substituído por solicitação mais recente.' };
+          }
+          const selectableKey = `${cid}:${eventId}:${authContext?.churchAccess?.member_id || null}`;
+          const ok = !selectableErr && Array.isArray(selectableData) && selectableData.length > 0;
+          setEventSelectableByKey(prev => ({
+            ...prev,
+            [selectableKey]: {
+              status: ok ? 'loaded' : 'failed',
+              members: ok ? selectableData.map(m => ({
+                id: m.member_id,
+                name: m.display_name,
+                roles: ['membro'],
+                active: true,
+                skills: [],
+                teams: [],
+              })) : [],
+            },
+          }));
+        }
+        // Nenhuma gravação da programação após este ponto sem confirmar que a requisição ainda é a atual.
+        if (!isCurrentRequest()) {
+          return { success: false, error: 'Carregamento substituído por solicitação mais recente.' };
         }
 
         const serverEvent = res.event || {};
@@ -3253,25 +3256,41 @@ export function AppProvider({
           parallelServices
         };
       } catch (err) {
-        const currentEntry = programLoadRequestsRef.current.get(key);
-        if (currentEntry && nextSeq >= currentEntry.seq) {
+        if (isCurrentRequest()) {
           setEvents(prev => prev.map(ev => ev.id === eventId
             ? { ...ev, programLoadError: err.message, activitiesKnownInSession: false }
             : ev));
         }
         return { success: false, error: err.message };
       } finally {
-        const currentEntry = programLoadRequestsRef.current.get(key);
-        if (currentEntry && currentEntry.seq === nextSeq) {
+        if (isCurrentRequest()) {
           programLoadRequestsRef.current.delete(key);
           setEvents(prev => prev.map(ev => ev.id === eventId ? { ...ev, isProgramLoading: false } : ev));
         }
       }
     })();
 
-    programLoadRequestsRef.current.set(key, { seq: nextSeq, promise: loadPromise });
+    programLoadRequestsRef.current.set(key, { token: requestToken, promise: loadPromise });
     return loadPromise;
-  }, [effectiveClient, effectiveChurchId, authContext?.isLocalAuth]);
+  }, [effectiveClient, effectiveChurchId, authContext?.isLocalAuth, authContext?.churchAccess?.is_admin, authContext?.churchAccess?.member_id]);
+
+  // Troca de identidade ou de igreja: invalida requisições em voo e os responsáveis já carregados.
+  // Não dispara na montagem, para não cancelar carregamentos iniciados pelos filhos.
+  const identityKeyRef = useRef(null);
+  useEffect(() => {
+    const identityKey = `${effectiveChurchId}:${authContext?.churchAccess?.member_id || ''}:${authContext?.churchAccess?.is_admin ? 1 : 0}`;
+    if (identityKeyRef.current === null) {
+      identityKeyRef.current = identityKey;
+      return;
+    }
+    if (identityKeyRef.current === identityKey) return;
+    identityKeyRef.current = identityKey;
+    programLoadRequestsRef.current.clear();
+    setEventSelectableByKey({});
+    setEvents(prev => (prev.some(ev => ev.isProgramLoading)
+      ? prev.map(ev => (ev.isProgramLoading ? { ...ev, isProgramLoading: false } : ev))
+      : prev));
+  }, [effectiveChurchId, authContext?.churchAccess?.member_id, authContext?.churchAccess?.is_admin]);
 
   // Consulta as alocações da edição via RPC list_event_assignments (SQL 015)
   const loadEventAssignments = useCallback(async (eventId, targetChurchId = null) => {
