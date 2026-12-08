@@ -98,6 +98,26 @@ export default function ChurchHomePage() {
     return () => { isMounted = false; };
   }, [userId]);
 
+  // Atalho de Planejamento: só para quem pode ler (admin, líder de equipe ou escalado).
+  const [canReadPlanning, setCanReadPlanning] = useState(false);
+  useEffect(() => {
+    let isMounted = true;
+    const churchIdForPlanning = churchAccess?.church_id;
+    if (isAdmin || !supabase || !churchIdForPlanning) {
+      setCanReadPlanning(false);
+      return () => { isMounted = false; };
+    }
+    supabase.schema('public').rpc('get_my_planning_read_access', {
+      p_church_id: churchIdForPlanning,
+    }).then(({ data, error }) => {
+      if (!isMounted) return;
+      setCanReadPlanning(!error && data === true);
+    }).catch(() => {
+      if (isMounted) setCanReadPlanning(false);
+    });
+    return () => { isMounted = false; };
+  }, [isAdmin, churchAccess?.church_id]);
+
   useEffect(() => {
     let isMounted = true;
     if (!isAdmin && supabase) {
@@ -522,7 +542,8 @@ export default function ChurchHomePage() {
             </button>
           </div>
 
-          {/* Bloco de Planejamento de Cultos (Admin e Membro) */}
+          {/* Bloco de Planejamento de Cultos (admin, líder de equipe ou escalado) */}
+          {(isAdmin || canReadPlanning) && (
           <div className="church-home-admin-section">
             <div className="church-home-admin-box">
               <div className="church-home-admin-icon" aria-hidden="true">
@@ -533,7 +554,7 @@ export default function ChurchHomePage() {
                 <span className="church-home-admin-desc">
                   {isAdmin
                     ? 'Crie e estruture edições de cultos, ordem litúrgica, durações e escalas das equipes.'
-                    : 'Consulte as programações de cultos, ordem litúrgica e escalas das equipes.'}
+                    : 'Consulte a programação dos cultos em que você está escalado ou lidera uma equipe.'}
                 </span>
               </div>
             </div>
@@ -547,6 +568,7 @@ export default function ChurchHomePage() {
               Acessar Planejamento
             </button>
           </div>
+          )}
 
           {/* Bloco Criar Minha Igreja para contas com apenas acesso básico de membro */}
           {!isAdmin && !pendingCommand && eligibilityData?.eligible && (
