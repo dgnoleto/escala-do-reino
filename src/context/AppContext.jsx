@@ -1,4 +1,4 @@
-import React, { createContext, useContext, useState, useEffect, useCallback, useRef, useMemo } from 'react';
+import React, { createContext, useContext, useState, useEffect, useCallback, useRef } from 'react';
 import { useAuth } from './AuthContext';
 import { supabase as defaultSupabaseClient } from '../lib/supabaseClient';
 import {
@@ -112,29 +112,6 @@ import {
   assignEventLiturgyLeader,
 } from '../utils/liturgicalCommandService';
 
-// Campos de programação e alocações que pertencem a um escopo de vínculo.
-const EVENT_SCOPE_RESET = {
-  programLoadedFromServer: false,
-  programLoadError: null,
-  activitiesKnownInSession: false,
-  activities: [],
-  parallelServices: [],
-  assignments: [],
-  assignmentsScopeKey: null,
-  programScopeKey: null,
-  programStatus: 'draft',
-  programVersion: 1,
-  durationPolicy: 'warn',
-  publishedAt: null,
-  publishedByMemberId: null,
-  isProgramLoading: false,
-};
-
-const isEventOutOfScope = (ev, scopeKey) => Boolean(
-  (ev.programScopeKey && ev.programScopeKey !== scopeKey)
-  || (ev.assignmentsScopeKey && ev.assignmentsScopeKey !== scopeKey)
-);
-
 export const AppContext = createContext(null);
 
 export function AppProvider({
@@ -182,8 +159,6 @@ export function AppProvider({
   const leaderAssignInFlightRef = useRef(new Map());
   // Mapa de requisições ativas de carregamento indexado por churchId:eventId
   const programLoadRequestsRef = useRef(new Map());
-  // Chave do vínculo aplicado (igreja, membro, papel): dados carregados são marcados com ela.
-  const identityKeyRef = useRef(`${effectiveChurchId}:${authContext?.churchAccess?.member_id || ''}:${authContext?.churchAccess?.is_admin ? 1 : 0}`);
   const currentEventIdRef = useRef(null);
   // Comando de criação de edição sem confirmação do servidor, para evitar duplicação (Issue #28)
   const pendingCreateEventCommandRef = useRef(null);
@@ -3137,7 +3112,6 @@ export function AppProvider({
 
     const requestToken = {};
     const isCurrentRequest = () => programLoadRequestsRef.current.get(key)?.token === requestToken;
-    const programScopeAtStart = identityKeyRef.current;
 
     setEvents(prev => prev.map(ev => ev.id === eventId
       ? { ...ev, isProgramLoading: true, programLoadError: null }
@@ -3272,7 +3246,6 @@ export function AppProvider({
             activitiesKnownInSession: true,
             programLoadedFromServer: true,
             programLoadError: null,
-            programScopeKey: programScopeAtStart,
           };
         }));
 
@@ -3301,26 +3274,19 @@ export function AppProvider({
     return loadPromise;
   }, [effectiveClient, effectiveChurchId, authContext?.isLocalAuth, authContext?.churchAccess?.is_admin, authContext?.churchAccess?.member_id]);
 
-  // Troca de identidade ou de igreja: invalida requisições em voo e os dados carregados sob o escopo anterior.
-  // Não dispara na montagem, para não cancelar carregamentos iniciados pelos filhos.
-  const [identityEpoch, setIdentityEpoch] = useState(0);
+  // Troca de igreja ou de vínculo com a sessão ativa: recarrega a página para descartar todo o estado
+  // em memória do vínculo anterior. A primeira resolução do vínculo não recarrega.
+  const resolvedIdentityRef = useRef(null);
   useEffect(() => {
-    const identityKey = `${effectiveChurchId}:${authContext?.churchAccess?.member_id || ''}:${authContext?.churchAccess?.is_admin ? 1 : 0}`;
-    if (identityKeyRef.current === null) {
-      identityKeyRef.current = identityKey;
-      return;
+    const memberId = authContext?.churchAccess?.member_id || null;
+    const isAdminNow = Boolean(authContext?.churchAccess?.is_admin);
+    if (!effectiveChurchId || !memberId) return;
+    const current = `${effectiveChurchId}:${memberId}:${isAdminNow ? 1 : 0}`;
+    const previous = resolvedIdentityRef.current;
+    resolvedIdentityRef.current = current;
+    if (previous && previous !== current && typeof window !== 'undefined') {
+      window.location.reload();
     }
-    if (identityKeyRef.current === identityKey) return;
-    identityKeyRef.current = identityKey;
-    programLoadRequestsRef.current.clear();
-    setEventSelectableByKey({});
-    setIdentityEpoch(n => n + 1);
-    // Só dados de outro escopo e cargas em voo são descartados; edições criadas nesta sessão permanecem.
-    setEvents(prev => (prev.some(ev => ev.isProgramLoading || ev.programLoadError || isEventOutOfScope(ev, identityKey))
-      ? prev.map(ev => (ev.isProgramLoading || ev.programLoadError || isEventOutOfScope(ev, identityKey)
-        ? { ...ev, ...EVENT_SCOPE_RESET }
-        : ev))
-      : prev));
   }, [effectiveChurchId, authContext?.churchAccess?.member_id, authContext?.churchAccess?.is_admin]);
 
   // Consulta as alocações da edição via RPC list_event_assignments (SQL 015)
@@ -3329,16 +3295,9 @@ export function AppProvider({
     if (!effectiveClient || !cid || !eventId || authContext?.isLocalAuth) {
       return { success: true, inMemory: true, assignments: [] };
     }
-    const scopeAtStart = identityKeyRef.current;
     try {
       const assignments = await getEventAssignmentsRemote(effectiveClient, cid, eventId);
-      // Resposta de um vínculo anterior não grava alocações no escopo atual.
-      if (identityKeyRef.current !== scopeAtStart) {
-        return { success: false, error: 'Vínculo alterado durante a consulta de alocações.' };
-      }
-      setEvents(prev => prev.map(ev => ev.id === eventId
-        ? { ...ev, assignments, assignmentsScopeKey: scopeAtStart }
-        : ev));
+      setEvents(prev => prev.map(ev => ev.id === eventId ? { ...ev, assignments } : ev));
       return { success: true, assignments };
     } catch (err) {
       return { success: false, error: err.message || 'Falha ao consultar alocações da edição.' };
@@ -3356,11 +3315,6 @@ export function AppProvider({
   }, [currentEventId, effectiveClient, authContext?.isLocalAuth, events, loadEventProgram, loadEventAssignments]);
 
   // Selecionar Edição Ativa (Issue #28)
-  const currentIdentityKey = `${effectiveChurchId}:${authContext?.churchAccess?.member_id || ''}:${authContext?.churchAccess?.is_admin ? 1 : 0}`;
-  const visibleEvents = useMemo(() => events.map(ev => (isEventOutOfScope(ev, currentIdentityKey)
-    ? { ...ev, ...EVENT_SCOPE_RESET }
-    : ev)), [events, currentIdentityKey]);
-
   const selectEvent = (eventId) => {
     const target = events.find(e => e.id === eventId);
     if (target) {
@@ -4077,8 +4031,7 @@ export function AppProvider({
         isTeamLeader,
         event,
         setEvent,
-        events: visibleEvents,
-        identityEpoch,
+        events,
         setEvents,
         currentEventId,
         setCurrentEventId,

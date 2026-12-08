@@ -22,7 +22,7 @@ import { Info, Sparkles, CheckCircle2, ChevronDown, ChevronUp } from 'lucide-rea
 function AppContent() {
   const [activeTab, setActiveTab] = useState('live');
   const [guideOpen, setGuideOpen] = useState(false);
-  const { event, currentUser, identityEpoch } = useApp();
+  const { event, currentUser } = useApp();
 
   return (
     <div className="app-container">
@@ -33,7 +33,7 @@ function AppContent() {
         {activeTab === 'schedule' && <ScheduleView />}
         {activeTab === 'my-schedule' && <MyScheduleView />}
         {activeTab === 'backstage' && <BackstageView />}
-        {activeTab === 'planning' && <PlanningView key={identityEpoch} />}
+        {activeTab === 'planning' && <PlanningView />}
         {activeTab === 'admin' && <AdminView />}
         {activeTab === 'history' && <AuditHistoryView />}
       </main>
