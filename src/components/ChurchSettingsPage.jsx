@@ -8,6 +8,7 @@ import {
   CHURCH_LOGO_BUCKET, validateChurchSettings, validateChurchLogo, churchLogoPath,
   settingsStorageKey, readPendingSettings, settingsErrorMessage, settingsLoadErrorMessage, isDefinitiveSettingsError,
 } from '../utils/churchSettingsService';
+import { trackWrites } from '../utils/pendingWrites.js';
 
 /**
  * Esqueleto com a mesma estrutura do formulário final, para que a página não "salte"
@@ -294,7 +295,15 @@ function ChurchSettingsForm({ onBack, auth }) {
   }
 
   async function sendCommand(command) {
-    const { data, error: rpcError } = await supabase.schema('public').rpc('update_church_settings', command.params);
+    let data;
+    let rpcError;
+    try {
+      ({ data, error: rpcError } = await trackWrites(() => supabase.schema('public').rpc('update_church_settings', command.params))());
+    } catch (err) {
+      if (!isCurrent()) return;
+      handleError({ message: err.message });
+      return;
+    }
     if (!isCurrent()) return;
     if (rpcError) {
       if (isDefinitiveSettingsError(rpcError)) clearCommand(command);

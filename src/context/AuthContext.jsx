@@ -40,7 +40,7 @@ export const AuthContext = createContext(null);
  * - Erros no logout são tratados sem deixar a aplicação em estado inconsistente.
  * - Revalidação automática ao recuperar foco/conexão com limpeza imediata em caso de perda de acesso.
  */
-import { reloadWhenIdle } from '../utils/pendingWrites.js';
+import { reloadWhenIdle, isReloadScheduled } from '../utils/pendingWrites.js';
 export const STORAGE_KEY_SELECTED_CHURCH_PREFIX = 'selected_church_';
 export const STORAGE_KEY_CHURCH_SWITCH_PREFIX = 'church_switch_pending_';
 
@@ -566,6 +566,8 @@ export function AuthProvider({ children }) {
   const selectChurch = useCallback((churchId) => {
     const uid = currentUserIdRef.current;
     if (!uid) return;
+    // Recarga já agendada: novas seleções são ignoradas até a página recarregar.
+    if (isReloadScheduled()) return;
     // Invalida a sequência de consultas anteriores em voo antes de alterar ou limpar o contexto (M61 / PRD)
     requestSeqRef.current += 1;
     const switchPendingKey = STORAGE_KEY_CHURCH_SWITCH_PREFIX + uid;
@@ -798,6 +800,10 @@ export function AuthProvider({ children }) {
     invalidateChurchCommandSession();
     const uid = currentUserIdRef.current;
     currentUserIdRef.current = null;
+    // Intenção de troca de igreja pertence à sessão: não sobrevive ao logout.
+    if (uid && typeof window !== 'undefined') {
+      window.sessionStorage?.removeItem(STORAGE_KEY_CHURCH_SWITCH_PREFIX + uid);
+    }
     clearAccessContext();
     setAvailableAccesses([]);
     clearMemberCommandStorage();

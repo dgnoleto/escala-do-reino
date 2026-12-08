@@ -559,7 +559,7 @@ async function createChurchEvent__impl({
 /**
  * Designa ou altera o Líder da Liturgia de um evento (Exclusivo Administrador).
  */
-export async function assignEventLiturgyLeader({
+async function assignEventLiturgyLeader__impl({
   supabase,
   churchId,
   commandId,
@@ -899,7 +899,7 @@ export async function reorderEventItems({
 /**
  * Aloca participante em evento via RPC (Líder da Equipe ou Liturgia/Admin).
  */
-export async function assignEventParticipant({
+async function assignEventParticipant__impl({
   supabase,
   churchId,
   commandId,
@@ -1142,3 +1142,7 @@ export const revokeMemberQualification = trackWrites(revokeMemberQualification__
 export const createChurchEvent = trackWrites(createChurchEvent__impl);
 
 export const createEventItem = trackWrites(createEventItem__impl);
+
+export const assignEventLiturgyLeader = trackWrites(assignEventLiturgyLeader__impl);
+
+export const assignEventParticipant = trackWrites(assignEventParticipant__impl);

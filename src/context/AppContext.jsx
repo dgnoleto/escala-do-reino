@@ -1,5 +1,5 @@
 import React, { createContext, useContext, useState, useEffect, useCallback, useRef } from 'react';
-import { reloadWhenIdle } from '../utils/pendingWrites.js';
+import { reloadWhenIdle, setWritesBlocked, trackOperation } from '../utils/pendingWrites.js';
 import { useAuth } from './AuthContext';
 import { supabase as defaultSupabaseClient } from '../lib/supabaseClient';
 import {
@@ -2802,7 +2802,7 @@ export function AppProvider({
       );
 
       if (!authCheck.inMemory) {
-        return (async () => {
+        return trackOperation(async () => {
           try {
             if (!isAdmin) {
               if (teamsLoadStatus === 'loading' || teamsLoadStatus === 'idle') {
@@ -3300,10 +3300,20 @@ export function AppProvider({
     const previous = resolvedIdentityRef.current;
     resolvedIdentityRef.current = current;
     if (previous && previous !== current) {
+      setWritesBlocked(true);
       setScopeTransitionPending(true);
       reloadWhenIdle();
     }
   }, [effectiveChurchId, authContext?.churchAccess?.member_id, authContext?.churchAccess?.is_admin]);
+
+  // Enquanto a transição estiver pendente, o conteúdo anterior fica inerte: sem foco, teclado ou clique.
+  useEffect(() => {
+    if (!renderTransitionPending || typeof document === 'undefined') return undefined;
+    setWritesBlocked(true);
+    const root = document.getElementById('root');
+    root?.setAttribute('inert', '');
+    return undefined;
+  }, [renderTransitionPending]);
 
   // Consulta as alocações da edição via RPC list_event_assignments (SQL 015)
   const loadEventAssignments = useCallback(async (eventId, targetChurchId = null) => {
