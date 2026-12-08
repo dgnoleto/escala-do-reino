@@ -79,13 +79,58 @@ export function isReloadScheduled() {
   return state.reloadScheduled;
 }
 
+const NOTICE_ID = 'transition-notice';
+const STALL_MS = 20000;
+let stallTimer = null;
+
+// Aviso da transição: fica fora de #root (que recebe inert), para continuar acessível.
+// Vale para qualquer caminho que agende a recarga, inclusive o seletor de igreja.
+function renderNotice(stalled) {
+  if (typeof document === 'undefined') return;
+  let el = document.getElementById(NOTICE_ID);
+  if (!el) {
+    el = document.createElement('div');
+    el.id = NOTICE_ID;
+    el.setAttribute('role', 'status');
+    el.setAttribute('aria-live', 'polite');
+    Object.assign(el.style, {
+      position: 'fixed', inset: '0', zIndex: '9999', background: '#fff',
+      display: 'flex', flexDirection: 'column', alignItems: 'center',
+      justifyContent: 'center', gap: '16px', fontSize: '16px',
+    });
+    document.body.appendChild(el);
+  }
+  el.replaceChildren();
+  const text = document.createElement('p');
+  if (!stalled) {
+    text.textContent = 'Atualizando vínculo…';
+    el.appendChild(text);
+    return;
+  }
+  // Interrupção explícita: a recarga antes de terminar a gravação pode deixar itens não salvos.
+  text.textContent = 'Uma gravação ainda não terminou. Se você recarregar agora, parte dos itens pode não ter sido salva e precisará ser conferida depois.';
+  el.appendChild(text);
+  const button = document.createElement('button');
+  button.type = 'button';
+  button.textContent = 'Recarregar mesmo assim';
+  button.addEventListener('click', () => window.location.reload());
+  el.appendChild(button);
+}
+
 export function reloadWhenIdle() {
   if (typeof window === 'undefined') return;
   if (state.reloadScheduled) return;
   state.reloadScheduled = true;
+  state.blocked = true;
+  document.getElementById('root')?.setAttribute('inert', '');
+  renderNotice(false);
   if (state.count === 0) {
     window.location.reload();
     return;
   }
-  idleWaiters.push(() => window.location.reload());
+  stallTimer = setTimeout(() => renderNotice(true), STALL_MS);
+  idleWaiters.push(() => {
+    clearTimeout(stallTimer);
+    window.location.reload();
+  });
 }
