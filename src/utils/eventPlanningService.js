@@ -1,3 +1,4 @@
+import { trackWrites } from './pendingWrites.js';
 /**
  * eventPlanningService.js
  * Regras de validação, integridade, cálculo de duração e publicação da programação litúrgica.
@@ -1113,7 +1114,7 @@ export function validateCreateEventEditionReceipt(data, commandId, churchId) {
  * (campo timezone; se ausente, America/Sao_Paulo, padrão do servidor) — nunca no fuso do navegador.
  * O tipo de evento é obrigatório: não há padrão silencioso (Issue #28).
  */
-export async function createChurchEventEditionRemote(
+async function createChurchEventEditionRemote__impl(
   supabaseClient,
   churchIdOrOpts,
   maybeEventData = {}
@@ -1263,7 +1264,7 @@ export async function createChurchEventEditionRemote(
  * Reordena atividades litúrgicas no Supabase.
  * Delega para a implementação canônica com validação de recibo em liturgicalCommandService.
  */
-export async function reorderEventItemsRemote(
+async function reorderEventItemsRemote__impl(
   supabaseClient,
   churchIdOrOpts,
   maybeEventId = null,
@@ -1318,7 +1319,7 @@ export async function reorderEventItemsRemote(
 /**
  * Configura política de duração do evento no Supabase.
  */
-export async function setEventDurationPolicyRemote(
+async function setEventDurationPolicyRemote__impl(
   supabaseClient,
   churchIdOrOpts,
   maybeEventId = null,
@@ -1380,7 +1381,7 @@ export async function setEventDurationPolicyRemote(
 /**
  * Publica a programação litúrgica no Supabase.
  */
-export async function publishEventProgramRemote(
+async function publishEventProgramRemote__impl(
   supabaseClient,
   churchIdOrOpts,
   maybeEventId = null,
@@ -1438,7 +1439,7 @@ export async function publishEventProgramRemote(
 /**
  * Salva rascunho da programação no Supabase.
  */
-export async function saveEventProgramDraftRemote(
+async function saveEventProgramDraftRemote__impl(
   supabaseClient,
   churchIdOrOpts,
   maybeEventId = null,
@@ -1526,7 +1527,7 @@ export async function getEventProgramRemote(supabaseClient, churchId, eventId) {
  * Atualiza etapa litúrgica ou apoio no Supabase com token de concorrência otimista (pós-026 / B2).
  * Delega para a implementação canônica com validação de recibo em liturgicalCommandService.
  */
-export async function updateEventItemRemote(supabaseClient, params) {
+async function updateEventItemRemote__impl(supabaseClient, params) {
   const {
     churchId,
     commandId,
@@ -1585,7 +1586,7 @@ export async function updateEventItemRemote(supabaseClient, params) {
  * Remove fisicamente etapa litúrgica ou apoio no Supabase no status de planejamento (pós-026 / B2).
  * Delega para a implementação canônica com validação de recibo em liturgicalCommandService.
  */
-export async function removeEventItemRemote(supabaseClient, params) {
+async function removeEventItemRemote__impl(supabaseClient, params) {
   const {
     churchId,
     commandId,
@@ -1633,3 +1634,17 @@ export async function removeEventItemRemote(supabaseClient, params) {
     rawError,
   };
 }
+
+export const createChurchEventEditionRemote = trackWrites(createChurchEventEditionRemote__impl);
+
+export const reorderEventItemsRemote = trackWrites(reorderEventItemsRemote__impl);
+
+export const setEventDurationPolicyRemote = trackWrites(setEventDurationPolicyRemote__impl);
+
+export const publishEventProgramRemote = trackWrites(publishEventProgramRemote__impl);
+
+export const saveEventProgramDraftRemote = trackWrites(saveEventProgramDraftRemote__impl);
+
+export const updateEventItemRemote = trackWrites(updateEventItemRemote__impl);
+
+export const removeEventItemRemote = trackWrites(removeEventItemRemote__impl);

@@ -1,4 +1,5 @@
 import React, { createContext, useContext, useState, useEffect, useCallback, useRef } from 'react';
+import { reloadWhenIdle } from '../utils/pendingWrites.js';
 import { useAuth } from './AuthContext';
 import { supabase as defaultSupabaseClient } from '../lib/supabaseClient';
 import {
@@ -168,7 +169,22 @@ export function AppProvider({
     setPendingCreateEvent(entry ? { commandId: entry.commandId, summary: entry.summary } : null);
   }, []);
 
+  // Vínculo mudou com a tela montada: a página será recarregada; enquanto isso, nenhuma gravação nova.
+  const [scopeTransitionPending, setScopeTransitionPending] = useState(false);
+  const resolvedIdentityRef = useRef(null);
+  const currentScopeKey = effectiveChurchId && authContext?.churchAccess?.member_id
+    ? `${effectiveChurchId}:${authContext.churchAccess.member_id}:${authContext?.churchAccess?.is_admin ? 1 : 0}`
+    : null;
+  const renderTransitionPending = scopeTransitionPending
+    || Boolean(resolvedIdentityRef.current && currentScopeKey && resolvedIdentityRef.current !== currentScopeKey);
+
   const ensureAuthorizedContext = () => {
+    if (renderTransitionPending) {
+      return {
+        allowed: false,
+        error: "Vínculo em atualização. Aguarde a recarga da página antes de gravar."
+      };
+    }
     if (!effectiveClient || !effectiveChurchId) {
       if (!isMemoryFallbackAllowed) {
         return {
@@ -3276,7 +3292,6 @@ export function AppProvider({
 
   // Troca de igreja ou de vínculo com a sessão ativa: recarrega a página para descartar todo o estado
   // em memória do vínculo anterior. A primeira resolução do vínculo não recarrega.
-  const resolvedIdentityRef = useRef(null);
   useEffect(() => {
     const memberId = authContext?.churchAccess?.member_id || null;
     const isAdminNow = Boolean(authContext?.churchAccess?.is_admin);
@@ -3284,8 +3299,9 @@ export function AppProvider({
     const current = `${effectiveChurchId}:${memberId}:${isAdminNow ? 1 : 0}`;
     const previous = resolvedIdentityRef.current;
     resolvedIdentityRef.current = current;
-    if (previous && previous !== current && typeof window !== 'undefined') {
-      window.location.reload();
+    if (previous && previous !== current) {
+      setScopeTransitionPending(true);
+      reloadWhenIdle();
     }
   }, [effectiveChurchId, authContext?.churchAccess?.member_id, authContext?.churchAccess?.is_admin]);
 
@@ -4032,6 +4048,7 @@ export function AppProvider({
         event,
         setEvent,
         events,
+        scopeTransitionPending: renderTransitionPending,
         setEvents,
         currentEventId,
         setCurrentEventId,
@@ -4120,6 +4137,14 @@ export function AppProvider({
       }}
     >
       {children}
+      {renderTransitionPending && (
+        <div
+          role="status"
+          style={{ position: 'fixed', inset: 0, zIndex: 9999, background: '#fff', display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: '16px' }}
+        >
+          Atualizando vínculo…
+        </div>
+      )}
     </AppContext.Provider>
   );
 }

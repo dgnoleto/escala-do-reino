@@ -40,7 +40,9 @@ export const AuthContext = createContext(null);
  * - Erros no logout são tratados sem deixar a aplicação em estado inconsistente.
  * - Revalidação automática ao recuperar foco/conexão com limpeza imediata em caso de perda de acesso.
  */
+import { reloadWhenIdle } from '../utils/pendingWrites.js';
 export const STORAGE_KEY_SELECTED_CHURCH_PREFIX = 'selected_church_';
+export const STORAGE_KEY_CHURCH_SWITCH_PREFIX = 'church_switch_pending_';
 
 export function AuthProvider({ children }) {
   const [session, setSession]                     = useState(undefined);
@@ -566,14 +568,26 @@ export function AuthProvider({ children }) {
     if (!uid) return;
     // Invalida a sequência de consultas anteriores em voo antes de alterar ou limpar o contexto (M61 / PRD)
     requestSeqRef.current += 1;
-    clearAccessContext();
+    const switchPendingKey = STORAGE_KEY_CHURCH_SWITCH_PREFIX + uid;
     if (churchId) {
+      const isSwitch = typeof window !== 'undefined' && window.sessionStorage?.getItem(switchPendingKey) === '1';
+      if (isSwitch) {
+        // Troca de igreja a partir do seletor: recarrega a página após as gravações em andamento.
+        // A página nova lê a igreja escolhida no sessionStorage ao carregar.
+        window.sessionStorage.removeItem(switchPendingKey);
+        window.sessionStorage.setItem(STORAGE_KEY_SELECTED_CHURCH_PREFIX + uid, churchId);
+        reloadWhenIdle();
+        return;
+      }
+      clearAccessContext();
       if (typeof window !== 'undefined') {
         window.sessionStorage?.setItem(STORAGE_KEY_SELECTED_CHURCH_PREFIX + uid, churchId);
       }
       fetchChurchAccess(uid, { isBackground: false, preferredChurchId: churchId });
     } else {
+      clearAccessContext();
       if (typeof window !== 'undefined') {
+        window.sessionStorage?.setItem(switchPendingKey, '1');
         window.sessionStorage?.removeItem(STORAGE_KEY_SELECTED_CHURCH_PREFIX + uid);
       }
       setAuthState('select_church');

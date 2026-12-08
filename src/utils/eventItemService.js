@@ -1,3 +1,4 @@
+import { trackWrites } from './pendingWrites.js';
 /**
  * eventItemService.js — Gerenciamento e persistência de itens do programa do evento (Issue #29, #30, #51).
  *
@@ -219,7 +220,7 @@ function draftKey(eventId, draft) {
  *
  * @returns {Promise<{saved: Array, failed: object|null, notAttempted: Array}>}
  */
-export async function saveEventItemsSequentially({
+async function saveEventItemsSequentially__impl({
   supabase,
   churchId,
   eventId,
@@ -392,3 +393,5 @@ export function toPersistedParallelServices(saved = []) {
     };
   });
 }
+
+export const saveEventItemsSequentially = trackWrites(saveEventItemsSequentially__impl);

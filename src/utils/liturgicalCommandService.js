@@ -1,3 +1,4 @@
+import { trackWrites } from './pendingWrites.js';
 /**
  * liturgicalCommandService.js — Serviços e utilitários para o ciclo de equipes, cultos e escalas.
  *
@@ -319,7 +320,7 @@ async function dispatchLiturgicalRpc({ supabase, rpcName, action, churchId, comm
 /**
  * Cria uma nova equipe na igreja via RPC (Exclusivo Administrador).
  */
-export async function createChurchTeam({ supabase, churchId, commandId, name, leaderMemberId = null }) {
+async function createChurchTeam__impl({ supabase, churchId, commandId, name, leaderMemberId = null }) {
   if (!supabase || !churchId || !commandId || !name) {
     return {
       status: 'DEFINITIVE_ERROR',
@@ -345,7 +346,7 @@ export async function createChurchTeam({ supabase, churchId, commandId, name, le
 /**
  * Transfere ou designa liderança de equipe via RPC (Exclusivo Administrador).
  */
-export async function assignTeamLeader({
+async function assignTeamLeader__impl({
   supabase,
   churchId,
   commandId,
@@ -382,7 +383,7 @@ export const transferTeamLeadership = assignTeamLeader;
 /**
  * Cria uma função técnica na equipe via RPC (Admin ou Líder da Equipe).
  */
-export async function createTeamRole({ supabase, churchId, commandId, teamId, name, description = null }) {
+async function createTeamRole__impl({ supabase, churchId, commandId, teamId, name, description = null }) {
   if (!supabase || !churchId || !commandId || !teamId || !name) {
     return {
       status: 'DEFINITIVE_ERROR',
@@ -409,7 +410,7 @@ export async function createTeamRole({ supabase, churchId, commandId, teamId, na
 /**
  * Adiciona integrante à equipe via RPC (Admin ou Líder da Equipe).
  */
-export async function addTeamMember({ supabase, churchId, commandId, teamId, memberId }) {
+async function addTeamMember__impl({ supabase, churchId, commandId, teamId, memberId }) {
   if (!supabase || !churchId || !commandId || !teamId || !memberId) {
     return {
       status: 'DEFINITIVE_ERROR',
@@ -435,7 +436,7 @@ export async function addTeamMember({ supabase, churchId, commandId, teamId, mem
 /**
  * Remove integrante da equipe via RPC (Admin ou Líder da Equipe).
  */
-export async function removeTeamMember({ supabase, churchId, commandId, teamId, memberId }) {
+async function removeTeamMember__impl({ supabase, churchId, commandId, teamId, memberId }) {
   if (!supabase || !churchId || !commandId || !teamId || !memberId) {
     return {
       status: 'DEFINITIVE_ERROR',
@@ -461,7 +462,7 @@ export async function removeTeamMember({ supabase, churchId, commandId, teamId, 
 /**
  * Homologa aptidão/qualificação de membro para função técnica via RPC (Admin ou Líder da Equipe).
  */
-export async function grantMemberQualification({ supabase, churchId, commandId, memberId, teamId, teamRoleId }) {
+async function grantMemberQualification__impl({ supabase, churchId, commandId, memberId, teamId, teamRoleId }) {
   if (!supabase || !churchId || !commandId || !memberId || !teamId || !teamRoleId) {
     return {
       status: 'DEFINITIVE_ERROR',
@@ -488,7 +489,7 @@ export async function grantMemberQualification({ supabase, churchId, commandId, 
 /**
  * Revoga aptidão/qualificação de membro via RPC (Admin ou Líder da Equipe).
  */
-export async function revokeMemberQualification({ supabase, churchId, commandId, memberId, teamId, teamRoleId }) {
+async function revokeMemberQualification__impl({ supabase, churchId, commandId, memberId, teamId, teamRoleId }) {
   if (!supabase || !churchId || !commandId || !memberId || !teamId || !teamRoleId) {
     return {
       status: 'DEFINITIVE_ERROR',
@@ -520,7 +521,7 @@ export async function revokeMemberQualification({ supabase, churchId, commandId,
  * Cria um novo culto/evento na igreja via RPC.
  * Autorizado para Admin OU Líder de Ministério Ativo (se líder de ministério, liturgyLeaderMemberId deve ser null).
  */
-export async function createChurchEvent({
+async function createChurchEvent__impl({
   supabase,
   churchId,
   commandId,
@@ -690,7 +691,7 @@ export async function cancelChurchEvent({
 /**
  * Cria item de cronograma de culto ou apoio paralelo (Líder da Liturgia, Equipe designada ou Admin).
  */
-export async function createEventItem({
+async function createEventItem__impl({
   supabase,
   churchId,
   commandId,
@@ -1123,3 +1124,21 @@ export function formatTeamsListErrorMessage(error, { isRefresh = false } = {}) {
   }
   return 'Não foi possível carregar os ministérios e equipes. Tente novamente.';
 }
+
+export const createChurchTeam = trackWrites(createChurchTeam__impl);
+
+export const assignTeamLeader = trackWrites(assignTeamLeader__impl);
+
+export const createTeamRole = trackWrites(createTeamRole__impl);
+
+export const addTeamMember = trackWrites(addTeamMember__impl);
+
+export const removeTeamMember = trackWrites(removeTeamMember__impl);
+
+export const grantMemberQualification = trackWrites(grantMemberQualification__impl);
+
+export const revokeMemberQualification = trackWrites(revokeMemberQualification__impl);
+
+export const createChurchEvent = trackWrites(createChurchEvent__impl);
+
+export const createEventItem = trackWrites(createEventItem__impl);
