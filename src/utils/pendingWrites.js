@@ -1,10 +1,12 @@
 /**
  * pendingWrites.js — Controle de gravações para troca de vínculo com recarga segura da página.
  *
- * - trackWrites: envolve uma gravação isolada; conta-a e, durante a transição, a recusa.
- * - trackOperation: envolve uma operação composta (várias gravações em sequência); conta-a
- *   inteira e, durante a transição, recusa apenas o início de nova operação. Passos de uma
- *   operação já iniciada continuam, para não deixar dados parciais no servidor.
+ * - trackWrites: envolve uma gravação isolada. Durante a transição, recusa a gravação, a menos
+ *   que ela carregue o token de uma operação composta ainda ativa (ver trackOperation).
+ * - trackOperation: envolve uma operação composta (várias gravações em sequência). Recebe um
+ *   token explícito, repassado aos passos internos. Durante a transição, recusa o início de nova
+ *   operação, mas os passos que apresentam o token de uma operação já admitida continuam, para
+ *   não deixar dados parciais no servidor. Gravações avulsas nunca usam esse caminho.
  * - reloadWhenIdle: recarrega a página só depois que todas as gravações terminarem.
  */
 
@@ -12,11 +14,18 @@ const BLOCK_MESSAGE = 'Vínculo em atualização. Aguarde a recarga da página a
 
 const state = {
   count: 0,
-  operationDepth: 0,
   blocked: false,
   reloadScheduled: false,
 };
+const activeOperations = new Set();
 const idleWaiters = [];
+
+// Por padrão, o token vem do primeiro argumento (objeto de opções).
+const defaultTokenPicker = (args) => args[0]?.operationToken;
+
+function isActiveOperation(token) {
+  return token !== undefined && token !== null && activeOperations.has(token);
+}
 
 export function beginWrite() {
   state.count += 1;
@@ -35,9 +44,9 @@ export function setWritesBlocked(value) {
   state.blocked = Boolean(value);
 }
 
-export function trackWrites(fn) {
+export function trackWrites(fn, pickToken = defaultTokenPicker) {
   return async function trackedWrite(...args) {
-    if (state.blocked && state.operationDepth === 0) {
+    if (state.blocked && !isActiveOperation(pickToken(args))) {
       throw new Error(BLOCK_MESSAGE);
     }
     const end = beginWrite();
@@ -54,12 +63,13 @@ export function trackOperation(fn) {
     if (state.blocked) {
       throw new Error(BLOCK_MESSAGE);
     }
+    const token = {};
+    activeOperations.add(token);
     const end = beginWrite();
-    state.operationDepth += 1;
     try {
-      return await fn.apply(this, args);
+      return await fn.call(this, token, ...args);
     } finally {
-      state.operationDepth -= 1;
+      activeOperations.delete(token);
       end();
     }
   };

@@ -44,6 +44,13 @@ import { reloadWhenIdle, isReloadScheduled } from '../utils/pendingWrites.js';
 export const STORAGE_KEY_SELECTED_CHURCH_PREFIX = 'selected_church_';
 export const STORAGE_KEY_CHURCH_SWITCH_PREFIX = 'church_switch_pending_';
 
+// Remove a intenção de troca de igreja de um usuário (logout, perda de sessão ou troca de conta),
+// para que ela não afete um login posterior da mesma conta.
+function clearChurchSwitchIntent(userId) {
+  if (!userId || typeof window === 'undefined') return;
+  window.sessionStorage?.removeItem(STORAGE_KEY_CHURCH_SWITCH_PREFIX + userId);
+}
+
 export function AuthProvider({ children }) {
   const [session, setSession]                     = useState(undefined);
   const [authState, setAuthState]                 = useState('initializing');
@@ -399,6 +406,7 @@ export function AuthProvider({ children }) {
 
       if (transition.type === 'LOGOUT' || transition.type === 'UNAUTHENTICATED') {
         sessionIdRef.current += 1;
+        clearChurchSwitchIntent(previousUserId);
         currentUserIdRef.current = null;
         creationConfirmationRef.current = null;
         setCreationConfirmation(null);
@@ -440,6 +448,7 @@ export function AuthProvider({ children }) {
         if (previousUserId && typeof window !== 'undefined') {
           window.sessionStorage?.removeItem(STORAGE_KEY_SELECTED_CHURCH_PREFIX + previousUserId);
         }
+        clearChurchSwitchIntent(previousUserId);
         currentUserIdRef.current = newUserId;
         invalidateChurchCommandSession();
         clearAccessContext();

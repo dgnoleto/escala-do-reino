@@ -1635,7 +1635,10 @@ async function removeEventItemRemote__impl(supabaseClient, params) {
   };
 }
 
-export const createChurchEventEditionRemote = trackWrites(createChurchEventEditionRemote__impl);
+export const createChurchEventEditionRemote = trackWrites(
+  createChurchEventEditionRemote__impl,
+  (args) => args[2]?.operationToken
+);
 
 export const reorderEventItemsRemote = trackWrites(reorderEventItemsRemote__impl);
 

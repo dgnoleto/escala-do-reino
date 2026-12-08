@@ -228,6 +228,7 @@ async function saveEventItemsSequentially__impl({
   pendingCommandIds = null,
   createItem = createEventItem,
   generateId = generateCommandUuid,
+  operationToken = null,
 }) {
   const saved = [];
   let failed = null;
@@ -275,6 +276,7 @@ async function saveEventItemsSequentially__impl({
         churchId,
         commandId,
         eventId,
+        operationToken,
         title: draft.title,
         itemNature: draft.itemNature,
         sequenceOrder: draft.sequenceOrder,
