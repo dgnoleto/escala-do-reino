@@ -62,6 +62,21 @@ Itens que já estavam fechados antes da planning e por isso não entram: #89 e #
 | [#31](https://github.com/dgnoleto/escala-do-reino/issues/31) e [#44](https://github.com/dgnoleto/escala-do-reino/issues/44) escala nominal | Fora da sprint por decisão anterior |
 | Issues `escopo:1.1` (#32, #33, #41, #45, #46, #48) | Adiadas para a versão 1.1 |
 
+
+### 2.5 Itens incluídos em 10/12/2026
+
+Decisão do responsável em 10/12/2026: incluir na Sprint 4 os cinco defeitos confirmados no teste (D1 a D5 do registro de 09/12), com labels aplicadas e status pronto para iniciar. O defeito D6 é a issue #138, já existente, e não está incluído nesta decisão.
+
+| Issue | Defeito | Decisão do PO/PM | Sprint/Status pretendidos |
+|---|---|---|---|
+| [#139](https://github.com/dgnoleto/escala-do-reino/issues/139) | D1: aptidões, seleção e tooltips visíveis para não-líder | Incluída por decisão de 10/12/2026 | Sprint 4 · Pronto para iniciar |
+| [#140](https://github.com/dgnoleto/escala-do-reino/issues/140) | D2: "Nova Edição de Culto" visível para não-administrador | Incluída por decisão de 10/12/2026 | Sprint 4 · Pronto para iniciar |
+| [#141](https://github.com/dgnoleto/escala-do-reino/issues/141) | D3: texto do rodapé para quem não tem acesso ao planejamento | Incluída por decisão de 10/12/2026 | Sprint 4 · Pronto para iniciar |
+| [#142](https://github.com/dgnoleto/escala-do-reino/issues/142) | D4: 403 no console para membro comum | Incluída por decisão de 10/12/2026 | Sprint 4 · Pronto para iniciar |
+| [#143](https://github.com/dgnoleto/escala-do-reino/issues/143) | D5: cronograma macro ausente para membro comum | Incluída por decisão de 10/12/2026 | Sprint 4 · Pronto para iniciar |
+
+**Atenção à capacidade:** a planning de 29/11 dimensionou seis itens para 14 dias, com 1 a 1,5 hora por dia. Os cinco itens novos não foram estimados e a sprint termina por volta de 13/12/2026. A inclusão não reavalia a capacidade; o responsável deve confirmar se a sprint absorve esses itens ou se alguns devem ir para a próxima.
+
 ## 3. Pendências do ciclo anterior
 
 | Item | O que falta e motivo | Impacto | Destino proposto | Decisão do PO/PM |
@@ -92,6 +107,7 @@ Itens que já estavam fechados antes da planning e por isso não entram: #89 e #
 | Status das 6 issues selecionadas | Decisão registrada, aplicação não autorizada | Não aplicado nesta atualização | Pronto para iniciar |
 | #58 | Desbloqueio e inclusão na Sprint 4 registrados no registro de 29/11 (aplicação no Project relatada, não conferida nesta atualização) | Não conferido | Conferir Sprint e status da #58 no Project |
 | #51 | Decisão de Backlog registrada, aplicação não autorizada | Não aplicado | Retirar Sprint 4 se já tiver sido atribuída |
+| #139 a #143 | Inclusão na Sprint 4 e status Pronto para iniciar decididos em 10/12/2026; labels aplicadas no repositório | Não aplicado no Project: a sessão não tem acesso ao Project | Atribuir Sprint 4 e status no Project |
 
 ## 6. Aprovação e próximo passo
 
