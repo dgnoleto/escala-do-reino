@@ -110,7 +110,7 @@ O líder da liturgia não monta inicialmente as equipes dos outros líderes. Sua
 
 **Decidido:** somente admin pode designar e trocar lideranças. A permissão admin é independente e pode ser acumulada com liderança de atividade ou liturgia. São válidos os perfis somente admin, somente líder da liturgia, somente líder de atividade e suas combinações autorizadas. Não exigir liderança de liturgia para tornar um líder de atividade admin.
 
-Ser admin não habilita conduzir um evento no qual a pessoa não foi designada líder da liturgia. Uma conta pode administrar no máximo uma igreja por vez; a igreja pode ter múltiplos administradores, sem distinção de propriedade. **Pendente:** procedimento da transferência durante um culto já iniciado, preservando controle inequívoco por evento e evitando ações concorrentes da liderança anterior e da nova.
+Ser admin não habilita conduzir um evento no qual a pessoa não foi designada líder da liturgia. Uma conta pode administrar no máximo uma igreja por vez; a igreja pode ter múltiplos administradores, sem distinção de propriedade. **Decidido em 10/12/2026 — transferência da liderança da liturgia:** (1) a troca é uma única ação do administrador, que indica o novo líder e remove o anterior no mesmo ato, sem momento em que o evento fique sem líder; (2) a troca pode ocorrer a qualquer momento, inclusive com atividade em execução, sem interromper a contagem em andamento; (3) ações enviadas pela liderança anterior depois da troca são recusadas com aviso de que a liderança mudou, e o novo líder vê o estado atual antes de agir; (4) a troca fica registrada no histórico do evento, com autor, momento e líder anterior e novo.
 
 ### 3.3 Localização e fuso da igreja
 

@@ -159,7 +159,8 @@ Garante idempotência transacional por `command_id` para todas as mutações de 
 - **Saída do líder da liturgia:** o líder só deixa a função depois que outra pessoa for indicada para o mesmo evento. A proteção é por evento; não se confunde com a continuidade do último administrador da igreja (PRD, seção de continuidade administrativa).
 - **Escala restrita aos membros da equipe:** só podem ser escalados para uma atividade membros já cadastrados como integrantes da equipe designada àquela atividade. O cadastro da equipe define seus membros.
 - **Remoção de membro com escala futura:** a pessoa removida da equipe deixa de aparecer na atividade. Se havia outros escalados, a atividade permanece com eles; se ela era a única escalada, a atividade volta a ficar pendente.
-- **Pendência:** vinculação com aptidões habilitadas e procedimento de transferência durante culto já iniciado permanecem em aberto.
+- **Transferência da liderança da liturgia (decidido em 10/12/2026):** (1) uma única ação do administrador indica o novo líder e remove o anterior, sem momento em que o evento fique sem líder; (2) pode ocorrer a qualquer momento, inclusive com atividade em execução, sem interromper a contagem; (3) ações da liderança anterior após a troca são recusadas com aviso de mudança de liderança, e o novo líder vê o estado atual antes de agir; (4) o histórico do evento registra autor, momento e líder anterior e novo.
+- **Pendência:** vinculação com aptidões habilitadas permanece em aberto.
 
 ---
 
