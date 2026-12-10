@@ -153,6 +153,18 @@ Uma atividade pode abranger **o evento inteiro ou apenas parte dele**. Isso é i
 
 **Complemento autorizado em 18/10/2026 — modelos reutilizáveis de culto (Issue #27):** a aplicação web oferece a criação e manutenção de modelos reutilizáveis vinculados ao tipo de evento, com etapas litúrgicas principais e apoios técnicos padrão (portaria/recepção, sonoplastia e transmissão com seus respectivos minutos de preparação prévia). Usar o modelo em um culto cria uma edição ajustável e independente: retirar a transmissão daquela edição específica não altera o modelo nem outros eventos. O modelo não escala, confirma ou reserva voluntários automaticamente, cabendo às lideranças o preenchimento nominal posterior. Alterações ou desativações no modelo preservam integralmente os eventos e o histórico existentes, com bloqueio estrito de exclusão física sob dependências históricas. Detalhes normativos em [Modelos Reutilizáveis de Culto](produto/CADASTRO-MODELOS-CULTO.md).
 
+**Complemento decidido em 09/12/2026 — simplificação do planejamento de culto no MVP:**
+- **Tipo de evento:** no MVP existe somente o tipo "Culto", com duração padrão de 2 horas configurável pelo administrador. No cadastro do evento, o usuário informa o horário de início, e a aplicação sugere o horário de término pela duração padrão. O usuário pode aceitá-lo ou alterá-lo.
+- **Planejamento de culto:** define a estrutura reutilizável do culto (ordem litúrgica, durações previstas e apoios técnicos padrão). Não contém data nem horário. Recorrência de cultos não existe no MVP.
+- **Evento:** é a ocorrência concreta, criada a partir do planejamento de culto. Tem data, horário de início e término, título (que pode indicar o tema da mensagem), equipes acionadas e escala.
+- **Visibilidade para liderados:** membros autorizados à igreja veem os eventos cadastrados e o cronograma macro, mesmo sem função ou escala, em modo somente leitura (caso M02). Não veem bastidores nem escalas de outras pessoas.
+- **Escala por equipe:** líderes de equipe escalam somente a própria equipe. Os controles de adicionar função, habilitar aptidão e vincular membro aparecem somente para o líder da própria equipe e para o administrador.
+- **Edição de evento:** restrita ao líder da liturgia daquele evento. Líder de equipe não edita um evento em que não é líder da liturgia, mesmo quando sua equipe está escalada nele.
+- **Liderança da liturgia:** permanece no planejamento de culto, conforme decisão do responsável. A forma de designação por evento e as permissões correspondentes estão pendentes de detalhamento.
+- **Quem pode ser escalado:** regra definida pelo responsável em 09/12/2026, pendente de detalhamento e de vinculação às aptidões habilitadas pela liderança da equipe.
+- **Aceite ou recusa de escala pelo aplicativo:** fica para o pós-MVP.
+- **Modelo reutilizável de culto:** mantido. O caminho de cadastro inicial (tipo "Culto" e atividades padrão) e de edição de modelos já criados está na issue #138.
+
 ### 5.1 Participação específica no MVP
 
 Os líderes definem nominalmente quem exercerá cada responsabilidade. Não há confirmação eletrônica individual; o combinado ocorre fora do aplicativo.
