@@ -136,6 +136,8 @@ Relações devem ser configuráveis, não codificadas apenas como dependência f
 
 Confirmação de organização é diferente de aceite do membro. Motor amplo de dependências e combinação de regras de acúmulo estão adiados. O MVP usa checklist simples de preparação: atividade permanece na programação e a pendência é destacada quando ela vira a próxima, sem bloquear início ou conceder permissões.
 
+**Ideia futura, decidida em 10/12/2026:** aptidão para líderes de liturgia, a ser avaliada no módulo de líderes de liturgia após o MVP ser liberado e testado. No MVP, a designação do líder não depende de aptidão.
+
 ## 7. Delegação, compartilhamento e limite para retorno
 
 **Ideia futura:** o líder da liturgia inicia a primeira atividade e líderes das demais passam a poder iniciar ou devolver suas atividades, conforme regras a detalhar. No MVP, todo controle de andamento permanece exclusivamente com o líder da liturgia daquela edição do evento.

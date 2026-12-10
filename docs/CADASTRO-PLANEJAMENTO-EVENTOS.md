@@ -160,7 +160,8 @@ Garante idempotência transacional por `command_id` para todas as mutações de 
 - **Escala restrita aos membros da equipe:** só podem ser escalados para uma atividade membros já cadastrados como integrantes da equipe designada àquela atividade. O cadastro da equipe define seus membros.
 - **Remoção de membro com escala futura:** a pessoa removida da equipe deixa de aparecer na atividade. Se havia outros escalados, a atividade permanece com eles; se ela era a única escalada, a atividade volta a ficar pendente.
 - **Transferência da liderança da liturgia (decidido em 10/12/2026):** (1) uma única ação do administrador indica o novo líder e remove o anterior, sem momento em que o evento fique sem líder; (2) pode ocorrer a qualquer momento, inclusive com atividade em execução, sem interromper a contagem; (3) ações da liderança anterior após a troca são recusadas com aviso de mudança de liderança, e o novo líder vê o estado atual antes de agir; (4) o histórico do evento registra autor, momento e líder anterior e novo.
-- **Pendência:** vinculação com aptidões habilitadas permanece em aberto.
+- **Aptidão no MVP (decidido em 10/12/2026):** a aptidão não é exigida para escalar. Ela orienta a sugestão de candidatos e a sinalização de conflitos, sem bloquear a escala. A designação do líder da liturgia também não depende de aptidão.
+- **Evolução futura:** aptidão para líderes de liturgia fica para o módulo de líderes de liturgia, após o MVP ser liberado e testado.
 
 ---
 
