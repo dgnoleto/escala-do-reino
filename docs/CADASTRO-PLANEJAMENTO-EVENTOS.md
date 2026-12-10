@@ -153,6 +153,14 @@ Garante idempotência transacional por `command_id` para todas as mutações de 
     - Preserva metadados da última publicação (`published_at`, `published_by_member_id` e `program_version`).
     - Nenhuma mutação converte automaticamente para rascunho sem esta chamada explícita.
 
+
+### 4.5 Escalação e Liderança da Liturgia (decidido em 10/12/2026)
+- **Designação da liturgia:** no MVP, somente o administrador designa o líder da liturgia de cada evento, podendo escolher qualquer pessoa cadastrada em qualquer equipe da igreja (`liturgy_leader_member_id`).
+- **Saída do líder da liturgia:** o líder só deixa a função depois que outra pessoa for indicada para o mesmo evento. A proteção é por evento; não se confunde com a continuidade do último administrador da igreja (PRD, seção de continuidade administrativa).
+- **Escala restrita aos membros da equipe:** só podem ser escalados para uma atividade membros já cadastrados como integrantes da equipe designada àquela atividade. O cadastro da equipe define seus membros.
+- **Remoção de membro com escala futura:** a pessoa removida da equipe deixa de aparecer na atividade. Se havia outros escalados, a atividade permanece com eles; se ela era a única escalada, a atividade volta a ficar pendente.
+- **Pendência:** vinculação com aptidões habilitadas e procedimento de transferência durante culto já iniciado permanecem em aberto.
+
 ---
 
 ## 5. Garantias Operacionais e Governança Técnica (Incremento 026 / B2 v1.0)
