@@ -107,7 +107,7 @@ Decisão do responsável em 10/12/2026: incluir na Sprint 4 os cinco defeitos co
 | Status das 6 issues selecionadas | Decisão registrada, aplicação não autorizada | Não aplicado nesta atualização | Pronto para iniciar |
 | #58 | Desbloqueio e inclusão na Sprint 4 registrados no registro de 29/11 (aplicação no Project relatada, não conferida nesta atualização) | Não conferido | Conferir Sprint e status da #58 no Project |
 | #51 | Decisão de Backlog registrada, aplicação não autorizada | Não aplicado | Retirar Sprint 4 se já tiver sido atribuída |
-| #139 a #143 | Inclusão na Sprint 4 e status Pronto para iniciar decididos em 10/12/2026; labels aplicadas no repositório | Não aplicado no Project: a sessão não tem acesso ao Project | Atribuir Sprint 4 e status no Project |
+| #139 a #143 | Inclusão na Sprint 4 e status Pronto para iniciar decididos em 10/12/2026; labels aplicadas no repositório | Aplicado no Project "Plataforma do Reino" (#2) pelo Antigravity em 10/12/2026: status Pronto para iniciar e Sprint 4 conferidos por leitura do board | Conferir a sprint no planejamento; se não concluídas até o fim da Sprint 4, ir para a Sprint 5 |
 
 ## 6. Aprovação e próximo passo
 
