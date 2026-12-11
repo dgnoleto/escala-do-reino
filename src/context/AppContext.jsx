@@ -326,7 +326,46 @@ export function AppProvider({
         setRemoteError(null);
       }
 
-      // Consulta complementar de membros e equipes reais da igreja se disponível
+      // Consulta complementar de equipes e membros reais da igreja se disponível
+      let loadedTeams = [];
+      try {
+        const { data: teamsData, error: teamsErr } = await effectiveClient.rpc('list_church_teams', {
+          p_church_id: effectiveChurchId
+        });
+        if (loadRequestSeqRef.current === currentSeq) {
+          if (!teamsErr && Array.isArray(teamsData) && teamsData.length === 0) {
+            setTeams([]);
+            setTeamsLoadStatus('loaded');
+          } else {
+            const row = Array.isArray(teamsData) ? teamsData[0] : teamsData;
+            const rawTeams = row?.teams;
+            if (!teamsErr && Array.isArray(rawTeams)) {
+              const mappedTeams = rawTeams.map(t => ({
+                id: t.id ?? t.team_id,
+                name: t.name,
+                leaderId: t.leader_member_id || null,
+                status: t.status ?? 'active'
+              }));
+              loadedTeams = mappedTeams;
+              setTeams(mappedTeams);
+              setTeamsLoadStatus('loaded');
+            } else {
+              setTeamsLoadStatus('failed');
+            }
+          }
+        }
+      } catch {
+        if (loadRequestSeqRef.current === currentSeq) {
+          setTeamsLoadStatus('failed');
+        }
+      }
+
+      const currentMemberId = authContext?.churchAccess?.member_id || null;
+      const isActiveTeamLeader = Boolean(
+        currentMemberId &&
+        loadedTeams.some(t => t.leaderId === currentMemberId && (!t.status || t.status === 'active'))
+      );
+
       try {
         if (authContext?.churchAccess?.is_admin) {
           const { data: membersData, error: membersErr } = await effectiveClient.rpc('list_church_members', {
@@ -367,7 +406,7 @@ export function AppProvider({
               setMembersLoadStatus('failed');
             }
           }
-        } else {
+        } else if (isActiveTeamLeader) {
           const { data: membersData, error: membersErr } = await effectiveClient.rpc('list_church_members_for_team', {
             p_church_id: effectiveChurchId
           });
@@ -389,40 +428,15 @@ export function AppProvider({
               setMembersLoadStatus('failed');
             }
           }
+        } else if (loadRequestSeqRef.current === currentSeq) {
+          if (isRealEnvironment) {
+            setMembers([]);
+          }
+          setMembersLoadStatus('loaded');
         }
       } catch {
         if (loadRequestSeqRef.current === currentSeq) {
           setMembersLoadStatus('failed');
-        }
-      }
-
-      try {
-        const { data: teamsData, error: teamsErr } = await effectiveClient.rpc('list_church_teams', {
-          p_church_id: effectiveChurchId
-        });
-        if (loadRequestSeqRef.current === currentSeq) {
-          if (!teamsErr && Array.isArray(teamsData) && teamsData.length === 0) {
-            setTeams([]);
-            setTeamsLoadStatus('loaded');
-          } else {
-            const row = Array.isArray(teamsData) ? teamsData[0] : teamsData;
-            const rawTeams = row?.teams;
-            if (!teamsErr && Array.isArray(rawTeams)) {
-              const mappedTeams = rawTeams.map(t => ({
-                id: t.id ?? t.team_id,
-                name: t.name,
-                leaderId: t.leader_member_id || null
-              }));
-              setTeams(mappedTeams);
-              setTeamsLoadStatus('loaded');
-            } else {
-              setTeamsLoadStatus('failed');
-            }
-          }
-        }
-      } catch {
-        if (loadRequestSeqRef.current === currentSeq) {
-          setTeamsLoadStatus('failed');
         }
       }
 

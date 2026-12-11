@@ -106,6 +106,7 @@ export default function TeamsPage({ onBack }) {
     setSelectedTeamId(null);
     setTeamRoles([]);
     setTeamMembers([]);
+    setAvailableMembers([]);
     setSelectedRoleIds([]);
     setMemberQualsMap({});
     setErrorMsg(null);
@@ -251,9 +252,26 @@ export default function TeamsPage({ onBack }) {
     });
   };
 
-  // 4. Carrega membros ativos da igreja para seleção em modais
+  const selectedTeam = teams.find((t) => (t.id ?? t.team_id) === selectedTeamId);
+
+  // Gestão de funções e integrantes: admin da igreja ou líder ativo da equipe selecionada.
+  // A autorização real é feita no servidor (RPC); aqui só evitamos mostrar ações negadas ou chamar RPCs restritas.
+  const currentMemberId = liveChurchAccess?.member_id ?? churchAccess?.member_id;
+  const isCurrentTeamLeader = Boolean(
+    selectedTeam &&
+    currentMemberId &&
+    selectedTeam.leader_member_id === currentMemberId &&
+    (!selectedTeam.status || selectedTeam.status === 'active')
+  );
+  const canManageSelectedTeam = isAdmin || isCurrentTeamLeader;
+
+  // 4. Carrega membros ativos da igreja para seleção em modais (somente para admin ou líder ativo da equipe)
   const loadAvailableMembers = useCallback(async () => {
     if (!supabase || !churchId) return;
+    if (!isAdmin && !isCurrentTeamLeader) {
+      setAvailableMembers([]);
+      return;
+    }
     try {
       let items = [];
       if (isAdmin) {
@@ -267,7 +285,7 @@ export default function TeamsPage({ onBack }) {
           items = data[0].items;
         }
       }
-      if (items.length === 0) {
+      if (items.length === 0 && (isAdmin || isCurrentTeamLeader)) {
         const { data: teamData, error: teamErr } = await supabase.rpc('list_church_members_for_team', {
           p_church_id: churchId,
         });
@@ -285,13 +303,13 @@ export default function TeamsPage({ onBack }) {
     } catch {
       // Falha silenciosa de enriquecimento
     }
-  }, [churchId, isAdmin]);
+  }, [churchId, isAdmin, isCurrentTeamLeader]);
 
   useEffect(() => {
-    if (isCreateModalOpen || isTransferModalOpen || selectedTeamId) {
+    if ((isAdmin && (isCreateModalOpen || isTransferModalOpen)) || (selectedTeamId && canManageSelectedTeam)) {
       loadAvailableMembers();
     }
-  }, [isCreateModalOpen, isTransferModalOpen, selectedTeamId, loadAvailableMembers]);
+  }, [isAdmin, isCreateModalOpen, isTransferModalOpen, selectedTeamId, canManageSelectedTeam, loadAvailableMembers]);
 
   // 5. Reconciliação do Comando Retido (B2-05)
   const handleReconcile = async () => {
@@ -689,14 +707,6 @@ export default function TeamsPage({ onBack }) {
       }
     }
   };
-
-  const selectedTeam = teams.find((t) => (t.id ?? t.team_id) === selectedTeamId);
-
-  // Gestão de funções e integrantes: admin da igreja ou líder da equipe selecionada.
-  // A autorização real é feita no servidor (RPC); aqui só evitamos mostrar ações negadas.
-  const currentMemberId = liveChurchAccess?.member_id ?? churchAccess?.member_id;
-  const isCurrentTeamLeader = Boolean(selectedTeam && currentMemberId && selectedTeam.leader_member_id === currentMemberId);
-  const canManageSelectedTeam = isAdmin || isCurrentTeamLeader;
 
   return (
     <div className="teams-page-container" style={{ padding: '16px', maxWidth: '1000px', margin: '0 auto' }}>
