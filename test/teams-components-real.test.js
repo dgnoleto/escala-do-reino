@@ -961,6 +961,193 @@ describe('3. Seleção de Funções Técnicas e Vínculo Automático de Aptidõe
       'Líder ativo da equipe DEVE chamar list_church_members_for_team ao abrir a própria equipe'
     );
   });
+
+  it('3.5 Issue #139: Aptidões, seleção e tooltips aparecem apenas para administrador ou líder ativo da equipe; integrantes seguem visíveis para todos', async (t) => {
+    const sharedTeams = [
+      { id: 'team-louvor', name: 'Louvor', leader_member_id: 'member-lider', status: 'active', member_count: 2 },
+      { id: 'team-liturgia', name: 'Liturgia', leader_member_id: 'member-outro', status: 'active', member_count: 1 },
+    ];
+    const sharedRpcHandler = async (name, args) => {
+      if (name === 'list_church_team_roles') {
+        return { data: [{ roles: [{ id: 'role-vocal', name: 'Vocal Solo' }] }], error: null };
+      }
+      if (name === 'list_team_members') {
+        if (args?.p_team_id === 'team-liturgia') {
+          return { data: [{ members: [{ id: 'member-outro', member_id: 'member-outro', display_name: 'Integrante Liturgia' }] }], error: null };
+        }
+        return {
+          data: [{
+            members: [
+              { id: 'member-lider', member_id: 'member-lider', display_name: 'Líder Louvor' },
+              { id: 'member-comum', member_id: 'member-comum', display_name: 'Membro Comum' },
+            ],
+          }],
+          error: null,
+        };
+      }
+      if (name === 'list_member_qualifications') {
+        return { data: [{ qualifications: [] }], error: null };
+      }
+      if (name === 'list_church_members_for_team') {
+        return { data: [{ members: [{ member_id: 'member-comum', display_name: 'Membro Comum' }] }], error: null };
+      }
+      if (name === 'list_church_members_admin') {
+        return { data: [{ items: [{ member_id: 'member-comum', display_name: 'Membro Comum' }] }], error: null };
+      }
+    };
+
+    // (a) Membro comum: vê integrantes e funções, mas NÃO vê Aptidões, seleção nem tooltips
+    setupEnvironment({
+      user: { id: 'common-user-139', email: 'comum139@example.com' },
+      churchAccess: {
+        church_id: 'church-1',
+        church_name: 'Igreja Central',
+        member_id: 'member-comum',
+        is_admin: false,
+        status: 'active',
+      },
+      teams: sharedTeams,
+      rpcHandler: sharedRpcHandler,
+    });
+
+    const commonRenderer = await mount(React.createElement(AuthProvider, null, React.createElement(TeamsPage)));
+    t.after(() => act(() => commonRenderer.unmount()));
+
+    await act(async () => {
+      await new Promise((r) => setTimeout(r, 60));
+    });
+
+    const commonLouvor = commonRenderer.root.findAll((n) => n.props?.className === 'card' && visibleText(n).includes('Louvor'))[0];
+    await act(async () => {
+      commonLouvor.props.onClick();
+      await new Promise((r) => setTimeout(r, 60));
+    });
+
+    const commonText = visibleText(commonRenderer.root);
+    assert.match(commonText, /Líder Louvor/, 'Lista de integrantes deve continuar visível para membro comum');
+    assert.match(commonText, /Membro Comum/, 'Lista de integrantes deve continuar visível para membro comum');
+    assert.match(commonText, /Vocal Solo/, 'Funções técnicas em modo leitura continuam visíveis');
+    assert.doesNotMatch(commonText, /Nenhuma selecionada/, 'Membro comum não deve ver texto de seleção de função');
+    assert.equal(
+      commonRenderer.root.findAll((n) => n.type === 'button' && visibleText(n).includes('Aptidões')).length,
+      0,
+      'Membro comum não deve ver botão Aptidões'
+    );
+    assert.equal(
+      commonRenderer.root.findAll((n) => n.type === 'button' && visibleText(n).includes('Vocal Solo')).length,
+      0,
+      'Membro comum não deve ver chip selecionável (button) de função técnica'
+    );
+    assert.equal(
+      commonRenderer.root.findAll((n) => typeof n.props?.title === 'string' && (n.props.title.includes('aptidões') || n.props.title.includes('selecionar'))).length,
+      0,
+      'Membro comum não deve ver tooltips de aptidões ou seleção'
+    );
+
+    // (b) Líder ativo de Louvor: NÃO vê em Liturgia (outra equipe), MAS VÊ em Louvor (própria equipe)
+    setupEnvironment({
+      user: { id: 'leader-user-139', email: 'lider139@example.com' },
+      churchAccess: {
+        church_id: 'church-1',
+        church_name: 'Igreja Central',
+        member_id: 'member-lider',
+        is_admin: false,
+        status: 'active',
+      },
+      teams: sharedTeams,
+      rpcHandler: sharedRpcHandler,
+    });
+
+    const leaderRenderer = await mount(React.createElement(AuthProvider, null, React.createElement(TeamsPage)));
+    t.after(() => act(() => leaderRenderer.unmount()));
+
+    await act(async () => {
+      await new Promise((r) => setTimeout(r, 60));
+    });
+
+    // Abre Liturgia (não é líder)
+    const leaderLiturgia = leaderRenderer.root.findAll((n) => n.props?.className === 'card' && visibleText(n).includes('Liturgia'))[0];
+    await act(async () => {
+      leaderLiturgia.props.onClick();
+      await new Promise((r) => setTimeout(r, 60));
+    });
+
+    const leaderOtherText = visibleText(leaderRenderer.root);
+    assert.match(leaderOtherText, /Integrante Liturgia/, 'Lista de integrantes de outra equipe continua visível');
+    assert.doesNotMatch(leaderOtherText, /Nenhuma selecionada/, 'Líder de outra equipe não deve ver seleção em Liturgia');
+    assert.equal(
+      leaderRenderer.root.findAll((n) => n.type === 'button' && visibleText(n).includes('Aptidões')).length,
+      0,
+      'Líder de outra equipe não deve ver botão Aptidões em Liturgia'
+    );
+    assert.equal(
+      leaderRenderer.root.findAll((n) => typeof n.props?.title === 'string' && (n.props.title.includes('aptidões') || n.props.title.includes('selecionar'))).length,
+      0,
+      'Líder de outra equipe não deve ver tooltips de aptidões ou seleção em Liturgia'
+    );
+
+    // Abre Louvor (é líder ativo)
+    const leaderLouvor = leaderRenderer.root.findAll((n) => n.props?.className === 'card' && visibleText(n).includes('Louvor'))[0];
+    await act(async () => {
+      leaderLouvor.props.onClick();
+      await new Promise((r) => setTimeout(r, 60));
+    });
+
+    const leaderOwnText = visibleText(leaderRenderer.root);
+    assert.match(leaderOwnText, /Nenhuma selecionada/, 'Líder ativo da própria equipe deve ver seleção');
+    const leaderAptBtns = leaderRenderer.root.findAll((n) => n.type === 'button' && visibleText(n).includes('Aptidões'));
+    assert.ok(leaderAptBtns.length >= 1, 'Líder ativo da própria equipe deve ver botão Aptidões');
+    assert.equal(leaderAptBtns[0].props.title, 'Gerenciar aptidões técnicas');
+    const leaderRoleBtn = leaderRenderer.root.findAll((n) => n.type === 'button' && visibleText(n).includes('Vocal Solo'))[0];
+    assert.ok(leaderRoleBtn, 'Líder ativo da própria equipe deve ver botão de seleção de função');
+    assert.equal(leaderRoleBtn.props.title, 'Clique para selecionar para o próximo vínculo.');
+
+    // Abre modal de aptidões como líder ativo da equipe
+    await act(async () => {
+      leaderAptBtns[0].props.onClick();
+      await new Promise((r) => setTimeout(r, 60));
+    });
+    assert.match(visibleText(leaderRenderer.root), /Habilitação e homologação de funções técnicas/, 'Modal de aptidões deve abrir para líder ativo da equipe');
+
+    // (c) Administrador: vê Aptidões, seleção, tooltips e modal
+    setupEnvironment({
+      user: { id: 'admin-user-139', email: 'admin139@example.com' },
+      churchAccess: {
+        church_id: 'church-1',
+        church_name: 'Igreja Central',
+        member_id: 'member-admin',
+        is_admin: true,
+        status: 'active',
+      },
+      teams: sharedTeams,
+      rpcHandler: sharedRpcHandler,
+    });
+
+    const adminRenderer = await mount(React.createElement(AuthProvider, null, React.createElement(TeamsPage)));
+    t.after(() => act(() => adminRenderer.unmount()));
+
+    await act(async () => {
+      await new Promise((r) => setTimeout(r, 60));
+    });
+
+    const adminLiturgia = adminRenderer.root.findAll((n) => n.props?.className === 'card' && visibleText(n).includes('Liturgia'))[0];
+    await act(async () => {
+      adminLiturgia.props.onClick();
+      await new Promise((r) => setTimeout(r, 60));
+    });
+
+    assert.match(visibleText(adminRenderer.root), /Nenhuma selecionada/, 'Administrador deve ver seleção');
+    const adminAptBtns = adminRenderer.root.findAll((n) => n.type === 'button' && visibleText(n).includes('Aptidões'));
+    assert.equal(adminAptBtns.length, 1, 'Administrador deve ver botão Aptidões');
+    const adminRoleBtn = adminRenderer.root.findAll((n) => n.type === 'button' && visibleText(n).includes('Vocal Solo'))[0];
+    assert.ok(adminRoleBtn, 'Administrador deve ver botão selecionável de função técnica');
+
+    await act(async () => {
+      adminAptBtns[0].props.onClick();
+      await new Promise((r) => setTimeout(r, 60));
+    });
+    assert.match(visibleText(adminRenderer.root), /Habilitação e homologação de funções técnicas/, 'Modal de aptidões deve abrir para administrador');
+  });
 });
 
 

@@ -109,6 +109,7 @@ export default function TeamsPage({ onBack }) {
     setAvailableMembers([]);
     setSelectedRoleIds([]);
     setMemberQualsMap({});
+    setSelectedMemberForQuals(null);
     setErrorMsg(null);
     setSuccessMsg(null);
     setHasLoadedSuccessfully(false);
@@ -237,20 +238,11 @@ export default function TeamsPage({ onBack }) {
   useEffect(() => {
     setSelectedRoleIds([]);
     setMemberQualsMap({});
+    setSelectedMemberForQuals(null);
     if (selectedTeamId) {
       loadTeamDetails(selectedTeamId);
     }
   }, [selectedTeamId, loadTeamDetails]);
-
-  // Alterna seleção manual de função técnica (permite selecionar mais de uma com clique)
-  const toggleRoleSelection = (roleId) => {
-    setSelectedRoleIds((prev) => {
-      if (prev.includes(roleId)) {
-        return prev.filter((id) => id !== roleId);
-      }
-      return [...prev, roleId];
-    });
-  };
 
   const selectedTeam = teams.find((t) => (t.id ?? t.team_id) === selectedTeamId);
 
@@ -264,6 +256,17 @@ export default function TeamsPage({ onBack }) {
     (!selectedTeam.status || selectedTeam.status === 'active')
   );
   const canManageSelectedTeam = isAdmin || isCurrentTeamLeader;
+
+  // Alterna seleção manual de função técnica (somente para quem pode gerenciar a equipe)
+  const toggleRoleSelection = (roleId) => {
+    if (!canManageSelectedTeam) return;
+    setSelectedRoleIds((prev) => {
+      if (prev.includes(roleId)) {
+        return prev.filter((id) => id !== roleId);
+      }
+      return [...prev, roleId];
+    });
+  };
 
   // 4. Carrega membros ativos da igreja para seleção em modais (somente para admin ou líder ativo da equipe)
   const loadAvailableMembers = useCallback(async () => {
@@ -418,6 +421,7 @@ export default function TeamsPage({ onBack }) {
 
   // 7. Gestão de Aptidões do Integrante (B2-02)
   const handleOpenQuals = async (member) => {
+    if (!canManageSelectedTeam) return;
     setSelectedMemberForQuals(member);
     setLoadingQuals(true);
     try {
@@ -434,7 +438,7 @@ export default function TeamsPage({ onBack }) {
   };
 
   const handleGrantQual = async (roleId) => {
-    if (!selectedMemberForQuals || !selectedTeamId || isSubmitting) return;
+    if (!canManageSelectedTeam || !selectedMemberForQuals || !selectedTeamId || isSubmitting) return;
     const targetMemberId = selectedMemberForQuals.member_id || selectedMemberForQuals.id;
     setIsSubmitting(true);
     try {
@@ -468,7 +472,7 @@ export default function TeamsPage({ onBack }) {
   };
 
   const handleRevokeQual = async (roleId) => {
-    if (!selectedMemberForQuals || !selectedTeamId || isSubmitting) return;
+    if (!canManageSelectedTeam || !selectedMemberForQuals || !selectedTeamId || isSubmitting) return;
     const targetMemberId = selectedMemberForQuals.member_id || selectedMemberForQuals.id;
     setIsSubmitting(true);
     try {
@@ -925,11 +929,13 @@ export default function TeamsPage({ onBack }) {
                   <div style={{ marginBottom: '18px' }}>
                     <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '8px' }}>
                       <strong style={{ fontSize: '0.9rem' }}>Funções Técnicas ({teamRoles.length})</strong>
-                      <span style={{ fontSize: '0.74rem', color: 'var(--text-secondary)' }}>
-                        {selectedRoleIds.length === 0
-                          ? 'Nenhuma selecionada'
-                          : `${selectedRoleIds.length} selecionada(s) para vincular`}
-                      </span>
+                      {canManageSelectedTeam && (
+                        <span style={{ fontSize: '0.74rem', color: 'var(--text-secondary)' }}>
+                          {selectedRoleIds.length === 0
+                            ? 'Nenhuma selecionada'
+                            : `${selectedRoleIds.length} selecionada(s) para vincular`}
+                        </span>
+                      )}
                     </div>
 
                     {teamRoles.length === 0 ? (
@@ -938,6 +944,27 @@ export default function TeamsPage({ onBack }) {
                       <div style={{ display: 'flex', flexWrap: 'wrap', gap: '6px', marginBottom: '10px' }}>
                         {teamRoles.map((r) => {
                           const roleKey = r.id ?? r.team_role_id ?? r.role_id;
+                          if (!canManageSelectedTeam) {
+                            return (
+                              <span
+                                key={roleKey}
+                                style={{
+                                  display: 'inline-flex',
+                                  alignItems: 'center',
+                                  gap: '6px',
+                                  fontSize: '0.78rem',
+                                  padding: '4px 10px',
+                                  borderRadius: '999px',
+                                  border: '1px solid var(--border-subtle)',
+                                  background: 'transparent',
+                                  color: 'var(--text-primary)',
+                                  fontWeight: 500,
+                                }}
+                              >
+                                {r.name}
+                              </span>
+                            );
+                          }
                           const isSelected = selectedRoleIds.includes(roleKey);
                           return (
                             <button
@@ -1043,27 +1070,29 @@ export default function TeamsPage({ onBack }) {
                                 </div>
                               </div>
 
-                              <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
-                                <button
-                                  type="button"
-                                  onClick={() => handleOpenQuals(m)}
-                                  className="btn btn-secondary"
-                                  style={{ fontSize: '0.72rem', padding: '3px 8px', display: 'inline-flex', alignItems: 'center', gap: '4px' }}
-                                  title="Gerenciar aptidões técnicas"
-                                >
-                                  <Award size={13} /> Aptidões
-                                </button>
-                                {canManageSelectedTeam && !isLeader && (
+                              {canManageSelectedTeam && (
+                                <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
                                   <button
                                     type="button"
-                                    onClick={() => handleRemoveMember(memberTargetId)}
-                                    style={{ background: 'transparent', border: 'none', color: '#ef4444', cursor: 'pointer', padding: '4px' }}
-                                    title="Remover da equipe"
+                                    onClick={() => handleOpenQuals(m)}
+                                    className="btn btn-secondary"
+                                    style={{ fontSize: '0.72rem', padding: '3px 8px', display: 'inline-flex', alignItems: 'center', gap: '4px' }}
+                                    title="Gerenciar aptidões técnicas"
                                   >
-                                    <Trash2 size={14} />
+                                    <Award size={13} /> Aptidões
                                   </button>
-                                )}
-                              </div>
+                                  {!isLeader && (
+                                    <button
+                                      type="button"
+                                      onClick={() => handleRemoveMember(memberTargetId)}
+                                      style={{ background: 'transparent', border: 'none', color: '#ef4444', cursor: 'pointer', padding: '4px' }}
+                                      title="Remover da equipe"
+                                    >
+                                      <Trash2 size={14} />
+                                    </button>
+                                  )}
+                                </div>
+                              )}
                             </div>
                           );
                         })}
@@ -1246,7 +1275,7 @@ export default function TeamsPage({ onBack }) {
       )}
 
       {/* Modal: Gestão de Aptidões Técnicas (B2-02) */}
-      {selectedMemberForQuals && (
+      {canManageSelectedTeam && selectedMemberForQuals && (
         <div className="modal-backdrop" style={{ position: 'fixed', inset: 0, background: 'rgba(0,0,0,0.5)', display: 'flex', alignItems: 'center', justifyContent: 'center', zIndex: 1000 }}>
           <div className="card" style={{ width: '90%', maxWidth: '500px', padding: '20px' }}>
             <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '12px' }}>
