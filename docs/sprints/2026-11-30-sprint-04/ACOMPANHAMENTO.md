@@ -65,15 +65,15 @@ Itens que já estavam fechados antes da planning e por isso não entram: #89 e #
 
 ### 2.5 Itens incluídos em 10/12/2026
 
-Decisão do responsável em 10/12/2026: incluir na Sprint 4 os cinco defeitos confirmados no teste (D1 a D5 do registro de 09/12), com labels aplicadas e status pronto para iniciar. O defeito D6 é a issue #138, já existente, e não está incluído nesta decisão.
+Decisão do responsável em 10/12/2026: incluir na Sprint 4 os cinco defeitos confirmados no teste (D1 a D5 do registro de 09/12), com labels aplicadas e status pronto para iniciar. Em 11/12/2026, o responsável definiu que cadastros iniciais são a configuração padrão do sistema e os templates pré-definidos; criação e edição de culto são etapas seguintes. Com isso, #140 e #143 saem da Sprint 4. Os itens #139, #141 e #142 permanecem. O defeito D6 é a issue #138, já existente, e ainda aguarda decisão do responsável sobre entrar na Sprint 4.
 
 | Issue | Defeito | Decisão do PO/PM | Sprint/Status pretendidos |
 |---|---|---|---|
 | [#139](https://github.com/dgnoleto/escala-do-reino/issues/139) | D1: aptidões, seleção e tooltips visíveis para não-líder | Incluída por decisão de 10/12/2026 | Sprint 4 · Pronto para iniciar |
-| [#140](https://github.com/dgnoleto/escala-do-reino/issues/140) | D2: "Nova Edição de Culto" visível para não-administrador | Incluída por decisão de 10/12/2026 | Sprint 4 · Pronto para iniciar |
+| [#140](https://github.com/dgnoleto/escala-do-reino/issues/140) | D2: "Nova Edição de Culto" visível para não-administrador | Retirada da Sprint 4 em 11/12/2026: criação de evento é etapa seguinte aos cadastros iniciais | Sprint 5 (a confirmar no planejamento) |
 | [#141](https://github.com/dgnoleto/escala-do-reino/issues/141) | D3: texto do rodapé para quem não tem acesso ao planejamento | Incluída por decisão de 10/12/2026 | Sprint 4 · Pronto para iniciar |
 | [#142](https://github.com/dgnoleto/escala-do-reino/issues/142) | D4: 403 no console para membro comum | Incluída por decisão de 10/12/2026 | Sprint 4 · Pronto para iniciar |
-| [#143](https://github.com/dgnoleto/escala-do-reino/issues/143) | D5: cronograma macro ausente para membro comum | Incluída por decisão de 10/12/2026 | Sprint 4 · Pronto para iniciar |
+| [#143](https://github.com/dgnoleto/escala-do-reino/issues/143) | D5: cronograma macro ausente para membro comum | Retirada da Sprint 4 em 11/12/2026: trata do planejamento de culto, etapa seguinte aos cadastros iniciais | Sprint 5 (a confirmar no planejamento) |
 
 **Atenção à capacidade:** a planning de 29/11 dimensionou seis itens para 14 dias, com 1 a 1,5 hora por dia. Os cinco itens novos não foram estimados e a sprint termina por volta de 13/12/2026. A inclusão não reavalia a capacidade; o responsável deve confirmar se a sprint absorve esses itens ou se alguns devem ir para a próxima.
 
