@@ -607,7 +607,7 @@ export default function ChurchHomePage() {
           <span>
             {isAdmin
               ? 'Planejamento de cultos e administração integrados à sua jornada. Acesse as seções acima.'
-              : 'Seu acesso foi confirmado. Acompanhe as escalas e o planejamento de cultos acima.'}
+              : 'Seu acesso foi confirmado. Acesse as seções disponíveis acima.'}
           </span>
         </div>
 

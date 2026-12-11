@@ -861,6 +861,106 @@ describe('3. Seleção de Funções Técnicas e Vínculo Automático de Aptidõe
     assert.match(text, /Líder da equipe selecionado com sucesso!/i);
     assert.match(text, /Transferir Liderança/i, 'Agora deve exibir "Transferir Liderança" pois a equipe já tem líder');
   });
+
+  it('3.4 Issue #142: membro comum ao abrir equipe NÃO chama list_church_members_for_team; líder ativo chama apenas na equipe que lidera', async (t) => {
+    const commonRpcCalls = [];
+    setupEnvironment({
+      user: { id: 'common-user-id', email: 'comum@example.com' },
+      churchAccess: {
+        church_id: 'church-1',
+        church_name: 'Igreja Central',
+        member_id: 'member-comum',
+        is_admin: false,
+        status: 'active',
+      },
+      teams: [
+        { id: 'team-louvor', name: 'Louvor', leader_member_id: 'member-lider', status: 'active', member_count: 2 },
+      ],
+      rpcHandler: async (name, args) => {
+        commonRpcCalls.push({ name, args });
+        if (name === 'list_church_members_for_team') {
+          return { data: null, error: { code: '42501', message: 'Apenas administradores ou líderes de equipe ativos podem consultar esta listagem.' } };
+        }
+      },
+    });
+
+    const commonRenderer = await mount(React.createElement(AuthProvider, null, React.createElement(TeamsPage)));
+    t.after(() => act(() => commonRenderer.unmount()));
+
+    await act(async () => {
+      await new Promise((r) => setTimeout(r, 60));
+    });
+
+    const commonCard = commonRenderer.root.findAll((node) => node.props?.className === 'card' && visibleText(node).includes('Louvor'))[0];
+    assert.ok(commonCard, 'Card da equipe Louvor deve existir para membro comum');
+    await act(async () => {
+      commonCard.props.onClick();
+      await new Promise((r) => setTimeout(r, 60));
+    });
+
+    assert.equal(
+      commonRpcCalls.filter((c) => c.name === 'list_church_members_for_team').length,
+      0,
+      'Membro comum NÃO deve chamar list_church_members_for_team ao abrir equipe'
+    );
+
+    // Agora valida líder ativo: não chama na outra equipe e chama na própria equipe
+    const leaderRpcCalls = [];
+    setupEnvironment({
+      user: { id: 'leader-user-id', email: 'lider@example.com' },
+      churchAccess: {
+        church_id: 'church-1',
+        church_name: 'Igreja Central',
+        member_id: 'member-lider',
+        is_admin: false,
+        status: 'active',
+      },
+      teams: [
+        { id: 'team-louvor', name: 'Louvor', leader_member_id: 'member-lider', status: 'active', member_count: 2 },
+        { id: 'team-midia', name: 'Mídia', leader_member_id: 'member-outro', status: 'active', member_count: 1 },
+      ],
+      rpcHandler: async (name, args) => {
+        leaderRpcCalls.push({ name, args });
+        if (name === 'list_church_members_for_team') {
+          return {
+            data: [{ members: [{ member_id: 'member-comum', display_name: 'Membro Comum' }] }],
+            error: null,
+          };
+        }
+      },
+    });
+
+    const leaderRenderer = await mount(React.createElement(AuthProvider, null, React.createElement(TeamsPage)));
+    t.after(() => act(() => leaderRenderer.unmount()));
+
+    await act(async () => {
+      await new Promise((r) => setTimeout(r, 60));
+    });
+
+    const midiaCard = leaderRenderer.root.findAll((node) => node.props?.className === 'card' && visibleText(node).includes('Mídia'))[0];
+    await act(async () => {
+      midiaCard.props.onClick();
+      await new Promise((r) => setTimeout(r, 60));
+    });
+
+    assert.equal(
+      leaderRpcCalls.filter((c) => c.name === 'list_church_members_for_team').length,
+      0,
+      'Líder de outra equipe NÃO deve chamar list_church_members_for_team ao abrir equipe que não lidera'
+    );
+
+    const louvorCard = leaderRenderer.root.findAll((node) => node.props?.className === 'card' && visibleText(node).includes('Louvor'))[0];
+    await act(async () => {
+      louvorCard.props.onClick();
+      await new Promise((r) => setTimeout(r, 60));
+    });
+
+    assert.equal(
+      leaderRpcCalls.filter((c) => c.name === 'list_church_members_for_team').length,
+      1,
+      'Líder ativo da equipe DEVE chamar list_church_members_for_team ao abrir a própria equipe'
+    );
+  });
 });
 
 

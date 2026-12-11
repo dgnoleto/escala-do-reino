@@ -45,6 +45,8 @@ function getNodeText(node) {
   return '';
 }
 
+const LEADER_MEMBER_ID = 'm-leader';
+
 function makeClient(rpcHandler) {
   return {
     rpc: async (fn, params) => {
@@ -59,7 +61,12 @@ function makeClient(rpcHandler) {
         return { data: [{ id: 't1', name: 'Culto', active: true }], error: null };
       }
       if (fn === 'list_church_teams') {
-        return { data: [{ teams: [] }], error: null };
+        return {
+          data: [{
+            teams: [{ id: 'team-1', name: 'Louvor', leader_member_id: LEADER_MEMBER_ID, status: 'active' }],
+          }],
+          error: null,
+        };
       }
       return { data: [], error: null };
     },
@@ -147,7 +154,7 @@ describe('Issue #88 — Carga de Nomes de Membros para Não-Admin e Visibilidade
     }
 
     const authVal = {
-      churchAccess: { church_id: CHURCH_ID, is_admin: false },
+      churchAccess: { church_id: CHURCH_ID, is_admin: false, member_id: LEADER_MEMBER_ID, display_name: 'Líder' },
     };
 
     let tree;
@@ -191,7 +198,7 @@ describe('Issue #88 — Carga de Nomes de Membros para Não-Admin e Visibilidade
     }
 
     const authVal = {
-      churchAccess: { church_id: CHURCH_ID, is_admin: false },
+      churchAccess: { church_id: CHURCH_ID, is_admin: false, member_id: LEADER_MEMBER_ID, display_name: 'Líder' },
     };
 
     let tree;
@@ -308,7 +315,7 @@ describe('Issue #88 — Carga de Nomes de Membros para Não-Admin e Visibilidade
     }
 
     const authVal = {
-      churchAccess: { church_id: CHURCH_ID, is_admin: false },
+      churchAccess: { church_id: CHURCH_ID, is_admin: false, member_id: LEADER_MEMBER_ID, display_name: 'Líder' },
     };
 
     let tree;
@@ -345,7 +352,7 @@ describe('Issue #88 — Carga de Nomes de Membros para Não-Admin e Visibilidade
     }
 
     const authVal = {
-      churchAccess: { church_id: CHURCH_ID, is_admin: false },
+      churchAccess: { church_id: CHURCH_ID, is_admin: false, member_id: LEADER_MEMBER_ID, display_name: 'Líder' },
     };
 
     await act(async () => {
@@ -409,6 +416,45 @@ describe('Issue #88 — Carga de Nomes de Membros para Não-Admin e Visibilidade
     const opt = tree.root.find(n => n.type === 'option' && n.props?.value === RESP_MEMBER_ID);
     assert.ok(opt, 'Deveria encontrar a option do membro');
     assert.equal(getNodeText(opt), 'Irmão Barnabé');
+  });
+
+  test('(ix) issue #142: membro comum (não-admin e não-líder ativo) NÃO chama list_church_members_for_team nem list_church_members', async () => {
+    const calledRpcs = [];
+    const mockClient = makeClient((fn, params) => {
+      calledRpcs.push({ fn, params });
+      return undefined;
+    });
+
+    let appCtx = null;
+    function Consumer() {
+      appCtx = useApp();
+      return null;
+    }
+
+    const authVal = {
+      churchAccess: { church_id: CHURCH_ID, is_admin: false, member_id: 'm-comum', display_name: 'Membro Comum' },
+    };
+
+    let tree;
+    await act(async () => {
+      tree = TestRenderer.create(
+        React.createElement(AuthContext.Provider, { value: authVal },
+          React.createElement(AppProvider, { churchId: CHURCH_ID, supabaseClient: mockClient, allowMemoryFallback: false },
+            React.createElement(Consumer),
+            React.createElement(PlanningView)
+          )
+        )
+      );
+    });
+
+    assert.ok(calledRpcs.some(c => c.fn === 'list_church_teams'), 'Deve consultar list_church_teams para verificar liderança');
+    assert.ok(!calledRpcs.some(c => c.fn === 'list_church_members_for_team'), 'Membro comum NÃO deve chamar list_church_members_for_team');
+    assert.ok(!calledRpcs.some(c => c.fn === 'list_church_members'), 'Membro comum NÃO deve chamar list_church_members');
+    assert.equal(appCtx.membersLoadStatus, 'loaded');
+    assert.throws(
+      () => tree.root.findByProps({ id: 'notice-members-load-failed' }),
+      /No instances found with props/
+    );
   });
 
 });

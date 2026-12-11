@@ -191,3 +191,18 @@ test('CA05: Permissões preservadas — membro básico vê Acessar Equipes padro
     await unmount();
   }
 });
+
+test('Issue #141: rodapé da tela inicial não exibe frase de planejamento para quem não tem perfil de planejamento', async () => {
+  try {
+    setup({ admin: false });
+    await mount();
+
+    const notice = renderer.root.findByProps({ className: 'church-home-notice' });
+    const span = notice.findByType('span');
+    const text = Array.isArray(span.props.children) ? span.props.children.join('') : String(span.props.children);
+    assert.ok(!text.includes('Acompanhe as escalas e o planejamento de cultos'), 'Não-admin não deve ver a frase de planejamento');
+    assert.equal(text, 'Seu acesso foi confirmado. Acesse as seções disponíveis acima.');
+  } finally {
+    await unmount();
+  }
+});
