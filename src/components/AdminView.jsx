@@ -31,6 +31,10 @@ import {
   canDeleteServiceTemplate,
   hasTemplateChangedRemotely
 } from '../utils/serviceTemplateService';
+import {
+  filterSelectableLiturgyLeaders,
+  getEligibleMembersForLiturgyLeaderList,
+} from '../utils/liturgyLeaderService';
 
 const VALID_ADMIN_TABS = ['event_types', 'templates', 'activities', 'reasons', 'invites', 'liturgy', 'members'];
 
@@ -80,6 +84,10 @@ export default function AdminView({ onBack, initialTab = 'event_types' } = {}) {
     deleteServiceTemplate,
     sendAccessInvite,
     designateLiturgyLeader,
+    churchLiturgyLeaders = [],
+    churchLiturgyLeadersLoadStatus = 'loaded',
+    addChurchLiturgyLeader,
+    removeChurchLiturgyLeader,
     event,
     events = [],
     addAuditLog,
@@ -239,6 +247,22 @@ export default function AdminView({ onBack, initialTab = 'event_types' } = {}) {
     }
   }, [targetEventForLiturgy?.id, targetEventForLiturgy?.liturgyLeaderId, liturgyTouched]);
   const [isDesignatingLeader, setIsDesignatingLeader] = useState(false);
+
+  // Lista simples de líderes de liturgia da igreja (Issue #150)
+  const [selectedMemberForLiturgyList, setSelectedMemberForLiturgyList] = useState('');
+  const [isUpdatingLiturgyList, setIsUpdatingLiturgyList] = useState(false);
+  const [liturgyListSuccess, setLiturgyListSuccess] = useState('');
+  const [liturgyListError, setLiturgyListError] = useState('');
+
+  const eligibleMembersForLiturgyList = React.useMemo(
+    () => getEligibleMembersForLiturgyLeaderList(members, churchLiturgyLeaders),
+    [members, churchLiturgyLeaders]
+  );
+
+  const selectableLiturgyLeaders = React.useMemo(
+    () => filterSelectableLiturgyLeaders(churchLiturgyLeaders, members),
+    [churchLiturgyLeaders, members]
+  );
 
   // Histórico de atividades conhecidas da igreja para integridade cadastral de motivos (Issue #26)
   const knownActivities = React.useMemo(() => {
@@ -882,6 +906,51 @@ export default function AdminView({ onBack, initialTab = 'event_types' } = {}) {
     }
   };
 
+  const handleAddChurchLiturgyLeader = async (e) => {
+    e?.preventDefault?.();
+    if (!isAdmin || isUpdatingLiturgyList || typeof addChurchLiturgyLeader !== 'function') return;
+    setLiturgyListSuccess('');
+    setLiturgyListError('');
+    if (!selectedMemberForLiturgyList) {
+      setLiturgyListError('Selecione um membro ativo da igreja para adicionar à lista de líderes de liturgia.');
+      return;
+    }
+    setIsUpdatingLiturgyList(true);
+    try {
+      const memberName = members.find(m => m.id === selectedMemberForLiturgyList)?.name || 'Membro';
+      const res = await addChurchLiturgyLeader(selectedMemberForLiturgyList);
+      if (res && res.success) {
+        setLiturgyListSuccess(`${memberName} adicionado(a) à lista de líderes de liturgia da igreja.`);
+        setSelectedMemberForLiturgyList('');
+      } else {
+        setLiturgyListError(res?.error || 'Não foi possível adicionar o membro à lista de líderes de liturgia.');
+      }
+    } catch (err) {
+      setLiturgyListError(err?.message || 'Erro ao adicionar membro à lista de líderes de liturgia.');
+    } finally {
+      setIsUpdatingLiturgyList(false);
+    }
+  };
+
+  const handleRemoveChurchLiturgyLeader = async (memberId, memberName) => {
+    if (!isAdmin || isUpdatingLiturgyList || typeof removeChurchLiturgyLeader !== 'function') return;
+    setLiturgyListSuccess('');
+    setLiturgyListError('');
+    setIsUpdatingLiturgyList(true);
+    try {
+      const res = await removeChurchLiturgyLeader(memberId);
+      if (res && res.success) {
+        setLiturgyListSuccess(`${memberName || 'Membro'} removido(a) da lista de líderes de liturgia da igreja.`);
+      } else {
+        setLiturgyListError(res?.error || 'Não foi possível remover o membro da lista de líderes de liturgia.');
+      }
+    } catch (err) {
+      setLiturgyListError(err?.message || 'Erro ao remover membro da lista de líderes de liturgia.');
+    } finally {
+      setIsUpdatingLiturgyList(false);
+    }
+  };
+
   const isControlsDisabled = !isOnline || isDataStale;
   const isTemplateControlsDisabled = isControlsDisabled || isTemplatesStale;
   const isTypeControlsDisabled = isControlsDisabled || isEventTypesStale;
@@ -1046,7 +1115,7 @@ export default function AdminView({ onBack, initialTab = 'event_types' } = {}) {
           onClick={() => setActiveAdminTab('liturgy')}
           id="tab-admin-liturgy"
         >
-          <Shield size={16} /> Designação da Liturgia por Evento (PRD 3.2)
+          <Shield size={16} /> Líderes da Liturgia (PRD 3.2 / #150)
         </button>
 
         <button
@@ -1144,22 +1213,136 @@ export default function AdminView({ onBack, initialTab = 'event_types' } = {}) {
         </div>
       )}
 
-      {/* ABA 2: DESIGNAÇÃO DA LIDERANÇA DA LITURGIA (PRD 3.2, Cenário M05 & Issue #28 CA03) */}
+      {/* ABA 2: LISTA DE LÍDERES DE LITURGIA E DESIGNAÇÃO POR EVENTO (PRD 3.2 & Issue #150) */}
       {activeAdminTab === 'liturgy' && (
         <div
           role="tabpanel"
           id="panel-admin-liturgy"
           aria-labelledby="tab-admin-liturgy"
           tabIndex={0}
-          className="card"
+          style={{ display: 'flex', flexDirection: 'column', gap: '1.25rem' }}
         >
+          {/* SEÇÃO 1: LISTA SIMPLES DE LÍDERES DE LITURGIA DA IGREJA (Issue #150) */}
+          <div className="card" id="card-church-liturgy-leaders">
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '0.5rem', marginBottom: '0.5rem' }}>
+              <h2 className="tab-sec-title" style={{ margin: 0 }}>
+                <Shield size={18} color="var(--primary)" /> Lista de Líderes de Liturgia da Igreja
+              </h2>
+              <span className="badge badge-primary" id="badge-church-liturgy-leaders-count">
+                {selectableLiturgyLeaders.length} {selectableLiturgyLeaders.length === 1 ? 'líder cadastrado' : 'líderes cadastrados'}
+              </span>
+            </div>
+            <p className="tab-sec-desc">
+              Lista simples de membros autorizados a criar e conduzir cultos e eventos desta igreja (sem separação por tipo de culto ou modelo).
+              <strong> Não exige que o membro seja líder de equipe.</strong> Somente o administrador pode adicionar ou remover membros desta lista, inclusive em saída voluntária.
+            </p>
+
+            {churchLiturgyLeadersLoadStatus === 'failed' && (
+              <div className="error-banner" role="alert" style={{ marginBottom: '1rem', color: '#dc2626' }}>
+                <AlertCircle size={16} /> Não foi possível carregar a lista de líderes de liturgia do servidor. Recarregue antes de alterar.
+              </div>
+            )}
+            {liturgyListSuccess && (
+              <div className="success-banner" id="banner-liturgy-list-success" style={{ marginBottom: '1rem' }}>
+                <CheckCircle2 size={16} /> {liturgyListSuccess}
+              </div>
+            )}
+            {liturgyListError && (
+              <div className="error-banner" id="banner-liturgy-list-error" role="alert" style={{ marginBottom: '1rem', color: '#dc2626' }}>
+                <AlertCircle size={16} /> {liturgyListError}
+              </div>
+            )}
+
+            <form onSubmit={handleAddChurchLiturgyLeader} className="designation-form-row" style={{ marginBottom: '1.25rem' }}>
+              <div className="form-group" style={{ flex: 1, marginBottom: 0 }}>
+                <label className="form-label" htmlFor="select-add-church-liturgy-leader">
+                  Adicionar Membro à Lista de Líderes de Liturgia:
+                </label>
+                <select
+                  id="select-add-church-liturgy-leader"
+                  className="form-select"
+                  value={selectedMemberForLiturgyList}
+                  onChange={e => setSelectedMemberForLiturgyList(e.target.value)}
+                  disabled={isControlsDisabled || isUpdatingLiturgyList || eligibleMembersForLiturgyList.length === 0}
+                >
+                  <option value="">
+                    {eligibleMembersForLiturgyList.length === 0
+                      ? '-- Todos os membros ativos já estão na lista --'
+                      : '-- Selecione um membro ativo da igreja --'}
+                  </option>
+                  {eligibleMembersForLiturgyList.map(m => (
+                    <option key={m.id} value={m.id}>
+                      {m.name}
+                    </option>
+                  ))}
+                </select>
+              </div>
+              <button
+                type="submit"
+                id="btn-add-church-liturgy-leader"
+                className="btn btn-primary"
+                disabled={isControlsDisabled || isUpdatingLiturgyList || !selectedMemberForLiturgyList}
+                style={{ marginTop: '22px' }}
+              >
+                <Plus size={15} /> {isUpdatingLiturgyList ? 'Salvando...' : 'Adicionar à Lista'}
+              </button>
+            </form>
+
+            {selectableLiturgyLeaders.length === 0 ? (
+              <div
+                id="empty-church-liturgy-leaders"
+                style={{ padding: '1rem', background: 'var(--bg-inset)', border: '1px solid var(--border-subtle)', borderRadius: '8px', color: 'var(--text-secondary)', fontSize: '0.9rem' }}
+              >
+                Nenhum membro cadastrado na lista de líderes de liturgia ainda. Adicione membros acima para liberá-los nos seletores de liderança por evento.
+              </div>
+            ) : (
+              <div id="church-liturgy-leaders-list" style={{ display: 'flex', flexDirection: 'column', gap: '0.5rem' }}>
+                {selectableLiturgyLeaders.map(leader => (
+                  <div
+                    key={leader.id}
+                    data-liturgy-leader-id={leader.id}
+                    style={{
+                      display: 'flex',
+                      alignItems: 'center',
+                      justifyContent: 'space-between',
+                      gap: '0.75rem',
+                      padding: '0.75rem 1rem',
+                      background: 'var(--bg-inset)',
+                      border: '1px solid var(--border-subtle)',
+                      borderRadius: '8px',
+                    }}
+                  >
+                    <div>
+                      <div style={{ fontWeight: 600 }}>{leader.name}</div>
+                      <div style={{ fontSize: '0.8rem', color: 'var(--text-muted)' }}>
+                        Líder de liturgia autorizado(a) na igreja
+                      </div>
+                    </div>
+                    <button
+                      type="button"
+                      id={`btn-remove-liturgy-leader-${leader.id}`}
+                      className="btn btn-secondary"
+                      onClick={() => handleRemoveChurchLiturgyLeader(leader.id, leader.name)}
+                      disabled={isControlsDisabled || isUpdatingLiturgyList}
+                      style={{ color: '#dc2626', display: 'inline-flex', alignItems: 'center', gap: '0.35rem' }}
+                    >
+                      <Trash2 size={14} /> Remover
+                    </button>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+
+          {/* SEÇÃO 2: DESIGNAÇÃO DA LIDERANÇA DA LITURGIA POR EVENTO */}
+          <div className="card">
           <h2 className="tab-sec-title">
             <Shield size={18} color="var(--primary)" /> Designação da Liderança da Liturgia por Evento
           </h2>
           <p className="tab-sec-desc">
             A liderança da liturgia é designada por edição do evento (o culto de domingo pode ter uma pessoa, o de quarta outra).
             <strong> Somente o Administrador pode designar e trocar essa liderança</strong> (PRD 3.2, Cenários M05, M40 e Issue #28 CA03).
-            Controlar uma edição de culto não concede controle sobre as demais, e ser administrador não concede condução automática.
+            O seletor abaixo exibe apenas os membros cadastrados na lista de líderes de liturgia acima (Issue #150).
           </p>
 
           {liturgySuccess && (
@@ -1204,7 +1387,7 @@ export default function AdminView({ onBack, initialTab = 'event_types' } = {}) {
                 >
                   {events.map(ev => (
                     <option key={ev.id} value={ev.id}>
-                      {ev.title} ({ev.date} às {ev.scheduledStartTime}) — Líder Atual: {members.find(m => m.id === ev.liturgyLeaderId)?.name || 'Não designado'}
+                      {ev.title} ({ev.date} às {ev.scheduledStartTime}) — Líder Atual: {members.find(m => m.id === ev.liturgyLeaderId)?.name || selectableLiturgyLeaders.find(l => l.id === ev.liturgyLeaderId)?.name || 'Não designado'}
                     </option>
                   ))}
                 </select>
@@ -1216,7 +1399,7 @@ export default function AdminView({ onBack, initialTab = 'event_types' } = {}) {
 
               <div className="designation-form-row">
                 <div className="form-group" style={{ flex: 1, marginBottom: 0 }}>
-                  <label className="form-label">Selecione o Líder da Liturgia Designado:</label>
+                  <label className="form-label">Selecione o Líder da Liturgia Designado (somente lista da igreja):</label>
                   <select
                     id="select-admin-liturgy-leader"
                     className="form-select"
@@ -1228,9 +1411,15 @@ export default function AdminView({ onBack, initialTab = 'event_types' } = {}) {
                     }}
                     disabled={isControlsDisabled}
                   >
-                    {members.map(m => (
+                    {selectableLiturgyLeaders.length === 0 && (
+                      <option value="">-- Nenhum líder de liturgia cadastrado na lista --</option>
+                    )}
+                    {selectableLiturgyLeaders.length > 0 && !selectableLiturgyLeaders.some(l => l.id === selectedLiturgyLeader) && (
+                      <option value="">-- Selecione um líder da lista --</option>
+                    )}
+                    {selectableLiturgyLeaders.map(m => (
                       <option key={m.id} value={m.id}>
-                        {m.name} — Papéis: {m.roles?.join(', ')} ({m.teams?.join(', ')})
+                        {m.name}
                       </option>
                     ))}
                   </select>
@@ -1249,6 +1438,7 @@ export default function AdminView({ onBack, initialTab = 'event_types' } = {}) {
               </div>
             </div>
           )}
+          </div>
         </div>
       )}
 

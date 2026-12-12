@@ -8,6 +8,7 @@ import {
   calculateEditionScaleConflicts,
   calculateParallelServiceWindow,
 } from '../utils/eventPlanningService';
+import { filterSelectableLiturgyLeaders } from '../utils/liturgyLeaderService';
 import {
   Sliders,
   Plus,
@@ -60,6 +61,9 @@ export default function PlanningView({ onBack } = {}) {
     remainingDurationMinutes,
     currentUser,
     isLiturgyLeader,
+    isChurchLiturgyLeader = false,
+    churchLiturgyLeaders = [],
+    churchLiturgyLeadersLoadStatus = 'loaded',
     isAdmin,
     isTeamLeader,
     members,
@@ -85,10 +89,18 @@ export default function PlanningView({ onBack } = {}) {
     teamsLoadStatus
   } = useApp();
 
-  const canCreateEvent = isAdmin || isTeamLeader;
+  // Issue #150: somente administrador ou membro ativo na lista de líderes de liturgia pode criar eventos.
+  const canCreateEvent = isAdmin || isChurchLiturgyLeader;
   const isTeamsCheckingForCreate = isRemoteConfigured && !isAdmin && (teamsLoadStatus === 'loading' || teamsLoadStatus === 'idle');
   const isTeamsUnavailableForCreate = isRemoteConfigured && !isAdmin && teamsLoadStatus === 'failed';
   const isTeamsStatusBlocking = isTeamsCheckingForCreate || isTeamsUnavailableForCreate;
+  const isLiturgyListCheckingForCreate = isRemoteConfigured && !isAdmin && (churchLiturgyLeadersLoadStatus === 'loading' || churchLiturgyLeadersLoadStatus === 'idle');
+  const isLiturgyListUnavailableForCreate = isRemoteConfigured && !isAdmin && churchLiturgyLeadersLoadStatus === 'failed';
+  const isLiturgyListBlocking = isLiturgyListCheckingForCreate || isLiturgyListUnavailableForCreate;
+  const selectableLiturgyLeaders = useMemo(
+    () => filterSelectableLiturgyLeaders(churchLiturgyLeaders, members),
+    [churchLiturgyLeaders, members]
+  );
 
   // Modal de Criação de Edição de Culto (Issue #28)
   const [createEventModalOpen, setCreateEventModalOpen] = useState(false);
@@ -524,7 +536,10 @@ export default function PlanningView({ onBack } = {}) {
     setNewEventEndDate('2026-10-25');
     setNewEventEndTime('20:45');
     setNewEventTemplateId('');
-    setNewEventLiturgyLeader(isAdmin ? (currentUser?.id || (members?.[0]?.id || '')) : '');
+    const defaultLiturgyLeaderId = isChurchLiturgyLeader
+      ? (currentUser?.id || '')
+      : (isAdmin ? (selectableLiturgyLeaders[0]?.id || '') : '');
+    setNewEventLiturgyLeader(defaultLiturgyLeaderId);
     setNewEventDurationPolicy('warn');
     setCreateEventError('');
     setCreateEventSuccess('');
@@ -588,7 +603,7 @@ export default function PlanningView({ onBack } = {}) {
         type: newEventType,
         plannedStartAt: startIso,
         plannedEndAt: endIso,
-        liturgyLeaderId: isAdmin ? (newEventLiturgyLeader || null) : null,
+        liturgyLeaderId: canCreateEvent ? (newEventLiturgyLeader || null) : null,
         durationPolicy: newEventDurationPolicy,
         activities: initialActs,
         parallelServices: initialServices
@@ -842,8 +857,8 @@ export default function PlanningView({ onBack } = {}) {
             <Info size={18} color="#2563eb" />
             <span>
               {isTeamsCheckingForCreate
-                ? 'Carregando equipes da igreja para verificar sua liderança...'
-                : 'Não foi possível carregar as equipes da igreja para verificar sua liderança.'}
+                ? 'Carregando equipes da igreja...'
+                : 'Não foi possível carregar as equipes da igreja.'}
             </span>
           </div>
           {reloadRemoteData && (
@@ -856,6 +871,40 @@ export default function PlanningView({ onBack } = {}) {
               style={{ marginTop: '0.5rem', fontSize: '0.8rem', padding: '0.35rem 0.75rem' }}
             >
               {remoteLoading ? 'Recarregando...' : 'Recarregar equipes'}
+            </button>
+          )}
+        </div>
+      )}
+
+      {isLiturgyListBlocking && (
+        <div
+          id="notice-liturgy-leaders-load-status"
+          className="card"
+          style={{
+            borderLeft: '4px solid #3b82f6',
+            background: '#eff6ff',
+            color: '#1e3a8a',
+            padding: '1rem'
+          }}
+        >
+          <div style={{ display: 'flex', alignItems: 'center', gap: '0.75rem', fontWeight: 600 }}>
+            <Info size={18} color="#2563eb" />
+            <span>
+              {isLiturgyListCheckingForCreate
+                ? 'Carregando lista de líderes de liturgia da igreja para verificar sua permissão...'
+                : 'Não foi possível carregar a lista de líderes de liturgia da igreja para verificar sua permissão.'}
+            </span>
+          </div>
+          {reloadRemoteData && (
+            <button
+              type="button"
+              id="btn-reload-liturgy-leaders-status"
+              className="btn btn-secondary"
+              onClick={reloadRemoteData}
+              disabled={remoteLoading}
+              style={{ marginTop: '0.5rem', fontSize: '0.8rem', padding: '0.35rem 0.75rem' }}
+            >
+              {remoteLoading ? 'Recarregando...' : 'Recarregar lista'}
             </button>
           )}
         </div>
@@ -920,8 +969,8 @@ export default function PlanningView({ onBack } = {}) {
           <Calendar size={48} color="var(--primary)" style={{ margin: '0 auto 1rem' }} />
           <h2 style={{ fontSize: '1.25rem', marginBottom: '0.5rem' }}>Nenhum Culto Cadastrado</h2>
           <p style={{ color: 'var(--text-secondary)', fontSize: '0.9rem', maxWidth: '500px', margin: '0 auto 1.5rem', lineHeight: 1.5 }}>
-            {isTeamsStatusBlocking
-              ? 'Aguardando o carregamento das equipes da igreja para confirmar quem pode cadastrar novas edições.'
+            {isLiturgyListBlocking
+              ? 'Aguardando o carregamento da lista de líderes de liturgia da igreja para confirmar quem pode cadastrar novas edições.'
               : canCreateEvent
                 ? 'Não existem edições de culto cadastradas para esta igreja. Clique abaixo para cadastrar a primeira edição e iniciar o planejamento litúrgico.'
                 : 'Não existem edições de culto cadastradas para esta igreja no momento. O cronograma litúrgico estará disponível assim que a liderança cadastrar o culto.'}
@@ -932,7 +981,7 @@ export default function PlanningView({ onBack } = {}) {
               id="btn-open-create-event-modal"
               className="btn btn-primary"
               onClick={handleOpenCreateEventModal}
-              disabled={isControlsDisabled || isTeamsStatusBlocking}
+              disabled={isControlsDisabled || isLiturgyListBlocking}
               style={{ display: 'inline-flex', alignItems: 'center', gap: '0.5rem', margin: '0 auto' }}
             >
               <Plus size={16} /> Nova Edição de Culto
@@ -980,17 +1029,19 @@ export default function PlanningView({ onBack } = {}) {
           </div>
         </div>
 
-        <div>
-          <button
-            type="button"
-            id="btn-open-create-event-modal"
-            className="btn btn-primary"
-            onClick={handleOpenCreateEventModal}
-            disabled={!canCreateEvent || isControlsDisabled || isTeamsStatusBlocking}
-          >
-            <Plus size={15} style={{ marginRight: '6px' }} /> Nova Edição de Culto
-          </button>
-        </div>
+        {canCreateEvent && (
+          <div>
+            <button
+              type="button"
+              id="btn-open-create-event-modal"
+              className="btn btn-primary"
+              onClick={handleOpenCreateEventModal}
+              disabled={isControlsDisabled || isLiturgyListBlocking}
+            >
+              <Plus size={15} style={{ marginRight: '6px' }} /> Nova Edição de Culto
+            </button>
+          </div>
+        )}
       </div>
 
       {/* Cabeçalho do Planejamento & Medidor de Duração (PRD 6) */}
@@ -2086,24 +2137,28 @@ export default function PlanningView({ onBack } = {}) {
                 </div>
 
                 <div className="form-group">
-                  <label className="form-label">Líder da Liturgia Designado:</label>
+                  <label className="form-label">Líder da Liturgia Designado (lista da igreja):</label>
                   <select
                     id="event-liturgy-leader"
                     className="form-select"
-                    value={isAdmin ? newEventLiturgyLeader : ''}
+                    value={canCreateEvent ? newEventLiturgyLeader : ''}
                     onChange={e => setNewEventLiturgyLeader(e.target.value)}
-                    disabled={!isAdmin}
+                    disabled={!canCreateEvent}
                   >
-                    {!isAdmin && <option value="">-- A definir pelo administrador --</option>}
-                    {members.map(m => (
+                    <option value="">
+                      {selectableLiturgyLeaders.length === 0
+                        ? '-- Nenhum líder de liturgia cadastrado na lista --'
+                        : '-- Definir depois --'}
+                    </option>
+                    {selectableLiturgyLeaders.map(m => (
                       <option key={m.id} value={m.id}>
-                        {m.name} ({m.roles.join(', ')})
+                        {m.name}
                       </option>
                     ))}
                   </select>
-                  {!isAdmin && (
-                    <span style={{ fontSize: '11px', color: 'var(--text-muted)' }}>
-                      Somente administradores podem designar o líder da liturgia. A edição será criada sem dirigente designado (Opção B).
+                  {selectableLiturgyLeaders.length === 0 && (
+                    <span id="event-liturgy-leader-empty-notice" style={{ fontSize: '11px', color: 'var(--text-muted)' }}>
+                      Cadastre líderes em Administração → Líderes da Liturgia para selecioná-los aqui. A edição pode ser criada sem dirigente designado.
                     </span>
                   )}
                 </div>
