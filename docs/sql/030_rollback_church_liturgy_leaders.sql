@@ -1,58 +1,92 @@
 -- ============================================================================
 -- 030_rollback_church_liturgy_leaders.sql
 -- Reversão transacional segura da migração 030 (Issue #150).
--- Revisão corretiva 3 — pós-revisão completa do Codex (12/12/2026)
+-- Revisão corretiva 4 — pós-3ª rodada do Codex (12/12/2026)
 --
--- PRÉ-CONDIÇÃO OPERACIONAL OBRIGATÓRIA — QUIESCÊNCIA COMPROVADA:
---   Antes de executar este rollback em ambiente compartilhado, confirmar janela
---   de manutenção sem sessões concorrentes ativas ou 'idle in transaction' em
---   app_private (consulta pg_stat_activity documentada em
---   docs/sql/concurrency/030_concurrency_rehearsal_guide.md). Escritores
---   externos à 030 (ex.: membros, convites, equipes, programação) podem gravar
---   em audit_entries/command_receipts por outros caminhos fora da janela de
---   quiescência.
+-- PROCEDIMENTO OPERACIONAL DE BARREIRA DE ADMISSÃO E QUIESCÊNCIA (OBRIGATÓRIO):
+--   Consultar `pg_stat_activity` isoladamente NÃO fecha a janela contra novos
+--   escritores; ela funciona apenas como verificação adicional de drenagem.
+--   Em ambiente compartilhado, executar estritamente nesta ordem (detalhes em
+--   docs/sql/concurrency/030_concurrency_rehearsal_guide.md):
+--     Passo 1 (Suspender admissão): em transação preparatória curta, revogar
+--       EXECUTE de `authenticated` nas RPCs escritoras de lista/eventos
+--       (`add_church_liturgy_leader`, `remove_church_liturgy_leader`,
+--       `create_church_event_edition`, `create_church_event`,
+--       `assign_event_liturgy_leader`), impedindo novos escritores.
+--     Passo 2 (Drenar escritores já admitidos): aguardar conclusão das
+--       transações já em voo, usando `pg_stat_activity` apenas como
+--       verificação adicional de drenagem.
+--     Passo 3 (Executar este rollback): transação única sob `READ COMMITTED`
+--       com `lock_timeout = '5s'`; reforça o `REVOKE EXECUTE` nas RPCs
+--       escritoras da 030, adquire os locks na ordem canônica, reconsulta
+--       `pg_stat_activity` apenas como diagnóstico adicional, valida ausência
+--       de dados dependentes (`P0001`), restaura definições anteriores + ACLs
+--       e dropa os objetos da 030.
+--     Passo 4 (Reabrir admissão no COMMIT): a suspensão vigora até o COMMIT
+--       do rollback (quando os `GRANT EXECUTE` das RPCs canônicas restauradas
+--       se tornam visíveis) ou, se bloqueado por `P0001`, mediante decisão
+--       explícita de restauração do `GRANT EXECUTE`.
+--
+-- ISOLAMENTO EXPLÍCITO (`BEGIN ISOLATION LEVEL READ COMMITTED`):
+--   Fixado explicitamente porque sob REPEATABLE READ/SERIALIZABLE o snapshot
+--   congelado antes da espera de `LOCK TABLE` omitiria um COMMIT concorrente
+--   concluído durante a espera (cenário R3a), podendo apagar dados novos.
 --
 -- Regras de segurança:
---   1. Executa em transação única (BEGIN ... COMMIT) com lock_timeout = '5s' e
---      statement_timeout = '30s'.
+--   1. Executa em transação única `READ COMMITTED` com `lock_timeout = '5s'` e
+--      `statement_timeout = '30s'`.
 --   2. GUARDA CONTRA ESCRITOR CONCORRENTE alinhada à ordem dos escritores
---      canônicos (023b/025/026 gravam event_planning_receipts ANTES de
---      audit_entries; 007/009/011/013/015/016/027/028/030 gravam audit_entries
---      ANTES de command_receipts):
---      app_private.church_liturgy_leaders (ACCESS EXCLUSIVE, se existir) ->
---      app_private.events (SHARE ROW EXCLUSIVE) ->
---      app_private.event_planning_receipts (SHARE ROW EXCLUSIVE) ->
---      app_private.audit_entries (SHARE ROW EXCLUSIVE) ->
---      app_private.command_receipts (SHARE ROW EXCLUSIVE).
---      Todos os locks são adquiridos ANTES de contar dados dependentes e
---      mantidos até o COMMIT.
---   3. BLOQUEIA reversão destrutiva (P0001) se existirem registros em
---      app_private.church_liturgy_leaders ou recibos/auditoria das ações
---      add/remove_church_liturgy_leader, preservando os dados da lista e
---      exigindo reconciliação explícita antes de remover a tabela.
+--      canônicos (023b/025/026 gravam `event_planning_receipts` ANTES de
+--      `audit_entries`; 007/009/011/013/015/016/027/028/030 gravam
+--      `audit_entries` ANTES de `command_receipts`):
+--      `church_liturgy_leaders` (ACCESS EXCLUSIVE, se existir) ->
+--      `events` (SHARE ROW EXCLUSIVE) ->
+--      `event_planning_receipts` (SHARE ROW EXCLUSIVE) ->
+--      `audit_entries` (SHARE ROW EXCLUSIVE) ->
+--      `command_receipts` (SHARE ROW EXCLUSIVE).
+--   3. BLOQUEIA reversão destrutiva (`P0001`) se existirem registros em
+--      `app_private.church_liturgy_leaders` ou recibos/auditoria das ações
+--      `add/remove_church_liturgy_leader`.
 --   4. Restaura as definições canônicas anteriores (corpo exato) e ACLs de:
---      - public.create_church_event_edition
---        (docs/sql/023b_event_creation_security_hardening.sql, incorporada pelo
---         instalador docs/sql/025_atomic_event_planning_installer.sql)
---      - public.create_church_event
---        (corpo verbatim de docs/sql/016_member_lifecycle_effective.sql, linhas 2210-2431,
---         incluindo a reverificação do membro indicado após revalidação de autoridade)
---      - public.assign_event_liturgy_leader
---        (docs/sql/016_member_lifecycle_effective.sql)
+--      - `public.create_church_event_edition` (`023b` via instalador `025`)
+--      - `public.create_church_event` (`016` linhas 2210-2431 verbatim)
+--      - `public.assign_event_liturgy_leader` (`016`)
 --      na MESMA transação.
 -- ============================================================================
 
-begin;
+begin isolation level read committed;
 
 set local lock_timeout = '5s';
 set local statement_timeout = '30s';
 
 do $$
 declare
+  v_active_other_sessions integer := 0;
   v_list_rows bigint := 0;
   v_receipt_rows bigint := 0;
   v_audit_rows bigint := 0;
 begin
+  if current_setting('transaction_isolation') <> 'read committed' then
+    raise exception 'ROLLBACK 030 exige isolamento READ COMMITTED para enxergar commits concorrentes após espera.' using errcode = '42501';
+  end if;
+
+  -- Reforço da barreira de admissão dentro da própria transação (mantida até o COMMIT)
+  if to_regprocedure('public.add_church_liturgy_leader(uuid,uuid,uuid)') is not null then
+    revoke execute on function public.add_church_liturgy_leader(uuid, uuid, uuid) from authenticated;
+  end if;
+  if to_regprocedure('public.remove_church_liturgy_leader(uuid,uuid,uuid)') is not null then
+    revoke execute on function public.remove_church_liturgy_leader(uuid, uuid, uuid) from authenticated;
+  end if;
+  if to_regprocedure('public.create_church_event_edition(uuid,uuid,text,text,timestamp with time zone,timestamp with time zone,uuid,text)') is not null then
+    revoke execute on function public.create_church_event_edition(uuid, uuid, text, text, timestamptz, timestamptz, uuid, text) from authenticated;
+  end if;
+  if to_regprocedure('public.create_church_event(uuid,uuid,text,text,timestamp with time zone,timestamp with time zone,uuid)') is not null then
+    revoke execute on function public.create_church_event(uuid, uuid, text, text, timestamptz, timestamptz, uuid) from authenticated;
+  end if;
+  if to_regprocedure('public.assign_event_liturgy_leader(uuid,uuid,uuid,uuid,integer)') is not null then
+    revoke execute on function public.assign_event_liturgy_leader(uuid, uuid, uuid, uuid, integer) from authenticated;
+  end if;
+
   -- Trava escritores ANTES de contar dados dependentes (locks mantidos até COMMIT).
   -- Ordem alinhada aos escritores canônicos:
   -- church_liturgy_leaders -> events -> event_planning_receipts -> audit_entries -> command_receipts.
@@ -63,6 +97,19 @@ begin
   lock table app_private.event_planning_receipts in share row exclusive mode;
   lock table app_private.audit_entries in share row exclusive mode;
   lock table app_private.command_receipts in share row exclusive mode;
+
+  -- Verificação adicional de atividade (NÃO substitui a barreira de admissão prévia)
+  select count(*)
+  into v_active_other_sessions
+  from pg_stat_activity
+  where datname = current_database()
+    and pid <> pg_backend_pid()
+    and state in ('active', 'idle in transaction', 'idle in transaction (aborted)');
+
+  if v_active_other_sessions > 0 then
+    raise notice 'ROLLBACK 030 DIAGNÓSTICO: % outra(s) sessão(ões) ativa(s) em pg_stat_activity (verificação adicional; a proteção depende da barreira de admissão prévia + LOCK TABLE).',
+      v_active_other_sessions;
+  end if;
 
   if to_regclass('app_private.church_liturgy_leaders') is not null then
     execute 'select count(*) from app_private.church_liturgy_leaders' into v_list_rows;

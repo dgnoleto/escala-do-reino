@@ -1,28 +1,31 @@
 -- ============================================================================
 -- 030_verify_church_liturgy_leaders.sql
--- Verificação assertiva (allowlist + definições de constraints) — Migration 030 (Issue #150)
--- Revisão corretiva 3 — pós-revisão completa do Codex (12/12/2026)
+-- Verificação assertiva (allowlist + conjunto completo de constraints do escopo)
+-- Migration 030 (Issue #150) — Revisão corretiva 4 (pós-3ª rodada do Codex, 12/12/2026)
 --
--- ACL APROVADA DO AMBIENTE (conferida com baseline canônico):
---   - Funções RPC em public: `{postgres=X/postgres,authenticated=X/postgres}`
---     (somente dono `postgres` e `authenticated` com EXECUTE sem GRANT OPTION;
---     proibidos PUBLIC/grantee=0, anon, service_role e qualquer outro papel).
---   - Tabela `app_private.church_liturgy_leaders`: ACL aprovada do baseline é
---     somente o dono `postgres` (`{postgres=arwdDxtm/postgres}` após REVOKE
---     explícito de public, anon, authenticated, service_role).
---   - EXCEÇÃO DOCUMENTADA PARA `supabase_admin` NA TABELA:
---     No PostgreSQL gerenciado do Supabase, `supabase_admin` é papel superuser
---     interno da plataforma (sem exposição via PostgREST/API pública e sem
---     vínculo com `anon`, `authenticated` ou `service_role`) que pode receber
---     privilégios administrativos pela camada gerenciada. Por isso a allowlist
---     de `relacl` admite apenas `postgres` e, como exceção documentada de
---     infraestrutura, `supabase_admin` — rejeitando qualquer outro papel e
---     emitindo NOTICE explícito se a exceção estiver presente.
---
--- CONSTRAINTS COMPARADAS POR DEFINIÇÃO EXATA (`pg_get_constraintdef`):
---   - Valida as definições exatas de todas as constraints de
---     `app_private.church_liturgy_leaders` e das constraints canônicas do
---     baseline em `app_private.events` (não apenas a presença).
+-- DELIMITAÇÃO EXPLÍCITA DE ESCOPO COBERTO POR ESTE VERIFY:
+--   Cobre 100% dos objetos criados, alterados ou diretamente dependentes da 030:
+--     1. Tabela `app_private.church_liturgy_leaders`: dono `postgres`, RLS +
+--        FORCE RLS habilitados e `relacl` sob allowlist ESTRITA `('postgres')`
+--        — confirmada no catálogo do laboratório (`escala_rehearsal_086c`), onde
+--        `supabase_admin` é superuser (`rolsuper = t`) e NÃO possui grant direto
+--        em `relacl` (`relacl` efetivo = `{postgres=arwdDxtm/postgres}`). Nenhuma
+--        exceção não confirmada para `supabase_admin` é aceita silenciosamente.
+--     2. Conjunto COMPLETO de constraints (contagem exata + `pg_get_constraintdef`)
+--        nas 2 tabelas do escopo da 030:
+--        - `app_private.church_liturgy_leaders`: 6/6 constraints;
+--        - `app_private.events`: 11/11 constraints (incluindo
+--          `events_church_id_id_unique`).
+--     3. Conjunto completo das 6 RPCs da 030 (`list_church_liturgy_leaders`,
+--        `add_church_liturgy_leader`, `remove_church_liturgy_leader`,
+--        `create_church_event_edition`, `create_church_event`,
+--        `assign_event_liturgy_leader`): sobrecargas = 1, assinatura canônica,
+--        dono `postgres`, `SECURITY DEFINER`, `search_path=""`,
+--        `statement_timeout=5s` e `proacl` exato
+--        `{postgres=X/postgres,authenticated=X/postgres}` (allowlist `postgres` +
+--        `authenticated` EXECUTE sem GRANT OPTION).
+--   Fora do escopo deste verify: tabelas e RPCs de outros módulos (cobertos pelos
+--   respectivos scripts de verify do baseline e pelo preflight de catálogo #58).
 -- ============================================================================
 
 do $$
@@ -37,13 +40,14 @@ declare
   v_relowner_oid oid;
   v_relacl aclitem[];
   v_effective_relacl aclitem[];
-  v_has_supabase_admin_exception boolean := false;
   v_fn_name text;
   v_fn_sig text;
   v_overload_count integer;
   v_unexpected_grants text;
   v_actual_def text;
+  v_actual_count integer;
   v_con record;
+  v_tbl_count record;
   v_expected_names text[] := array[
     'list_church_liturgy_leaders',
     'add_church_liturgy_leader',
@@ -61,7 +65,7 @@ declare
     'public.assign_event_liturgy_leader(uuid,uuid,uuid,uuid,integer)'
   ];
 begin
-  -- 1. Tabela app_private.church_liturgy_leaders: existência, dono, RLS, FORCE RLS e relacl allowlist
+  -- 1. Tabela app_private.church_liturgy_leaders: existência, dono, RLS, FORCE RLS e relacl allowlist ESTRITA ('postgres')
   select c.relowner, c.relrowsecurity, c.relforcerowsecurity, c.relacl
   into v_relowner_oid, v_relrowsec, v_relforcerowsec, v_relacl
   from pg_class c
@@ -82,7 +86,7 @@ begin
     raise exception 'VERIFY 030 FALHOU: RLS e FORCE RLS são obrigatórios em app_private.church_liturgy_leaders.';
   end if;
 
-  -- Verifica pg_class.relacl por allowlist estrita via aclexplode (detecta PUBLIC grantee=0 e papéis extras)
+  -- Verifica pg_class.relacl por allowlist estrita (somente postgres; sem exceção não confirmada para supabase_admin)
   if v_relacl is null then
     raise exception 'VERIFY 030 FALHOU: relacl NULL em app_private.church_liturgy_leaders (exige REVOKE explícito).';
   end if;
@@ -97,26 +101,34 @@ begin
   into v_unexpected_grants
   from aclexplode(v_effective_relacl) a
   where a.grantee = 0
-     or a.grantee::regrole::text not in ('postgres', 'supabase_admin');
+     or a.grantee::regrole::text <> 'postgres';
 
   if v_unexpected_grants is not null then
-    raise exception 'VERIFY 030 FALHOU: grants fora da allowlist aprovada em app_private.church_liturgy_leaders (relacl): %', v_unexpected_grants;
+    raise exception 'VERIFY 030 FALHOU: grants fora da allowlist estrita (somente postgres) em app_private.church_liturgy_leaders (relacl): %', v_unexpected_grants;
   end if;
 
-  select exists (
-    select 1
-    from aclexplode(v_effective_relacl) a
-    where a.grantee <> 0 and a.grantee::regrole::text = 'supabase_admin'
-  ) into v_has_supabase_admin_exception;
+  -- 2. Contagem total de constraints por tabela (100% de cobertura sem constraints extras não auditadas)
+  for v_tbl_count in
+    select * from (values
+      ('app_private.church_liturgy_leaders', 6),
+      ('app_private.events', 11)
+    ) as tc(tbl_name, expected_total)
+  loop
+    select count(*) into v_actual_count
+    from pg_constraint
+    where conrelid = v_tbl_count.tbl_name::regclass;
 
-  if v_has_supabase_admin_exception then
-    raise notice 'VERIFY 030 NOTA ACL: exceção documentada supabase_admin presente em app_private.church_liturgy_leaders (papel superuser interno Supabase sem exposição PostgREST).';
-  end if;
+    if v_actual_count <> v_tbl_count.expected_total then
+      raise exception 'VERIFY 030 FALHOU: contagem de constraints divergente em % (esperado=%, obtido=%).',
+        v_tbl_count.tbl_name, v_tbl_count.expected_total, v_actual_count;
+    end if;
+  end loop;
 
-  -- 2. Definições exatas das constraints (nova tabela + baseline em events) via pg_get_constraintdef(oid)
+  -- 3. Definições exatas de TODAS as 17 constraints (6 church_liturgy_leaders + 11 events)
   for v_con in
     select *
     from (values
+      -- app_private.church_liturgy_leaders (6/6)
       ('app_private.church_liturgy_leaders', 'church_liturgy_leaders_pkey', 'p',
        'PRIMARY KEY (id)'),
       ('app_private.church_liturgy_leaders', 'church_liturgy_leaders_church_id_fkey', 'f',
@@ -129,14 +141,29 @@ begin
        'UNIQUE (church_id, member_id)'),
       ('app_private.church_liturgy_leaders', 'church_liturgy_leaders_status_check', 'c',
        'CHECK ((status = ANY (ARRAY[''active''::text, ''inactive''::text])))'),
+      -- app_private.events (11/11)
+      ('app_private.events', 'events_pkey', 'p',
+       'PRIMARY KEY (id)'),
+      ('app_private.events', 'events_church_id_id_unique', 'u',
+       'UNIQUE (church_id, id)'),
       ('app_private.events', 'events_church_id_fkey', 'f',
        'FOREIGN KEY (church_id) REFERENCES app_private.churches(id) ON DELETE RESTRICT'),
       ('app_private.events', 'events_church_liturgy_fkey', 'f',
        'FOREIGN KEY (church_id, liturgy_leader_member_id) REFERENCES app_private.members(church_id, id) ON DELETE RESTRICT'),
+      ('app_private.events', 'events_published_by_member_id_fkey', 'f',
+       'FOREIGN KEY (published_by_member_id) REFERENCES app_private.members(id) ON DELETE SET NULL'),
       ('app_private.events', 'events_dates_order', 'c',
        'CHECK ((planned_end_at > planned_start_at))'),
+      ('app_private.events', 'events_duration_policy_check', 'c',
+       'CHECK ((duration_policy = ANY (ARRAY[''warn''::text, ''block''::text])))'),
+      ('app_private.events', 'events_program_status_check', 'c',
+       'CHECK ((program_status = ANY (ARRAY[''draft''::text, ''published''::text])))'),
       ('app_private.events', 'events_status_check', 'c',
-       'CHECK ((status = ANY (ARRAY[''scheduled''::text, ''in_progress''::text, ''completed''::text, ''cancelled''::text])))')
+       'CHECK ((status = ANY (ARRAY[''scheduled''::text, ''in_progress''::text, ''completed''::text, ''cancelled''::text])))'),
+      ('app_private.events', 'events_timezone_clean', 'c',
+       'CHECK (((timezone = btrim(timezone)) AND ((char_length(timezone) >= 1) AND (char_length(timezone) <= 80))))'),
+      ('app_private.events', 'events_title_clean', 'c',
+       'CHECK (((title = btrim(title)) AND ((char_length(title) >= 1) AND (char_length(title) <= 200))))')
     ) as t(tbl_name, con_name, con_type, expected_def)
   loop
     select pg_get_constraintdef(c.oid)
@@ -158,20 +185,7 @@ begin
     end if;
   end loop;
 
-  if exists (
-    select 1
-    from pg_constraint
-    where conrelid in (
-      'app_private.church_liturgy_leaders'::regclass,
-      'app_private.events'::regclass
-    )
-      and contype = 'f'
-      and convalidated = false
-  ) then
-    raise exception 'VERIFY 030 FALHOU: há FK não validada em church_liturgy_leaders ou events.';
-  end if;
-
-  -- 3. Guarda contra sobrecargas inesperadas (exatamente 1 assinatura por nome em public)
+  -- 4. Guarda contra sobrecargas inesperadas (exatamente 1 assinatura por nome em public)
   foreach v_fn_name in array v_expected_names loop
     select count(*)
     into v_overload_count
@@ -185,7 +199,7 @@ begin
     end if;
   end loop;
 
-  -- 4. Assinaturas, dono, SECURITY DEFINER, config e allowlist estrita em proacl de todas as 6 RPCs
+  -- 5. Assinaturas, dono, SECURITY DEFINER, config e allowlist estrita em proacl de todas as 6 RPCs
   foreach v_fn_sig in array v_expected_sigs loop
     begin
       v_oid := v_fn_sig::regprocedure;
@@ -244,6 +258,6 @@ begin
     end if;
   end loop;
 
-  raise notice 'VERIFY 030 (#150) APROVADO: tabela, RLS/FORCE RLS, definições de constraints conferidas com baseline, sem sobrecargas extras, dono e allowlist ACL conferidos.';
+  raise notice 'VERIFY 030 (#150) APROVADO: 17/17 constraints conferidas por definição, RLS/FORCE RLS, sobrecargas=1, dono e allowlist ACL estrita (postgres / authenticated) conferidos.';
 end;
 $$;
