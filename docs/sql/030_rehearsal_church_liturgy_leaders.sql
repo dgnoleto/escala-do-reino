@@ -54,8 +54,8 @@ begin
     (v_common_user, 'ensaio150.common@exemplo.com', v_now, '{}'::jsonb, '{}'::jsonb, 'authenticated', 'authenticated'),
     (v_l1_dom_user, 'ensaio150.litdom@exemplo.com', v_now, '{}'::jsonb, '{}'::jsonb, 'authenticated', 'authenticated');
 
-  insert into app_private.churches (id, name, timezone, status, created_by_user_id)
-  values (v_church_id, 'Igreja Ensaio 150', 'America/Sao_Paulo', 'active', v_admin_user);
+  insert into app_private.churches (id, name, timezone, default_duration_policy, status)
+  values (v_church_id, 'Igreja Ensaio 150', 'America/Sao_Paulo', 'warn', 'active');
 
   insert into app_private.members (id, church_id, display_name, status, created_by_user_id)
   values

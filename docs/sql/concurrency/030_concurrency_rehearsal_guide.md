@@ -1,65 +1,79 @@
 # Concorrência, Rollback e Checklist HTTP/PostgREST — Migration 030 (Issue #150)
 
-Este roteiro cobre as provas concorrentes em **duas sessões independentes**, os três cenários obrigatórios de **guarda de rollback** e a matriz de **testes HTTP/PostgREST** exigida antes do merge do PR #154.
+Este roteiro define a montagem da **base descartável a partir do baseline canônico**, as provas concorrentes em **duas sessões independentes**, a **pré-condição de quiescência e os ensaios de rollback** e a matriz de **testes HTTP/PostgREST** exigida antes do merge do PR #154.
 
-> **Aviso de escopo:** nenhuma migração foi aplicada no banco de teste (`yshmtmjqwwsjrclhaqaf`) ou no piloto (`jvpctgqudvjealzileib`) durante a preparação destes arquivos. Todas as provas físicas com `COMMIT` devem rodar exclusivamente em banco descartável (`escala_rehearsal_030`) ou, no caso dos testes HTTP/PostgREST, no ambiente de teste **somente após revisão aprovada do Codex e autorização expressa do responsável**.
+> **STATUS DE EXECUÇÃO (transparência obrigatória):**
+> - **NÃO EXECUTADO FISICAMENTE AINDA (PENDENTE):** provas de duas sessões com `COMMIT` (`030_concurrency_session_a/b.sql`), provas concorrentes do rollback com escritor ativo (`P0001`, `55P03` e observação de `40P01`) e testes HTTP/PostgREST contra `yshmtmjqwwsjrclhaqaf`. Nenhum desses comportamentos é declarado como demonstrado neste documento até a execução autorizada na base descartável e no ambiente de teste.
+> - **Nenhuma migração foi aplicada** no banco de teste (`yshmtmjqwwsjrclhaqaf`) ou no piloto (`jvpctgqudvjealzileib`).
 
 ---
 
-## 1. Concorrência em duas sessões independentes (`assign_event_liturgy_leader` — `P0020`)
+## 1. Montagem da base descartável (baseline canônico — NUNCA usar banco de teste)
 
-Arquivos executáveis (em banco descartável com a migration 030 instalada e fixtures limpas):
+As provas físicas com `COMMIT` devem rodar exclusivamente em uma **base descartável local** (`escala_rehearsal_030`) montada a partir do dump somente-schema do baseline canônico no contêiner de laboratório (ex.: `supabase_db_escala-convites-http-lab`), **nunca** contra o banco de teste (`yshmtmjqwwsjrclhaqaf`) nem contra o piloto (`jvpctgqudvjealzileib`):
+
+1. Obter autorização expressa do responsável para criar e descartar `escala_rehearsal_030`.
+2. Produzir dump somente-schema (`pg_dump --schema-only`) do baseline canônico (sem dados, sem senhas/tokens).
+3. Criar `escala_rehearsal_030`, restaurar o schema canônico, confirmar 0 registros em `app_private.churches` e instalar `030_church_liturgy_leaders.sql` + rodar `030_verify_church_liturgy_leaders.sql`.
+4. Provisionar base limpa separada para cada cenário destrutivo/concorrente abaixo; descartar `escala_rehearsal_030` ao final sem `FORCE`.
+
+---
+
+## 2. Concorrência em duas sessões independentes (`assign_event_liturgy_leader` — `WAIT_OBSERVED` → `P0020`)
+
+Arquivos executáveis (argumentos nomeados + identificação específica de `escala_conc_030_session_b` + inspeção de `pg_locks`):
 - [`030_concurrency_session_a.sql`](030_concurrency_session_a.sql)
 - [`030_concurrency_session_b.sql`](030_concurrency_session_b.sql)
 
-Procedimento:
-1. Iniciar `030_concurrency_session_a.sql` na sessão A (`psql -X -v ON_ERROR_STOP=1 ...`). Ela cria fixtures isoladas com **dois admins elegíveis** (trigger de continuidade administrativa permanece ativo), dois líderes ativos na lista e um evento em `version = 1`.
-2. A sessão A inicia `assign_event_liturgy_leader(..., p_expected_version => 1)` (retendo lock `FOR UPDATE` em `app_private.events`) e imprime `SESSION_A_READY_HOLDING_LOCK`.
-3. Iniciar `030_concurrency_session_b.sql` na sessão B (em paralelo, sessão independente) tentando `assign_event_liturgy_leader(..., p_expected_version => 1)` sobre o mesmo evento.
-4. A sessão A comprova via `pg_blocking_pids` que a sessão B está bloqueada diretamente pelo PID de A (`WAIT_OBSERVED`) e só então executa `COMMIT`.
-5. A sessão B desbloqueia sob `READ COMMITTED`, enxerga `version = 2` e falha obrigatoriamente com **SQLSTATE `P0020`** (sem sobrescrever a designação da sessão A).
-
-Critério de aprovação:
-- Ambas as sessões encerram com código 0 (`PASS_SESSION_A` + `PASS_SESSION_B_P0020`).
-- A prova **não pode** ser substituída por execução sequencial na mesma sessão.
+Procedimento (pendente de execução autorizada em `escala_rehearsal_030`):
+1. Iniciar `030_concurrency_session_a.sql` (`psql -X -v ON_ERROR_STOP=1 ...`). Aguarde `SESSION_A_READY_HOLDING_LOCK`.
+2. Iniciar `030_concurrency_session_b.sql` em segunda sessão independente.
+3. Registrar na saída, **nesta ordem**:
+   - Na Sessão A: `WAIT_OBSERVED session_b_pid=... session_b_app=escala_conc_030_session_b blocked_by_pid=... lock_type=... lock_mode=... lock_target=...` (comprovando qual lock físico bloqueou exatamente a Sessão B) e `PASS_SESSION_A preserved_leader=... preserved_version=2`.
+   - Na Sessão B: `PASS_SESSION_B_P0020 sqlstate=P0020 final_leader=... version=2` (preservando integralmente o resultado da Sessão A).
 
 ---
 
-## 2. Ensaio dos três cenários de guarda do rollback (`030_rollback_church_liturgy_leaders.sql`)
+## 3. Pré-condição de quiescência e ensaios do rollback (`030_rollback_church_liturgy_leaders.sql`)
 
-Executar em três bases descartáveis limpas com a migration 030 instalada:
+### 3.1 Pré-condição operacional de quiescência
 
-1. **Cenário R1 — Reversão vazia (sem dados dependentes):**
-   - Tabela `app_private.church_liturgy_leaders` vazia e nenhum recibo/auditoria das ações `add_church_liturgy_leader` / `remove_church_liturgy_leader`.
-   - Executar `030_rollback_church_liturgy_leaders.sql`.
-   - **Esperado:** `COMMIT` com sucesso; tabela e 3 funções novas removidas; `create_church_event_edition` (023b via 025), `create_church_event` (corpo verbatim da SQL 016 linhas 2210–2431, incluindo a checagem do membro indicado) e `assign_event_liturgy_leader` (016) restauradas com owner `postgres` e ACLs canônicas na mesma transação.
+O rollback alinha os locks à ordem dos escritores canônicos (`church_liturgy_leaders` → `events` → `event_planning_receipts` → `audit_entries` → `command_receipts`), mas como escritores externos à 030 (ex.: membros, convites, equipes, programação) podem gravar em `audit_entries`/`command_receipts` por outros caminhos, a **quiescência comprovada** é pré-condição operacional antes do rollback em ambiente compartilhado:
 
-2. **Cenário R2 — Reversão com dados dependentes (bloqueio obrigatório):**
-   - Adicionar 1 membro na lista (`add_church_liturgy_leader`) e commitar.
-   - Executar `030_rollback_church_liturgy_leaders.sql`.
-   - **Esperado:** erro `P0001` (`ROLLBACK 030 BLOQUEADO`), transação revertida, nenhum dado apagado, tabela e funções 030 intactas.
+```sql
+select pid, application_name, state, wait_event_type, wait_event, query_start
+from pg_stat_activity
+where datname = current_database()
+  and pid <> pg_backend_pid()
+  and state in ('active', 'idle in transaction', 'idle in transaction (aborted)');
+-- Esperado: 0 linhas antes de iniciar o rollback.
+```
 
-3. **Cenário R3 — Reversão com escritor concorrente ativo:**
-   - Sessão A abre transação e executa `add_church_liturgy_leader` (ou `create_church_event_edition`) sem commitar ainda, mantendo lock em `app_private.church_liturgy_leaders` / `app_private.events`.
-   - Sessão B inicia `030_rollback_church_liturgy_leaders.sql`.
-   - **Esperado:** sessão B tenta adquirir `LOCK TABLE app_private.church_liturgy_leaders IN ACCESS EXCLUSIVE MODE` + `SHARE ROW EXCLUSIVE MODE` em `events`, `command_receipts`, `event_planning_receipts` e `audit_entries` sob `lock_timeout = '5s'`:
-     - Se a sessão A segurar além de 5s: sessão B falha com **`55P03` (lock_not_available)** — rollback abortado sem apagar dados.
-     - Se a sessão A commitar antes de 5s: sessão B adquire os locks após o `COMMIT`, conta os dados recém-gravados por A e falha com **`P0001` (`ROLLBACK 030 BLOQUEADO`)** — **nunca** apaga dados nem deixa estado parcial.
+### 3.2 Cenários de ensaio do rollback (a provar na base descartável com dados reais)
+
+1. **Cenário R1 — Reversão vazia:** tabela `app_private.church_liturgy_leaders` vazia e nenhum recibo/auditoria de `add_church_liturgy_leader` / `remove_church_liturgy_leader`. Executar `030_rollback_church_liturgy_leaders.sql`. Critério: `COMMIT` limpo; `create_church_event_edition` (023b via 025), `create_church_event` (016 verbatim) e `assign_event_liturgy_leader` (016) restauradas com ACLs canônicas.
+2. **Cenário R2 — Reversão com dados dependentes (bloqueio imediato):** 1 execução commitada de `add_church_liturgy_leader`. Executar `030_rollback_church_liturgy_leaders.sql`. Critério: falha `P0001` (`ROLLBACK 030 BLOQUEADO`), zero perda de dados.
+3. **Cenário R3a — Escritor concorrente commita antes de 5s (espera seguida de `P0001`):**
+   - Sessão A (`application_name = 'escala_rb_030_writer'`): `BEGIN; SELECT * FROM public.add_church_liturgy_leader(...);` (segura por ~2s enquanto Sessão B entra).
+   - Sessão B: executa `030_rollback_church_liturgy_leaders.sql`.
+   - Sessão A observa Sessão B esperando em `pg_blocking_pids` (`lock_type=relation`, `mode=AccessExclusiveLock` em `app_private.church_liturgy_leaders`), então executa `COMMIT`.
+   - **Registrar evidência bruta:** se Sessão B retorna `P0001` após esperar, se ocorre `40P01` (deadlock — deve ser `NÃO`) e contagem de dados preservados.
+4. **Cenário R3b — Escritor concorrente segura por > 5s (timeout `55P03`):**
+   - Sessão A mantém transação aberta por > 6s; Sessão B executa `030_rollback_church_liturgy_leaders.sql` (`lock_timeout = '5s'`).
+   - **Registrar evidência bruta:** se Sessão B falha com `55P03` (`lock_not_available`), se ocorre `40P01` (deadlock — deve ser `NÃO`) e confirmação de integridade após `COMMIT` de A.
 
 ---
 
-## 3. Checklist de testes HTTP / PostgREST (antes do merge)
+## 4. Checklist de testes HTTP / PostgREST (executar somente após aplicação autorizada no banco de teste)
 
-Executar contra `yshmtmjqwwsjrclhaqaf` **somente após revisão do Codex e autorização expressa de aplicação da 030 no banco de teste**. Registrar **HTTP Status** e **SQLSTATE** separadamente em cada linha, e cruzar o resultado com o catálogo (`030_verify_church_liturgy_leaders.sql`):
+Registrar **Status HTTP** e **código/SQLSTATE do corpo da resposta** em colunas separadas e cruzar com o catálogo (`030_verify_church_liturgy_leaders.sql`):
 
-| # | Cenário HTTP/PostgREST | RPC | HTTP esperado | SQLSTATE esperado | Observação / Verificação cruzada |
+| # | Cenário HTTP/PostgREST | RPCs | Status HTTP esperado | Código / SQLSTATE esperado no corpo | Resultado (Pendente) |
 |---|---|---|---|---|---|
-| H1 | Membro comum tenta criar evento | `create_church_event_edition` e `create_church_event` | `403` ou `400` (registrar exato do PostgREST) | `42501` | Ambas as RPCs recusam sem vazar dados |
-| H2 | Líder de equipe fora da lista tenta criar evento | `create_church_event_edition` e `create_church_event` | `403` ou `400` | `42501` | Ambas as RPCs recusam |
-| H3 | Conta de outra igreja tenta criar, listar, gerenciar lista ou designar | Todas as 6 RPCs da 030 | `403` ou `400` | `42501` | Mensagem uniforme, sem vazar `P0020` |
-| H4 | Líder da lista (não admin) tenta adicionar ou remover da lista | `add_church_liturgy_leader` e `remove_church_liturgy_leader` | `403` ou `400` | `42501` | Nem auto-remoção é permitida |
-| H5 | Líder da lista (não admin) cria evento indicando **outro** líder ativo da lista | `create_church_event_edition` e `create_church_event` | `200` | `00000` | Contrato confirmado pelo responsável (12/12/2026) |
-| H6 | Designação posterior por usuário fora de admin (incl. líder da lista) | `assign_event_liturgy_leader` | `403` ou `400` | `42501` | Mesmo com evento/alvo inexistente não vaza `P0020` |
-| H7 | Replay autorizado do mesmo `command_id` | Criação, lista e designação | `200` | `00000` | Sem efeito duplicado em `events`, `church_liturgy_leaders`, recibos e auditoria |
-| H8 | Replay após perda de autoridade (revogação de admin ou remoção da lista) | Criação (ambas RPCs), remoção da lista e designação | `403` ou `400` | `42501` | Recibo anterior nunca concede acesso |
-| H9 | Inspeção de catálogo pós-instalação (`030_verify_church_liturgy_leaders.sql`) | — | — | `00000` | Sobrecargas = 1 nas 6 RPCs, owner `postgres`, allowlist ACL, RLS/FORCE RLS |
+| H1 | Admin: listagem, inclusão, remoção, criação (2 RPCs) e designação | Todas as 6 RPCs | `200` | `00000` (sem erro) | Pendente |
+| H2 | Líder da lista (não admin): listagem OK; inclusão/remoção recusadas; criação (2 RPCs) indicando outro líder da lista OK; designação posterior recusada | Todas as 6 RPCs | `200` (leitura/criação) / `403` ou `400` (recusas) | `00000` / `42501` | Pendente |
+| H3 | Líder de equipe fora da lista: criação (2 RPCs), inclusão, remoção e designação recusadas | 5 RPCs de escrita | `403` / `400` | `42501` | Pendente |
+| H4 | Membro comum: criação (2 RPCs), inclusão, remoção e designação recusadas | 5 RPCs de escrita | `403` / `400` | `42501` | Pendente |
+| H5 | Conta de outra igreja: todas as 6 RPCs recusadas uniformemente (sem vazar `P0020`) | Todas as 6 RPCs | `403` / `400` | `42501` | Pendente |
+| H6 | Replay autorizado (sem efeito duplicado) e replay pós-revogação/remoção da lista | Criação (2 RPCs), lista e designação | `200` / `403` ou `400` | `00000` / `42501` | Pendente |
+| H7 | Inspeção de catálogo pós-instalação (`030_verify_church_liturgy_leaders.sql`) | Catálogo | — | `00000` | Pendente |

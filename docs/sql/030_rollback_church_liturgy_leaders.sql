@@ -1,14 +1,31 @@
 -- ============================================================================
 -- 030_rollback_church_liturgy_leaders.sql
 -- Reversão transacional segura da migração 030 (Issue #150).
--- Revisão corretiva 2 — pós-revisão completa do Codex (12/12/2026)
+-- Revisão corretiva 3 — pós-revisão completa do Codex (12/12/2026)
+--
+-- PRÉ-CONDIÇÃO OPERACIONAL OBRIGATÓRIA — QUIESCÊNCIA COMPROVADA:
+--   Antes de executar este rollback em ambiente compartilhado, confirmar janela
+--   de manutenção sem sessões concorrentes ativas ou 'idle in transaction' em
+--   app_private (consulta pg_stat_activity documentada em
+--   docs/sql/concurrency/030_concurrency_rehearsal_guide.md). Escritores
+--   externos à 030 (ex.: membros, convites, equipes, programação) podem gravar
+--   em audit_entries/command_receipts por outros caminhos fora da janela de
+--   quiescência.
 --
 -- Regras de segurança:
---   1. Executa em transação única (BEGIN ... COMMIT) com lock_timeout = '5s'.
---   2. GUARDA CONTRA ESCRITOR CONCORRENTE: trava os escritores na ordem das
---      RPCs (church_liturgy_leaders em ACCESS EXCLUSIVE; events, command_receipts,
---      event_planning_receipts e audit_entries em SHARE ROW EXCLUSIVE) ANTES de
---      contar dados dependentes, mantendo os locks até o COMMIT.
+--   1. Executa em transação única (BEGIN ... COMMIT) com lock_timeout = '5s' e
+--      statement_timeout = '30s'.
+--   2. GUARDA CONTRA ESCRITOR CONCORRENTE alinhada à ordem dos escritores
+--      canônicos (023b/025/026 gravam event_planning_receipts ANTES de
+--      audit_entries; 007/009/011/013/015/016/027/028/030 gravam audit_entries
+--      ANTES de command_receipts):
+--      app_private.church_liturgy_leaders (ACCESS EXCLUSIVE, se existir) ->
+--      app_private.events (SHARE ROW EXCLUSIVE) ->
+--      app_private.event_planning_receipts (SHARE ROW EXCLUSIVE) ->
+--      app_private.audit_entries (SHARE ROW EXCLUSIVE) ->
+--      app_private.command_receipts (SHARE ROW EXCLUSIVE).
+--      Todos os locks são adquiridos ANTES de contar dados dependentes e
+--      mantidos até o COMMIT.
 --   3. BLOQUEIA reversão destrutiva (P0001) se existirem registros em
 --      app_private.church_liturgy_leaders ou recibos/auditoria das ações
 --      add/remove_church_liturgy_leader, preservando os dados da lista e
@@ -28,6 +45,7 @@
 begin;
 
 set local lock_timeout = '5s';
+set local statement_timeout = '30s';
 
 do $$
 declare
@@ -35,14 +53,16 @@ declare
   v_receipt_rows bigint := 0;
   v_audit_rows bigint := 0;
 begin
-  -- Trava escritores ANTES de contar dados dependentes (locks mantidos até COMMIT)
+  -- Trava escritores ANTES de contar dados dependentes (locks mantidos até COMMIT).
+  -- Ordem alinhada aos escritores canônicos:
+  -- church_liturgy_leaders -> events -> event_planning_receipts -> audit_entries -> command_receipts.
   if to_regclass('app_private.church_liturgy_leaders') is not null then
     execute 'lock table app_private.church_liturgy_leaders in access exclusive mode';
   end if;
   lock table app_private.events in share row exclusive mode;
-  lock table app_private.command_receipts in share row exclusive mode;
   lock table app_private.event_planning_receipts in share row exclusive mode;
   lock table app_private.audit_entries in share row exclusive mode;
+  lock table app_private.command_receipts in share row exclusive mode;
 
   if to_regclass('app_private.church_liturgy_leaders') is not null then
     execute 'select count(*) from app_private.church_liturgy_leaders' into v_list_rows;

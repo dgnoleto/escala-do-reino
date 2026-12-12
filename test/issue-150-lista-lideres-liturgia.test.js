@@ -442,35 +442,55 @@ describe('Issue #150 — Lista simples de líderes de liturgia da igreja e filtr
     assert.match(rollbackSql, /023b_event_creation_security_hardening\.sql/);
     assert.match(rollbackSql, /025_atomic_event_planning_installer\.sql/);
 
-    // Achado #3 (2ª rodada): guarda de rollback trava escritores ANTES de contar dados dependentes e mantém até COMMIT
+    // Achado #3 (2ª/3ª rodada): guarda de rollback alinha event_planning_receipts -> audit_entries -> command_receipts + quiescência
     const lockPos = rollbackSql.search(/lock table app_private\.church_liturgy_leaders in access exclusive mode/i);
+    const eprLockPos = rollbackSql.search(/lock table app_private\.event_planning_receipts in share row exclusive mode/i);
+    const auditLockPos = rollbackSql.search(/lock table app_private\.audit_entries in share row exclusive mode/i);
+    const receiptLockPos = rollbackSql.search(/lock table app_private\.command_receipts in share row exclusive mode/i);
     const countPos = rollbackSql.search(/select count\(\*\) from app_private\.church_liturgy_leaders/i);
-    assert.ok(lockPos > -1 && countPos > -1 && lockPos < countPos, 'Rollback 030 deve adquirir LOCK TABLE antes de contar dados dependentes');
+    assert.ok(
+      lockPos > -1 && eprLockPos > lockPos && auditLockPos > eprLockPos && receiptLockPos > auditLockPos && receiptLockPos < countPos,
+      'Rollback 030 deve travar church_liturgy_leaders -> event_planning_receipts -> audit_entries -> command_receipts antes de contar dados dependentes'
+    );
+    assert.match(rollbackSql, /QUIESCÊNCIA COMPROVADA/i);
     assert.match(rollbackSql, /lock_timeout/i);
     assert.match(rollbackSql, /ROLLBACK 030 BLOQUEADO/i);
     assert.match(rollbackSql, /create or replace function public\.create_church_event_edition/i);
     assert.match(rollbackSql, /create or replace function public\.create_church_event/i);
     assert.match(rollbackSql, /create or replace function public\.assign_event_liturgy_leader/i);
 
-    // Achado #4 (2ª rodada): 2 admins elegíveis (trigger ativo) + RPC legada create_church_event + concorrência em 2 sessões + 3 cenários de rollback + checklist HTTP
+    // Achado #4 (2ª/3ª rodada): fixtures de igreja canônicas + 2 admins elegíveis + RPC legada + concorrência com argumentos nomeados e barreira específica
+    assert.match(rehearsalSql, /insert into app_private\.churches \(id, name, timezone, default_duration_policy, status\)/i);
+    assert.match(concA, /insert into app_private\.churches \(id, name, timezone, default_duration_policy, status\)/i);
     assert.match(rehearsalSql, /v_admin2_user/);
     assert.match(rehearsalSql, /granted_by_user_id/);
     assert.match(rehearsalSql, /public\.create_church_event\(/);
     assert.match(rehearsalSql, /Replay após revogação/i);
     assert.match(rehearsalSql, /P0020 vazou/i);
+    assert.match(concA, /escala_conc_030_session_b/);
+    assert.match(concA, /p_church_id =>/);
+    assert.match(concA, /p_expected_version =>/);
+    assert.match(concA, /from pg_locks/i);
+    assert.match(concA, /WAIT_OBSERVED/);
     assert.match(concA, /pg_blocking_pids/);
-    assert.match(concA, /SESSION_A_READY_HOLDING_LOCK/);
+    assert.match(concB, /escala_conc_030_session_b/);
+    assert.match(concB, /p_church_id =>/);
     assert.match(concB, /P0020/);
     assert.match(concB, /PASS_SESSION_B_P0020/);
     assert.match(concGuide, /Cenário R1/i);
     assert.match(concGuide, /Cenário R2/i);
-    assert.match(concGuide, /Cenário R3/i);
+    assert.match(concGuide, /Cenário R3a/i);
+    assert.match(concGuide, /Cenário R3b/i);
+    assert.match(concGuide, /40P01/);
+    assert.match(concGuide, /NÃO EXECUTADO FISICAMENTE AINDA/i);
     assert.match(concGuide, /PostgREST/i);
 
-    // Achado #5 (2ª rodada): verify falha diante de sobrecargas inesperadas e allowlist estrita via aclexplode
+    // Achado #5 (2ª/3ª rodada): verify valida definições de constraints com pg_get_constraintdef, sobrecargas e allowlist com exceção documentada supabase_admin
     assert.match(verifySql, /raise exception 'VERIFY 030 FALHOU/i);
+    assert.match(verifySql, /pg_get_constraintdef/i);
+    assert.match(verifySql, /EXCEÇÃO DOCUMENTADA PARA `supabase_admin`/i);
     assert.match(verifySql, /v_overload_count <> 1/i);
     assert.match(verifySql, /aclexplode\(v_proacl\)/i);
-    assert.match(verifySql, /aclexplode\(coalesce\(v_relacl/i);
+    assert.match(verifySql, /aclexplode\(v_effective_relacl\)/i);
   });
 });

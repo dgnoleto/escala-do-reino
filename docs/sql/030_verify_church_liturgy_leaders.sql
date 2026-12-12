@@ -1,16 +1,28 @@
 -- ============================================================================
 -- 030_verify_church_liturgy_leaders.sql
--- Verificação assertiva da instalação da migração 030 (Issue #150).
--- Revisão corretiva 2 — pós-revisão completa do Codex (12/12/2026)
+-- Verificação assertiva (allowlist + definições de constraints) — Migration 030 (Issue #150)
+-- Revisão corretiva 3 — pós-revisão completa do Codex (12/12/2026)
 --
--- FALHA com RAISE EXCEPTION diante de qualquer divergência de:
---   - sobrecargas inesperadas das funções no esquema public (esperado = 1);
---   - assinatura canônica, dono (postgres), SECURITY DEFINER, search_path=''
---     e statement_timeout='5s';
---   - ACL efetiva por ALLOWLIST ESTRITA via aclexplode(proacl) e aclexplode(relacl),
---     rejeitando PUBLIC (grantee=0), anon, service_role ou qualquer papel extra
---     fora da lista examinada;
---   - integridade referencial validada e RLS / FORCE RLS.
+-- ACL APROVADA DO AMBIENTE (conferida com baseline canônico):
+--   - Funções RPC em public: `{postgres=X/postgres,authenticated=X/postgres}`
+--     (somente dono `postgres` e `authenticated` com EXECUTE sem GRANT OPTION;
+--     proibidos PUBLIC/grantee=0, anon, service_role e qualquer outro papel).
+--   - Tabela `app_private.church_liturgy_leaders`: ACL aprovada do baseline é
+--     somente o dono `postgres` (`{postgres=arwdDxtm/postgres}` após REVOKE
+--     explícito de public, anon, authenticated, service_role).
+--   - EXCEÇÃO DOCUMENTADA PARA `supabase_admin` NA TABELA:
+--     No PostgreSQL gerenciado do Supabase, `supabase_admin` é papel superuser
+--     interno da plataforma (sem exposição via PostgREST/API pública e sem
+--     vínculo com `anon`, `authenticated` ou `service_role`) que pode receber
+--     privilégios administrativos pela camada gerenciada. Por isso a allowlist
+--     de `relacl` admite apenas `postgres` e, como exceção documentada de
+--     infraestrutura, `supabase_admin` — rejeitando qualquer outro papel e
+--     emitindo NOTICE explícito se a exceção estiver presente.
+--
+-- CONSTRAINTS COMPARADAS POR DEFINIÇÃO EXATA (`pg_get_constraintdef`):
+--   - Valida as definições exatas de todas as constraints de
+--     `app_private.church_liturgy_leaders` e das constraints canônicas do
+--     baseline em `app_private.events` (não apenas a presença).
 -- ============================================================================
 
 do $$
@@ -22,12 +34,16 @@ declare
   v_proacl aclitem[];
   v_relrowsec boolean;
   v_relforcerowsec boolean;
-  v_relowner text;
+  v_relowner_oid oid;
   v_relacl aclitem[];
+  v_effective_relacl aclitem[];
+  v_has_supabase_admin_exception boolean := false;
   v_fn_name text;
   v_fn_sig text;
   v_overload_count integer;
   v_unexpected_grants text;
+  v_actual_def text;
+  v_con record;
   v_expected_names text[] := array[
     'list_church_liturgy_leaders',
     'add_church_liturgy_leader',
@@ -46,8 +62,8 @@ declare
   ];
 begin
   -- 1. Tabela app_private.church_liturgy_leaders: existência, dono, RLS, FORCE RLS e relacl allowlist
-  select pg_get_userbyid(c.relowner), c.relrowsecurity, c.relforcerowsecurity, c.relacl
-  into v_relowner, v_relrowsec, v_relforcerowsec, v_relacl
+  select c.relowner, c.relrowsecurity, c.relforcerowsecurity, c.relacl
+  into v_relowner_oid, v_relrowsec, v_relforcerowsec, v_relacl
   from pg_class c
   join pg_namespace n on n.oid = c.relnamespace
   where n.nspname = 'app_private'
@@ -58,8 +74,8 @@ begin
     raise exception 'VERIFY 030 FALHOU: tabela app_private.church_liturgy_leaders não existe.';
   end if;
 
-  if v_relowner <> 'postgres' then
-    raise exception 'VERIFY 030 FALHOU: dono da tabela church_liturgy_leaders deve ser postgres, obtido %.', v_relowner;
+  if pg_get_userbyid(v_relowner_oid) <> 'postgres' then
+    raise exception 'VERIFY 030 FALHOU: dono da tabela church_liturgy_leaders deve ser postgres, obtido %.', pg_get_userbyid(v_relowner_oid);
   end if;
 
   if not coalesce(v_relrowsec, false) or not coalesce(v_relforcerowsec, false) then
@@ -71,50 +87,88 @@ begin
     raise exception 'VERIFY 030 FALHOU: relacl NULL em app_private.church_liturgy_leaders (exige REVOKE explícito).';
   end if;
 
+  v_effective_relacl := coalesce(v_relacl, pg_catalog.acldefault('r', v_relowner_oid));
+
   select string_agg(
     case when a.grantee = 0 then 'PUBLIC' else a.grantee::regrole::text end
     || ':' || a.privilege_type,
     ', '
   )
   into v_unexpected_grants
-  from aclexplode(coalesce(v_relacl, array[]::aclitem[])) a
+  from aclexplode(v_effective_relacl) a
   where a.grantee = 0
      or a.grantee::regrole::text not in ('postgres', 'supabase_admin');
 
   if v_unexpected_grants is not null then
-    raise exception 'VERIFY 030 FALHOU: grants fora da allowlist em app_private.church_liturgy_leaders (relacl): %', v_unexpected_grants;
+    raise exception 'VERIFY 030 FALHOU: grants fora da allowlist aprovada em app_private.church_liturgy_leaders (relacl): %', v_unexpected_grants;
   end if;
 
-  -- 2. Integridade referencial e constraints validadas
-  if not exists (
+  select exists (
     select 1
-    from pg_constraint
-    where conrelid = 'app_private.church_liturgy_leaders'::regclass
-      and conname = 'church_liturgy_leaders_church_member_fkey'
-      and contype = 'f'
-      and convalidated = true
-  ) then
-    raise exception 'VERIFY 030 FALHOU: FK composta church_liturgy_leaders_church_member_fkey ausente ou não validada.';
+    from aclexplode(v_effective_relacl) a
+    where a.grantee <> 0 and a.grantee::regrole::text = 'supabase_admin'
+  ) into v_has_supabase_admin_exception;
+
+  if v_has_supabase_admin_exception then
+    raise notice 'VERIFY 030 NOTA ACL: exceção documentada supabase_admin presente em app_private.church_liturgy_leaders (papel superuser interno Supabase sem exposição PostgREST).';
   end if;
 
-  if not exists (
-    select 1
-    from pg_constraint
-    where conrelid = 'app_private.church_liturgy_leaders'::regclass
-      and conname = 'church_liturgy_leaders_church_member_unique'
-      and contype = 'u'
-  ) then
-    raise exception 'VERIFY 030 FALHOU: constraint unique church_liturgy_leaders_church_member_unique ausente.';
-  end if;
+  -- 2. Definições exatas das constraints (nova tabela + baseline em events) via pg_get_constraintdef(oid)
+  for v_con in
+    select *
+    from (values
+      ('app_private.church_liturgy_leaders', 'church_liturgy_leaders_pkey', 'p',
+       'PRIMARY KEY (id)'),
+      ('app_private.church_liturgy_leaders', 'church_liturgy_leaders_church_id_fkey', 'f',
+       'FOREIGN KEY (church_id) REFERENCES app_private.churches(id) ON DELETE RESTRICT'),
+      ('app_private.church_liturgy_leaders', 'church_liturgy_leaders_added_by_user_id_fkey', 'f',
+       'FOREIGN KEY (added_by_user_id) REFERENCES auth.users(id) ON DELETE RESTRICT'),
+      ('app_private.church_liturgy_leaders', 'church_liturgy_leaders_church_member_fkey', 'f',
+       'FOREIGN KEY (church_id, member_id) REFERENCES app_private.members(church_id, id) ON DELETE RESTRICT'),
+      ('app_private.church_liturgy_leaders', 'church_liturgy_leaders_church_member_unique', 'u',
+       'UNIQUE (church_id, member_id)'),
+      ('app_private.church_liturgy_leaders', 'church_liturgy_leaders_status_check', 'c',
+       'CHECK ((status = ANY (ARRAY[''active''::text, ''inactive''::text])))'),
+      ('app_private.events', 'events_church_id_fkey', 'f',
+       'FOREIGN KEY (church_id) REFERENCES app_private.churches(id) ON DELETE RESTRICT'),
+      ('app_private.events', 'events_church_liturgy_fkey', 'f',
+       'FOREIGN KEY (church_id, liturgy_leader_member_id) REFERENCES app_private.members(church_id, id) ON DELETE RESTRICT'),
+      ('app_private.events', 'events_dates_order', 'c',
+       'CHECK ((planned_end_at > planned_start_at))'),
+      ('app_private.events', 'events_status_check', 'c',
+       'CHECK ((status = ANY (ARRAY[''scheduled''::text, ''in_progress''::text, ''completed''::text, ''cancelled''::text])))')
+    ) as t(tbl_name, con_name, con_type, expected_def)
+  loop
+    select pg_get_constraintdef(c.oid)
+    into v_actual_def
+    from pg_constraint c
+    where c.conrelid = v_con.tbl_name::regclass
+      and c.conname = v_con.con_name
+      and c.contype = v_con.con_type
+      and c.convalidated = true;
+
+    if v_actual_def is null then
+      raise exception 'VERIFY 030 FALHOU: constraint %.% (tipo %) ausente ou não validada.',
+        v_con.tbl_name, v_con.con_name, v_con.con_type;
+    end if;
+
+    if v_actual_def <> v_con.expected_def then
+      raise exception 'VERIFY 030 FALHOU: definição divergente em %.%. Esperado=[%] Obtido=[%].',
+        v_con.tbl_name, v_con.con_name, v_con.expected_def, v_actual_def;
+    end if;
+  end loop;
 
   if exists (
     select 1
     from pg_constraint
-    where conrelid = 'app_private.church_liturgy_leaders'::regclass
+    where conrelid in (
+      'app_private.church_liturgy_leaders'::regclass,
+      'app_private.events'::regclass
+    )
       and contype = 'f'
       and convalidated = false
   ) then
-    raise exception 'VERIFY 030 FALHOU: há FK não validada em app_private.church_liturgy_leaders.';
+    raise exception 'VERIFY 030 FALHOU: há FK não validada em church_liturgy_leaders ou events.';
   end if;
 
   -- 3. Guarda contra sobrecargas inesperadas (exatamente 1 assinatura por nome em public)
@@ -152,7 +206,11 @@ begin
       raise exception 'VERIFY 030 FALHOU: % deve ser SECURITY DEFINER.', v_fn_sig;
     end if;
 
-    if not ('search_path=' = any(coalesce(v_config, array[]::text[]))) then
+    if not exists (
+      select 1
+      from unnest(coalesce(v_config, array[]::text[])) as cfg
+      where cfg in ('search_path=""', 'search_path=')
+    ) then
       raise exception 'VERIFY 030 FALHOU: % sem SET search_path = '''' (config=%).', v_fn_sig, v_config;
     end if;
 
@@ -164,7 +222,7 @@ begin
       raise exception 'VERIFY 030 FALHOU: proacl NULL em % (concede EXECUTE implícito a PUBLIC).', v_fn_sig;
     end if;
 
-    -- Allowlist estrita: SOMENTE postgres (dono) e authenticated (EXECUTE sem GRANT OPTION)
+    -- Allowlist estrita comparada com ACL aprovada do ambiente: {postgres=X/postgres,authenticated=X/postgres}
     select string_agg(
       case when a.grantee = 0 then 'PUBLIC' else a.grantee::regrole::text end
       || ':' || a.privilege_type
@@ -178,7 +236,7 @@ begin
        or (a.grantee::regrole::text = 'authenticated' and (a.privilege_type <> 'EXECUTE' or a.is_grantable));
 
     if v_unexpected_grants is not null then
-      raise exception 'VERIFY 030 FALHOU: grants fora da allowlist em %: %', v_fn_sig, v_unexpected_grants;
+      raise exception 'VERIFY 030 FALHOU: grants fora da allowlist aprovada em %: %', v_fn_sig, v_unexpected_grants;
     end if;
 
     if not has_function_privilege('authenticated', v_oid, 'EXECUTE') then
@@ -186,6 +244,6 @@ begin
     end if;
   end loop;
 
-  raise notice 'VERIFY 030 (#150) APROVADO: tabela, RLS/FORCE RLS, FKs, sem sobrecargas extras, dono e allowlist ACL conferidos.';
+  raise notice 'VERIFY 030 (#150) APROVADO: tabela, RLS/FORCE RLS, definições de constraints conferidas com baseline, sem sobrecargas extras, dono e allowlist ACL conferidos.';
 end;
 $$;
