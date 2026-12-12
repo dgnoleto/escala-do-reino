@@ -2,17 +2,30 @@
 -- 031_rollback_update_church_member_admin.sql
 -- Reversão transacional segura da migração 031 (Issue #147).
 --
--- Regras de segurança:
---   1. Executa em transação única (BEGIN ... COMMIT).
---   2. BLOQUEIA reversão destrutiva se existirem dados dependentes (contact_email
---      preenchido, recibos ou auditoria de update_church_member_admin), exigindo
---      reconciliação explícita antes de remover a coluna.
---   3. Restaura a definição canônica anterior e as ACLs de
---      public.list_church_members_admin (018_manage_church_admin.sql) na mesma
---      transação.
+-- Regras de segurança (pós-revisão Codex):
+--   1. Transação única com lock_timeout = '5s'.
+--   2. Trava TODOS os escritores concorrentes na ordem canônica das tabelas
+--      (app_private.members -> app_private.access_invitations ->
+--       app_private.command_receipts -> app_private.audit_entries) ANTES de
+--      contar dados dependentes, mantendo os locks até o COMMIT.
+--   3. BLOQUEIA reversão destrutiva se existirem dados dependentes (contact_email
+--      preenchido, recibos ou auditoria de update_church_member_admin).
+--   4. Restaura a definição canônica anterior e as ACLs de
+--      public.list_church_members_admin (docs/sql/018_manage_church_admin.sql)
+--      na mesma transação.
 -- ============================================================================
 
 begin;
+
+set local lock_timeout = '5s';
+set local statement_timeout = '30s';
+
+-- Trava escritores concorrentes ANTES de inspecionar dados dependentes (mantida até COMMIT).
+-- Ordem canônica: members -> access_invitations -> command_receipts -> audit_entries.
+lock table app_private.members in access exclusive mode;
+lock table app_private.access_invitations in share row exclusive mode;
+lock table app_private.command_receipts in share row exclusive mode;
+lock table app_private.audit_entries in share row exclusive mode;
 
 do $$
 declare
@@ -48,7 +61,7 @@ begin
 end;
 $$;
 
--- Restaura definição canônica anterior de public.list_church_members_admin (018_manage_church_admin.sql)
+-- Restaura definição canônica anterior de public.list_church_members_admin (docs/sql/018_manage_church_admin.sql)
 create or replace function public.list_church_members_admin(
   p_church_id uuid,
   p_status_filter text default 'all',

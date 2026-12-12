@@ -318,37 +318,74 @@ describe('Issue #147 — Editar dados de membro somente para administrador (pós
     assert.match(JSON.stringify(renderer.toJSON()), /Acesso Restrito/);
   });
 
-  test('Contrato SQL 031, verify, rollback e rehearsal (#147 pós-Codex)', () => {
+  test('Contrato SQL 031, verify, rollback, rehearsal, preflight e concorrência (#147 pós-revisão Codex 2ª rodada)', () => {
     const sql = fs.readFileSync(path.resolve('docs/sql/031_update_church_member_admin.sql'), 'utf8');
     const verifySql = fs.readFileSync(path.resolve('docs/sql/031_verify_update_church_member_admin.sql'), 'utf8');
     const rollbackSql = fs.readFileSync(path.resolve('docs/sql/031_rollback_update_church_member_admin.sql'), 'utf8');
     const rehearsalSql = fs.readFileSync(path.resolve('docs/sql/031_rehearsal_update_church_member_admin.sql'), 'utf8');
+    const preflightSql = fs.readFileSync(path.resolve('docs/sql/031_preflight_update_church_member_admin.sql'), 'utf8');
+    const concGuide = fs.readFileSync(path.resolve('docs/sql/concurrency/031_concurrency_rehearsal_guide.md'), 'utf8');
+    const concA = fs.readFileSync(path.resolve('docs/sql/concurrency/031_concurrency_session_a.sql'), 'utf8');
+    const concB = fs.readFileSync(path.resolve('docs/sql/concurrency/031_concurrency_session_b.sql'), 'utf8');
 
-    // Achado #1: ZERO UPDATE auth.users
+    // Achado #1 (2ª rodada): ZERO UPDATE auth.users + predicado unificado 5 condições em listagem e mutação
     assert.equal(/update\s+auth\.users/i.test(sql), false, 'SQL 031 não pode alterar auth.users');
-    // Achado #2: trava por redeemed_at e conta auth.users existente
     assert.match(sql, /redeemed_at is not null/i);
     assert.match(sql, /errcode = 'P0026'/i);
-    // Achado #3: gate church_admin_continuity + conta antes de membro antes de vínculo
+    const listSection = sql.slice(sql.indexOf('create or replace function public.list_church_members_admin'), sql.indexOf('create or replace function public.update_church_member_admin'));
+    const mutSection = sql.slice(sql.indexOf('create or replace function public.update_church_member_admin'));
+    assert.match(listSection, /ai\.recipient_email[\s\S]*auth\.users/i, 'list_church_members_admin deve verificar recipient_email de convite pendente em auth.users');
+    assert.match(listSection, /m\.contact_email[\s\S]*ai\.recipient_email/i, 'list_church_members_admin deve verificar divergência contact_email vs recipient_email');
+    assert.match(mutSection, /ai\.recipient_email[\s\S]*auth\.users/i, 'update_church_member_admin deve verificar recipient_email de convite pendente em auth.users');
+    assert.match(mutSection, /v_target_member\.contact_email[\s\S]*ai\.recipient_email/i, 'update_church_member_admin deve verificar divergência contact_email vs recipient_email');
+
+    // Achado #2 (2ª rodada): ordem física dos locks alinhada à SQL 011/016/028 + advisories por e-mail e por usuário
     assert.match(sql, /church_admin_continuity/);
-    // Achado #4: p_expected_updated_at obrigatório (sem default null)
-    assert.match(sql, /p_expected_updated_at text\s*\)/);
-    assert.match(sql, /Precondição de versão \(p_expected_updated_at\) é obrigatória/i);
-    // Achado #5: rollback bloqueia dados dependentes e restaura list_church_members_admin na mesma transação
+    assert.match(sql, /escala_elegibilidade_email:/);
+    assert.match(sql, /escala_elegibilidade_usuario:/);
+    assert.match(sql, /ORDEM FÍSICA GLOBAL DE LOCKS/i);
+
+    // Achado #3 (2ª rodada): guarda de rollback trava escritores ANTES de contar dados dependentes e mantém até COMMIT
+    const lockPos = rollbackSql.search(/lock table app_private\.members in access exclusive mode/i);
+    const countPos = rollbackSql.search(/from app_private\.command_receipts/i);
+    assert.ok(lockPos > -1 && countPos > -1 && lockPos < countPos, 'Rollback deve adquirir LOCK TABLE antes de contar dados dependentes');
+    assert.match(rollbackSql, /lock_timeout/i);
     assert.match(rollbackSql, /ROLLBACK 031 BLOQUEADO/i);
     assert.match(rollbackSql, /create or replace function public\.list_church_members_admin/i);
     assert.match(rollbackSql, /revoke all on function public\.list_church_members_admin\([^)]+\) from public, anon, service_role/i);
-    // Achado #6: recusa uniforme 42501
-    assert.match(sql, /c_auth_err constant text := 'Acesso administrativo não autorizado nesta igreja\.'/);
-    // Achado #7: ensaio com granted_by_user_id, 72 hours, concorrência e replay pós-revogação
+
+    // Achado #4 (2ª rodada): ensaio com 2 admins elegíveis (trigger ativo, sem 23514) + casos P0026 novos
+    assert.match(rehearsalSql, /v_admin2_user/);
     assert.match(rehearsalSql, /granted_by_user_id/);
     assert.match(rehearsalSql, /interval '72 hours'/);
     assert.match(rehearsalSql, /Replay após revogação/i);
-    // Achado #8: verify assertivo (DO $$ + RAISE EXCEPTION + relacl + proacl + service_role)
+    assert.match(rehearsalSql, /divergente/i);
+
+    // Achado #5 (2ª rodada): concorrência em duas sessões independentes (pg_blocking_pids + P0019) + 3 cenários de rollback + checklist HTTP
+    assert.match(concA, /pg_blocking_pids/);
+    assert.match(concA, /SESSION_A_READY_HOLDING_LOCK/);
+    assert.match(concB, /P0019/);
+    assert.match(concB, /PASS_SESSION_B_P0019/);
+    assert.match(concGuide, /Cenário R1/i);
+    assert.match(concGuide, /Cenário R2/i);
+    assert.match(concGuide, /Cenário R3/i);
+    assert.match(concGuide, /PostgREST/i);
+
+    // Achado #6 (2ª rodada): verify falha diante de sobrecargas inesperadas e allowlist estrita via aclexplode
     assert.match(verifySql, /raise exception 'VERIFY 031 FALHOU/i);
-    assert.match(verifySql, /c\.relacl/i);
-    assert.match(verifySql, /service_role/i);
-    // Achado #9: recibo sem e-mail em texto puro
+    assert.match(verifySql, /v_overload_count <> 1/i);
+    assert.match(verifySql, /aclexplode\(v_proacl\)/i);
+    assert.match(verifySql, /aclexplode\(coalesce\(v_relacl/i);
+
+    // Achado #7 (2ª rodada): preflight agregado somente leitura sem extrapolar teste ao piloto
+    assert.match(preflightSql, /open_invitations_linked_to_auth_users/);
+    assert.match(preflightSql, /members_with_contact_diverging_from_open_invitation/);
+    assert.match(preflightSql, /NÃO extrapolar/i);
+
+    // Garantias preservadas da 1ª rodada
+    assert.match(sql, /p_expected_updated_at text\s*\)/);
+    assert.match(sql, /Precondição de versão \(p_expected_updated_at\) é obrigatória/i);
+    assert.match(sql, /c_auth_err constant text := 'Acesso administrativo não autorizado nesta igreja\.'/);
     assert.equal(/'email', case when v_email_changed/i.test(sql), false);
   });
 });
