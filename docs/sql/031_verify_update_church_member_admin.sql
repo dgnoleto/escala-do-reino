@@ -1,29 +1,34 @@
 -- ============================================================================
 -- 031_verify_update_church_member_admin.sql
--- Verificação assertiva (allowlist + definições de constraints) — Migration 031 (Issue #147)
--- Revisão corretiva 3 — pós-revisão completa do Codex (12/12/2026)
+-- Verificação assertiva (allowlist + conjunto completo de constraints do escopo)
+-- Migration 031 (Issue #147) — Revisão corretiva 4 (pós-3ª rodada do Codex, 12/12/2026)
 --
--- ACL APROVADA DO AMBIENTE (conferida com baseline canônico):
---   - Funções RPC em public: `{postgres=X/postgres,authenticated=X/postgres}`
---     (somente dono `postgres` e `authenticated` com EXECUTE sem GRANT OPTION;
---     proibidos PUBLIC/grantee=0, anon, service_role e qualquer outro papel).
---   - Tabela `app_private.members`: ACL aprovada do baseline é somente o dono
---     `postgres` (`{postgres=arwdDxtm/postgres}` ou `relacl IS NULL` ->
---     `acldefault('r', relowner)` = `postgres`).
---   - EXCEÇÃO DOCUMENTADA PARA `supabase_admin` NA TABELA:
---     No PostgreSQL gerenciado do Supabase, `supabase_admin` é papel superuser
---     interno da plataforma (sem exposição via PostgREST/API pública e sem
---     vínculo com `anon`, `authenticated` ou `service_role`) que pode receber
---     privilégios administrativos pela camada gerenciada. Por isso a allowlist
---     de `relacl` admite apenas `postgres` e, como exceção documentada de
---     infraestrutura, `supabase_admin` — rejeitando qualquer outro papel e
---     emitindo NOTICE explícito se a exceção estiver presente.
---
--- CONSTRAINTS COMPARADAS POR DEFINIÇÃO EXATA (`pg_get_constraintdef`):
---   - Valida a definição exata da nova constraint `members_contact_email_valid`
---     e das constraints canônicas do baseline em `app_private.members`,
---     `app_private.access_invitations` e `app_private.church_access` (não apenas
---     a presença).
+-- DELIMITAÇÃO EXPLÍCITA DE ESCOPO COBERTO POR ESTE VERIFY:
+--   Cobre 100% dos objetos alterados ou diretamente dependentes da migração 031:
+--     1. Coluna `app_private.members.contact_email` (tipo `text`, nullable).
+--     2. Conjunto COMPLETO de constraints (contagem exata + `pg_get_constraintdef`)
+--        nas 3 tabelas tocadas pela 031:
+--        - `app_private.members`: 7/7 constraints (6 baseline + `members_contact_email_valid`);
+--        - `app_private.access_invitations`: 16/16 constraints (incluindo
+--          `access_invitations_redemption_time` e `access_invitations_revocation_time`);
+--        - `app_private.church_access`: 12/12 constraints (incluindo
+--          `church_access_revocation_time`).
+--     3. Trigger monotônico `members_touch_updated_at` (`tgenabled = 'O'`) e função
+--        `app_private.touch_member_updated_at()` garantindo avanço de `updated_at`
+--        independente de `statement_timestamp()`.
+--     4. RLS e `relacl` de `app_private.members` sob allowlist ESTRITA `('postgres')`
+--        — confirmada no catálogo do laboratório (`escala_rehearsal_086c`), onde
+--        `supabase_admin` é superuser (`rolsuper = t`) e NÃO possui grant direto em
+--        `relacl` (`relacl` efetivo = `{postgres=arwdDxtm/postgres}`). Nenhuma exceção
+--        não confirmada para `supabase_admin` é aceita silenciosamente.
+--     5. Conjunto completo das 2 RPCs da 031 (`update_church_member_admin`,
+--        `list_church_members_admin`): sobrecargas = 1, assinatura canônica, dono
+--        `postgres`, `SECURITY DEFINER`, `search_path=""`, `statement_timeout=5s`,
+--        `proacl` exato `{postgres=X/postgres,authenticated=X/postgres}` (allowlist
+--        `postgres` + `authenticated` EXECUTE sem GRANT OPTION) e ausência absoluta
+--        de `UPDATE auth.users`.
+--   Fora do escopo deste verify: tabelas e RPCs de outros módulos (cobertos pelos
+--   respectivos scripts de verify do baseline e pelo preflight de catálogo #58).
 -- ============================================================================
 
 do $$
@@ -37,13 +42,16 @@ declare
   v_relowner_oid oid;
   v_relacl aclitem[];
   v_effective_relacl aclitem[];
-  v_has_supabase_admin_exception boolean := false;
   v_overload_count integer;
   v_unexpected_grants text;
   v_actual_def text;
+  v_actual_count integer;
+  v_expected_count integer;
+  v_trigger_fn_def text;
   v_fn_name text;
   v_fn_sig text;
   v_con record;
+  v_tbl_count record;
   v_expected_names text[] := array[
     'update_church_member_admin',
     'list_church_members_admin'
@@ -66,12 +74,31 @@ begin
     raise exception 'VERIFY 031 FALHOU: coluna app_private.members.contact_email ausente ou tipo divergente.';
   end if;
 
-  -- 2. Definições exatas das constraints (nova + baseline) via pg_get_constraintdef(oid)
+  -- 2. Contagem total de constraints por tabela (garante 100% de cobertura sem constraints extras não auditadas)
+  for v_tbl_count in
+    select * from (values
+      ('app_private.members', 7),
+      ('app_private.access_invitations', 16),
+      ('app_private.church_access', 12)
+    ) as tc(tbl_name, expected_total)
+  loop
+    select count(*) into v_actual_count
+    from pg_constraint
+    where conrelid = v_tbl_count.tbl_name::regclass;
+
+    if v_actual_count <> v_tbl_count.expected_total then
+      raise exception 'VERIFY 031 FALHOU: contagem de constraints divergente em % (esperado=%, obtido=%).',
+        v_tbl_count.tbl_name, v_tbl_count.expected_total, v_actual_count;
+    end if;
+  end loop;
+
+  -- 3. Definições exatas de TODAS as 35 constraints (7 members + 16 access_invitations + 12 church_access)
   for v_con in
     select *
     from (values
-      ('app_private.members', 'members_contact_email_valid', 'c',
-       'CHECK (((contact_email IS NULL) OR ((contact_email = lower(btrim(contact_email))) AND ((char_length(contact_email) >= 3) AND (char_length(contact_email) <= 254)) AND (contact_email ~ ''^[^@\s]+@[^@\s]+\.[^@\s]+$''::text))))'),
+      -- app_private.members (7/7)
+      ('app_private.members', 'members_pkey', 'p',
+       'PRIMARY KEY (id)'),
       ('app_private.members', 'members_church_id_fkey', 'f',
        'FOREIGN KEY (church_id) REFERENCES app_private.churches(id) ON DELETE RESTRICT'),
       ('app_private.members', 'members_church_id_id_unique', 'u',
@@ -82,32 +109,66 @@ begin
        'CHECK (((display_name = btrim(display_name)) AND ((char_length(display_name) >= 1) AND (char_length(display_name) <= 120))))'),
       ('app_private.members', 'members_status_check', 'c',
        'CHECK ((status = ANY (ARRAY[''active''::text, ''inactive''::text])))'),
+      ('app_private.members', 'members_contact_email_valid', 'c',
+       'CHECK (((contact_email IS NULL) OR ((contact_email = lower(btrim(contact_email))) AND ((char_length(contact_email) >= 3) AND (char_length(contact_email) <= 254)) AND (contact_email ~ ''^[^@\s]+@[^@\s]+\.[^@\s]+$''::text))))'),
+      -- app_private.access_invitations (16/16)
+      ('app_private.access_invitations', 'access_invitations_pkey', 'p',
+       'PRIMARY KEY (id)'),
       ('app_private.access_invitations', 'access_invitations_church_id_fkey', 'f',
        'FOREIGN KEY (church_id) REFERENCES app_private.churches(id) ON DELETE RESTRICT'),
+      ('app_private.access_invitations', 'access_invitations_issued_by_user_id_fkey', 'f',
+       'FOREIGN KEY (issued_by_user_id) REFERENCES auth.users(id) ON DELETE RESTRICT'),
       ('app_private.access_invitations', 'access_invitations_member_fk', 'f',
        'FOREIGN KEY (church_id, member_id) REFERENCES app_private.members(church_id, id) ON DELETE RESTRICT'),
+      ('app_private.access_invitations', 'access_invitations_redeemed_by_user_id_fkey', 'f',
+       'FOREIGN KEY (redeemed_by_user_id) REFERENCES auth.users(id) ON DELETE RESTRICT'),
+      ('app_private.access_invitations', 'access_invitations_revoked_by_user_id_fkey', 'f',
+       'FOREIGN KEY (revoked_by_user_id) REFERENCES auth.users(id) ON DELETE RESTRICT'),
+      ('app_private.access_invitations', 'access_invitations_token_digest_key', 'u',
+       'UNIQUE (token_digest)'),
+      ('app_private.access_invitations', 'invitations_request_reference_unique', 'u',
+       'UNIQUE (church_id, member_id, id, redeemed_by_user_id, expires_at)'),
       ('app_private.access_invitations', 'access_invitations_expiration', 'c',
        'CHECK ((expires_at = (issued_at + ''72:00:00''::interval)))'),
       ('app_private.access_invitations', 'access_invitations_recipient_valid', 'c',
        'CHECK (((recipient_email = btrim(recipient_email)) AND ((char_length(recipient_email) >= 3) AND (char_length(recipient_email) <= 254))))'),
       ('app_private.access_invitations', 'access_invitations_redemption_pair', 'c',
        'CHECK ((((redeemed_at IS NULL) AND (redeemed_by_user_id IS NULL)) OR ((redeemed_at IS NOT NULL) AND (redeemed_by_user_id IS NOT NULL))))'),
+      ('app_private.access_invitations', 'access_invitations_redemption_time', 'c',
+       'CHECK (((redeemed_at >= issued_at) AND (redeemed_at < expires_at)))'),
       ('app_private.access_invitations', 'access_invitations_revocation_pair', 'c',
        'CHECK ((((revoked_at IS NULL) AND (revoked_by_user_id IS NULL)) OR ((revoked_at IS NOT NULL) AND (revoked_by_user_id IS NOT NULL))))'),
+      ('app_private.access_invitations', 'access_invitations_revocation_time', 'c',
+       'CHECK ((revoked_at >= issued_at))'),
       ('app_private.access_invitations', 'access_invitations_terminal_state', 'c',
        'CHECK ((NOT ((redeemed_at IS NOT NULL) AND (revoked_at IS NOT NULL))))'),
+      ('app_private.access_invitations', 'access_invitations_token_digest_check', 'c',
+       'CHECK ((octet_length(token_digest) = 32))'),
+      -- app_private.church_access (12/12)
+      ('app_private.church_access', 'church_access_pkey', 'p',
+       'PRIMARY KEY (id)'),
       ('app_private.church_access', 'church_access_church_id_fkey', 'f',
        'FOREIGN KEY (church_id) REFERENCES app_private.churches(id) ON DELETE RESTRICT'),
+      ('app_private.church_access', 'church_access_granted_by_user_id_fkey', 'f',
+       'FOREIGN KEY (granted_by_user_id) REFERENCES auth.users(id) ON DELETE RESTRICT'),
       ('app_private.church_access', 'church_access_member_fk', 'f',
        'FOREIGN KEY (church_id, member_id) REFERENCES app_private.members(church_id, id) ON DELETE RESTRICT'),
-      ('app_private.church_access', 'church_access_user_unique', 'u',
-       'UNIQUE (church_id, user_id)'),
+      ('app_private.church_access', 'church_access_revoked_by_user_id_fkey', 'f',
+       'FOREIGN KEY (revoked_by_user_id) REFERENCES auth.users(id) ON DELETE RESTRICT'),
+      ('app_private.church_access', 'church_access_user_id_fkey', 'f',
+       'FOREIGN KEY (user_id) REFERENCES auth.users(id) ON DELETE RESTRICT'),
       ('app_private.church_access', 'church_access_member_unique', 'u',
        'UNIQUE (church_id, member_id)'),
+      ('app_private.church_access', 'church_access_user_unique', 'u',
+       'UNIQUE (church_id, user_id)'),
       ('app_private.church_access', 'church_access_onboarding_required', 'c',
        'CHECK (((status <> ''active''::text) OR (onboarding_completed_at IS NOT NULL)))'),
       ('app_private.church_access', 'church_access_revocation_state', 'c',
-       'CHECK ((((status = ''active''::text) AND (revoked_at IS NULL) AND (revoked_by_user_id IS NULL)) OR ((status = ''revoked''::text) AND (revoked_at IS NOT NULL) AND (revoked_by_user_id IS NOT NULL))))')
+       'CHECK ((((status = ''active''::text) AND (revoked_at IS NULL) AND (revoked_by_user_id IS NULL)) OR ((status = ''revoked''::text) AND (revoked_at IS NOT NULL) AND (revoked_by_user_id IS NOT NULL))))'),
+      ('app_private.church_access', 'church_access_revocation_time', 'c',
+       'CHECK ((revoked_at >= granted_at))'),
+      ('app_private.church_access', 'church_access_status_check', 'c',
+       'CHECK ((status = ANY (ARRAY[''active''::text, ''revoked''::text])))')
     ) as t(tbl_name, con_name, con_type, expected_def)
   loop
     select pg_get_constraintdef(c.oid)
@@ -129,7 +190,26 @@ begin
     end if;
   end loop;
 
-  -- 3. RLS e ACL efetiva por allowlist em app_private.members
+  -- 4. Trigger monotônico members_touch_updated_at (evita regressão para statement_timestamp())
+  if not exists (
+    select 1
+    from pg_trigger tg
+    where tg.tgrelid = 'app_private.members'::regclass
+      and tg.tgname = 'members_touch_updated_at'
+      and tg.tgenabled = 'O'
+      and not tg.tgisinternal
+  ) then
+    raise exception 'VERIFY 031 FALHOU: trigger members_touch_updated_at ausente ou desabilitado em app_private.members.';
+  end if;
+
+  select pg_get_functiondef('app_private.touch_member_updated_at()'::regprocedure) into v_trigger_fn_def;
+  if v_trigger_fn_def !~* 'greatest\(clock_timestamp\(\),\s*old\.updated_at\s*\+\s*interval\s*''1 microsecond''\)' then
+    raise exception 'VERIFY 031 FALHOU: app_private.touch_member_updated_at() não aplica avanço monotônico estrito com clock_timestamp().';
+  end if;
+
+  -- 5. RLS e ACL efetiva sob allowlist ESTRITA ('postgres') em app_private.members
+  -- (Confirmado no catálogo do laboratório: relacl efetivo contém somente o dono postgres;
+  --  nenhuma exceção não confirmada para supabase_admin é admitida silenciosamente.)
   select c.relowner, c.relrowsecurity, c.relacl
   into v_relowner_oid, v_relrowsec, v_relacl
   from pg_class c
@@ -154,38 +234,13 @@ begin
   into v_unexpected_grants
   from aclexplode(v_effective_relacl) a
   where a.grantee = 0
-     or a.grantee::regrole::text not in ('postgres', 'supabase_admin');
+     or a.grantee::regrole::text <> 'postgres';
 
   if v_unexpected_grants is not null then
-    raise exception 'VERIFY 031 FALHOU: grants fora da allowlist aprovada em app_private.members (relacl): %', v_unexpected_grants;
+    raise exception 'VERIFY 031 FALHOU: grants fora da allowlist estrita (somente postgres) em app_private.members (relacl): %', v_unexpected_grants;
   end if;
 
-  select exists (
-    select 1
-    from aclexplode(v_effective_relacl) a
-    where a.grantee <> 0 and a.grantee::regrole::text = 'supabase_admin'
-  ) into v_has_supabase_admin_exception;
-
-  if v_has_supabase_admin_exception then
-    raise notice 'VERIFY 031 NOTA ACL: exceção documentada supabase_admin presente em app_private.members (papel superuser interno Supabase sem exposição PostgREST).';
-  end if;
-
-  -- 4. Integridade referencial global (nenhuma FK não validada)
-  if exists (
-    select 1
-    from pg_constraint
-    where conrelid in (
-      'app_private.members'::regclass,
-      'app_private.access_invitations'::regclass,
-      'app_private.church_access'::regclass
-    )
-      and contype = 'f'
-      and convalidated = false
-  ) then
-    raise exception 'VERIFY 031 FALHOU: existe chave estrangeira não validada nas tabelas de membros/convites/acesso.';
-  end if;
-
-  -- 5. Guarda contra sobrecargas inesperadas (exatamente 1 assinatura por nome em public)
+  -- 6. Guarda contra sobrecargas inesperadas (exatamente 1 assinatura por nome em public)
   foreach v_fn_name in array v_expected_names loop
     select count(*)
     into v_overload_count
@@ -199,7 +254,7 @@ begin
     end if;
   end loop;
 
-  -- 6. Assinatura exata, dono, SECURITY DEFINER, config e allowlist estrita em proacl
+  -- 7. Assinatura exata, dono, SECURITY DEFINER, config e allowlist estrita em proacl
   foreach v_fn_sig in array v_expected_sigs loop
     begin
       v_oid := v_fn_sig::regprocedure;
@@ -258,11 +313,11 @@ begin
     end if;
   end loop;
 
-  -- 7. Confirma ausência absoluta de UPDATE auth.users no corpo
+  -- 8. Confirma ausência absoluta de UPDATE auth.users no corpo
   if pg_get_functiondef('public.update_church_member_admin(uuid,uuid,uuid,text,text,text)'::regprocedure) ~* 'update\s+auth\.users' then
     raise exception 'VERIFY 031 FALHOU: update_church_member_admin não pode conter UPDATE auth.users.';
   end if;
 
-  raise notice 'VERIFY 031 (#147) APROVADO: definições de constraints conferidas com baseline, sem sobrecargas extras, allowlist ACL estrita e RLS conferidos.';
+  raise notice 'VERIFY 031 (#147) APROVADO: 35/35 constraints conferidas por definição, trigger monotônico, sobrecargas=1, allowlist ACL estrita (postgres / authenticated) e RLS conferidos.';
 end;
 $$;

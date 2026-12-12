@@ -1,24 +1,57 @@
 -- =============================================================================
 -- PREFLIGHT AGREGADO E SOMENTE LEITURA — Migration 031 (Issue #147)
--- Revisão corretiva 3 — pós-revisão completa do Codex (12/12/2026)
+-- Revisão corretiva 4 — pós-3ª rodada do Codex (12/12/2026)
 -- =============================================================================
--- 1. Esta consulta é ESTRITAMENTE SOMENTE LEITURA e retorna apenas contagens
---    agregadas (sem PII, sem e-mails, sem nomes e sem UUIDs individuais).
--- 2. NÃO extrapolar contagem zero no banco de teste (yshmtmjqwwsjrclhaqaf)
+-- 1. ESTRITAMENTE SOMENTE LEITURA (funciona inclusive sob TRANSACTION READ ONLY)
+--    e retorna apenas contagens agregadas (sem PII, sem e-mails, sem nomes e
+--    sem UUIDs individuais).
+-- 2. EXECUTÁVEL ANTES E DEPOIS DA INSTALAÇÃO DA MIGRAÇÃO 031:
+--    - Usa `to_jsonb(m)->>'contact_email'` para ler o contato cadastral sem
+--      falhar quando a coluna `app_private.members.contact_email` ainda não
+--      existe (estado PRÉ-031).
+--    - Informa o estado detectado na coluna `preflight_stage`:
+--        * 'PRE_031_SEM_CONTACT_EMAIL'  -> antes da 031 (contagens exclusivas
+--          de contact_email retornam NULL para não confundir "indisponível"
+--          com zero).
+--        * 'POS_031_COM_CONTACT_EMAIL'  -> após a 031 (todas as contagens de
+--          impacto e diagnóstico são calculadas com o predicado completo).
+-- 3. SEPARAÇÃO EXPLÍCITA DE COLUNAS POR ESTADO:
+--    - [PRÉ e PÓS-031 | IMPACTO P0026]:
+--        * open_invitations_linked_to_auth_users
+--        * open_invitations_with_existing_church_access
+--        * unredeemed_active_members_locked_by_p0026_guard
+--    - [SOMENTE PÓS-031 | IMPACTO P0026 — NULL em PRÉ-031]:
+--        * active_members_contact_linked_to_auth_without_access
+--        * members_with_contact_diverging_from_open_invitation
+--    - [PRÉ e PÓS-031 | DIAGNÓSTICO AMPLO — NÃO BLOQUEIA P0026]:
+--        * diagnostic_open_invitations_without_contact_email
+-- 4. NÃO extrapolar contagem zero no banco de teste (yshmtmjqwwsjrclhaqaf)
 --    para o banco piloto (jvpctgqudvjealzileib). Antes de qualquer aplicação
 --    no piloto, executar este preflight sob autorização expressa do responsável.
--- 3. Mesmo que qualquer contagem de impacto abaixo seja > 0 em produção/piloto,
---    a migration 031 aplica P0026 (e email_locked = true na listagem) usando
---    exatamente o mesmo predicado de 5 condições.
--- 4. Alinhamento com a RPC (Parte C, Achado #1): os contadores de impacto de
---    divergência aplicam a MESMA condição de não nulidade da RPC
---    (`m.contact_email is not null and btrim(m.contact_email) <> ''`).
---    Contato cadastral NULL NÃO é contado como divergência nem gera P0026;
---    a contagem informativa ampla fica separada e rotulada explicitamente como
---    diagnóstico (`diagnostic_open_invitations_without_contact_email`).
 -- =============================================================================
 
-with open_invitations as (
+with schema_state as (
+  select exists (
+    select 1
+    from information_schema.columns as cols
+    where cols.table_schema = 'app_private'
+      and cols.table_name = 'members'
+      and cols.column_name = 'contact_email'
+  ) as has_contact_email_col
+),
+members_projected as (
+  select
+    m.id,
+    m.church_id,
+    m.status,
+    case
+      when ss.has_contact_email_col then nullif(btrim(to_jsonb(m)->>'contact_email'), '')
+      else null::text
+    end as contact_email_clean
+  from app_private.members as m
+  cross join schema_state as ss
+),
+open_invitations as (
   select
     ai.id,
     ai.church_id,
@@ -36,7 +69,14 @@ active_auth_emails as (
     and btrim(u.email) <> ''
 )
 select
-  -- [IMPACTO P0026] 1. Convites abertos cujo destinatário já possui conta ativa em auth.users
+  -- Identificação explícita do estado do esquema
+  case
+    when ss.has_contact_email_col then 'POS_031_COM_CONTACT_EMAIL'
+    else 'PRE_031_SEM_CONTACT_EMAIL'
+  end as preflight_stage,
+  ss.has_contact_email_col as contact_email_available,
+
+  -- [PRÉ e PÓS-031 | IMPACTO P0026] 1. Convites abertos cujo destinatário já possui conta ativa em auth.users
   (
     select count(*)::bigint
     from open_invitations as oi
@@ -44,39 +84,7 @@ select
       on ae.norm_email = oi.norm_recipient_email
   ) as open_invitations_linked_to_auth_users,
 
-  -- [IMPACTO P0026] 2. Membros ativos cujo contact_email não nulo possui conta ativa em auth.users,
-  --                    mesmo sem vínculo ainda registrado em church_access
-  (
-    select count(*)::bigint
-    from app_private.members as m
-    join active_auth_emails as ae
-      on ae.norm_email = lower(btrim(m.contact_email))
-    where m.status = 'active'
-      and m.contact_email is not null
-      and btrim(m.contact_email) <> ''
-      and not exists (
-        select 1
-        from app_private.church_access as ca
-        where ca.church_id = m.church_id
-          and ca.member_id = m.id
-      )
-  ) as active_members_contact_linked_to_auth_without_access,
-
-  -- [IMPACTO P0026] 3. Divergências reais entre members.contact_email (NÃO NULO) e
-  --                    access_invitations.recipient_email em convites abertos
-  --                    (mesmo predicado de não nulidade da RPC update_church_member_admin)
-  (
-    select count(distinct (m.church_id, m.id))::bigint
-    from app_private.members as m
-    join open_invitations as oi
-      on oi.church_id = m.church_id
-     and oi.member_id = m.id
-    where m.contact_email is not null
-      and btrim(m.contact_email) <> ''
-      and lower(btrim(m.contact_email)) <> oi.norm_recipient_email
-  ) as members_with_contact_diverging_from_open_invitation,
-
-  -- [IMPACTO P0026] 4. Convites abertos para membros que já possuem algum registro em church_access
+  -- [PRÉ e PÓS-031 | IMPACTO P0026] 2. Convites abertos para membros que já possuem registro em church_access
   (
     select count(*)::bigint
     from open_invitations as oi
@@ -88,33 +96,66 @@ select
     )
   ) as open_invitations_with_existing_church_access,
 
-  -- [IMPACTO P0026] 5. Membros ativos sem convite resgatado que ficam com email_locked = true / P0026
-  --                    pelo predicado exato de 5 condições da migration 031
+  -- [SOMENTE PÓS-031 | IMPACTO P0026 — NULL antes da 031] 3. Membros ativos cujo contact_email não nulo possui conta ativa em auth.users sem vínculo em church_access
+  case
+    when ss.has_contact_email_col then (
+      select count(*)::bigint
+      from members_projected as mp
+      join active_auth_emails as ae
+        on ae.norm_email = lower(mp.contact_email_clean)
+      where mp.status = 'active'
+        and mp.contact_email_clean is not null
+        and not exists (
+          select 1
+          from app_private.church_access as ca
+          where ca.church_id = mp.church_id
+            and ca.member_id = mp.id
+        )
+    )
+    else null::bigint
+  end as active_members_contact_linked_to_auth_without_access,
+
+  -- [SOMENTE PÓS-031 | IMPACTO P0026 — NULL antes da 031] 4. Divergências reais entre contact_email não nulo e recipient_email de convite aberto
+  case
+    when ss.has_contact_email_col then (
+      select count(distinct (mp.church_id, mp.id))::bigint
+      from members_projected as mp
+      join open_invitations as oi
+        on oi.church_id = mp.church_id
+       and oi.member_id = mp.id
+      where mp.contact_email_clean is not null
+        and lower(mp.contact_email_clean) <> oi.norm_recipient_email
+    )
+    else null::bigint
+  end as members_with_contact_diverging_from_open_invitation,
+
+  -- [PRÉ e PÓS-031 | IMPACTO P0026] 5. Membros ativos sem convite resgatado que ficam com email_locked = true / P0026
+  -- (Em PRÉ-031 avalia as condições já existentes: vínculo church_access ou convite aberto ligado a auth.users;
+  --  em PÓS-031 avalia integralmente as 5 condições, incluindo contact_email.)
   (
     select count(*)::bigint
-    from app_private.members as m
-    where m.status = 'active'
+    from members_projected as mp
+    where mp.status = 'active'
       and not exists (
         select 1
         from app_private.access_invitations as ai
-        where ai.church_id = m.church_id
-          and ai.member_id = m.id
+        where ai.church_id = mp.church_id
+          and ai.member_id = mp.id
           and ai.redeemed_at is not null
       )
       and (
         exists (
           select 1
           from app_private.church_access as ca
-          where ca.church_id = m.church_id
-            and ca.member_id = m.id
+          where ca.church_id = mp.church_id
+            and ca.member_id = mp.id
         )
         or (
-          m.contact_email is not null
-          and btrim(m.contact_email) <> ''
+          mp.contact_email_clean is not null
           and exists (
             select 1
             from active_auth_emails as ae
-            where ae.norm_email = lower(btrim(m.contact_email))
+            where ae.norm_email = lower(mp.contact_email_clean)
           )
         )
         or exists (
@@ -122,32 +163,31 @@ select
           from open_invitations as oi
           join active_auth_emails as ae
             on ae.norm_email = oi.norm_recipient_email
-          where oi.church_id = m.church_id
-            and oi.member_id = m.id
+          where oi.church_id = mp.church_id
+            and oi.member_id = mp.id
         )
         or (
-          m.contact_email is not null
-          and btrim(m.contact_email) <> ''
+          mp.contact_email_clean is not null
           and exists (
             select 1
             from open_invitations as oi
-            where oi.church_id = m.church_id
-              and oi.member_id = m.id
-              and lower(btrim(m.contact_email)) <> oi.norm_recipient_email
+            where oi.church_id = mp.church_id
+              and oi.member_id = mp.id
+              and lower(mp.contact_email_clean) <> oi.norm_recipient_email
           )
         )
       )
   ) as unredeemed_active_members_locked_by_p0026_guard,
 
-  -- [DIAGNÓSTICO AMPLO — NÃO BLOQUEIA P0026]
-  -- Membros ativos com convite aberto e contact_email NULL (estado normal pré-031;
-  -- NÃO representa divergência nem ativa P0026).
+  -- [PRÉ e PÓS-031 | DIAGNÓSTICO AMPLO — NÃO BLOQUEIA P0026]
+  -- Membros ativos com convite aberto e sem contact_email preenchido (estado normal pré-031).
   (
-    select count(distinct (m.church_id, m.id))::bigint
-    from app_private.members as m
+    select count(distinct (mp.church_id, mp.id))::bigint
+    from members_projected as mp
     join open_invitations as oi
-      on oi.church_id = m.church_id
-     and oi.member_id = m.id
-    where m.status = 'active'
-      and (m.contact_email is null or btrim(m.contact_email) = '')
-  ) as diagnostic_open_invitations_without_contact_email;
+      on oi.church_id = mp.church_id
+     and oi.member_id = mp.id
+    where mp.status = 'active'
+      and mp.contact_email_clean is null
+  ) as diagnostic_open_invitations_without_contact_email
+from schema_state as ss;

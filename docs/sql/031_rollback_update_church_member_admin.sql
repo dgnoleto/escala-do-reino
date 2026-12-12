@@ -1,39 +1,69 @@
 -- ============================================================================
 -- 031_rollback_update_church_member_admin.sql
 -- Reversão transacional segura da migração 031 (Issue #147).
--- Revisão corretiva 3 — pós-revisão completa do Codex (12/12/2026)
+-- Revisão corretiva 4 — pós-3ª rodada do Codex (12/12/2026)
 --
--- PRÉ-CONDIÇÃO OPERACIONAL OBRIGATÓRIA — QUIESCÊNCIA COMPROVADA:
---   Antes de executar este rollback em ambiente compartilhado, confirmar janela
---   de manutenção sem sessões concorrentes ativas ou 'idle in transaction' em
---   app_private (consulta pg_stat_activity documentada em
---   docs/sql/concurrency/031_concurrency_rehearsal_guide.md). Escritores
---   externos à 031 (ex.: equipes, eventos, permissões) podem gravar em
---   audit_entries/command_receipts por outros caminhos fora da janela de
---   quiescência.
+-- PROCEDIMENTO OPERACIONAL DE BARREIRA DE ADMISSÃO E QUIESCÊNCIA (OBRIGATÓRIO):
+--   Consultar `pg_stat_activity` isoladamente NÃO fecha a janela contra novos
+--   escritores; ela funciona apenas como verificação adicional de drenagem.
+--   Em ambiente compartilhado, executar estritamente nesta ordem (detalhes em
+--   docs/sql/concurrency/031_concurrency_rehearsal_guide.md):
+--     Passo 1 (Suspender admissão): em transação preparatória curta, revogar
+--       EXECUTE de `authenticated` nas RPCs escritoras de membros/convites
+--       (`update_church_member_admin`, `issue_church_invitation`,
+--       `redeem_invitation_confirm_name`, `redeem_invitation_propose_name`,
+--       `decide_access_request`, `deactivate_church_member`,
+--       `reactivate_church_member`), impedindo a entrada de novos escritores.
+--     Passo 2 (Drenar escritores já admitidos): aguardar conclusão das
+--       transações já em voo, usando `pg_stat_activity` apenas como
+--       verificação adicional de drenagem.
+--     Passo 3 (Executar este rollback): transação única sob `READ COMMITTED`
+--       com `lock_timeout = '5s'`; reforça o `REVOKE EXECUTE` em
+--       `update_church_member_admin`, adquire os locks na ordem canônica,
+--       reconsulta `pg_stat_activity` apenas como diagnóstico adicional,
+--       valida ausência de dados dependentes (`P0001`), restaura
+--       `list_church_members_admin` (018) e dropa objetos da 031.
+--     Passo 4 (Reabrir admissão no COMMIT): a suspensão vigora até o COMMIT
+--       do rollback; só após o COMMIT (ou decisão de manter 031 após P0001)
+--       restaurar `GRANT EXECUTE` das RPCs canônicas que permanecem ativas.
+--
+-- ISOLAMENTO EXPLÍCITO (`BEGIN ISOLATION LEVEL READ COMMITTED`):
+--   Fixado explicitamente porque sob REPEATABLE READ/SERIALIZABLE o snapshot
+--   congelado antes da espera de `LOCK TABLE` omitiria um COMMIT concorrente
+--   concluído durante a espera (cenário R3a), podendo apagar dados novos.
 --
 -- Regras de segurança:
---   1. Transação única com lock_timeout = '5s' e statement_timeout = '30s'.
+--   1. Transação única `READ COMMITTED` com `lock_timeout = '5s'` e
+--      `statement_timeout = '30s'`.
 --   2. Ordem de travamento alinhada aos escritores canônicos (007/009/011/013/
---      015/016/027/028/031), que sempre gravam audit_entries ANTES de
---      command_receipts:
---      app_private.members (ACCESS EXCLUSIVE) ->
---      app_private.access_invitations (SHARE ROW EXCLUSIVE) ->
---      app_private.audit_entries (SHARE ROW EXCLUSIVE) ->
---      app_private.command_receipts (SHARE ROW EXCLUSIVE).
---      Todos os locks são adquiridos ANTES de contar dados dependentes e
---      mantidos até o COMMIT.
---   3. BLOQUEIA reversão destrutiva (P0001) se existirem dados dependentes
---      (contact_email preenchido, recibos ou auditoria de update_church_member_admin).
+--      015/016/027/028/031), que sempre gravam `audit_entries` ANTES de
+--      `command_receipts`:
+--      `members` (ACCESS EXCLUSIVE) -> `access_invitations` (SHARE ROW EXCLUSIVE)
+--      -> `audit_entries` (SHARE ROW EXCLUSIVE) -> `command_receipts` (SHARE ROW EXCLUSIVE).
+--   3. BLOQUEIA reversão destrutiva (`P0001`) se existirem dados dependentes
+--      (`contact_email` preenchido, recibos ou auditoria de `update_church_member_admin`).
 --   4. Restaura a definição canônica anterior e as ACLs de
---      public.list_church_members_admin (docs/sql/018_manage_church_admin.sql)
+--      `public.list_church_members_admin` (`docs/sql/018_manage_church_admin.sql`)
 --      na mesma transação.
 -- ============================================================================
 
-begin;
+begin isolation level read committed;
 
 set local lock_timeout = '5s';
 set local statement_timeout = '30s';
+
+-- Reforço da barreira de admissão dentro da própria transação (mantida até o COMMIT)
+do $$
+begin
+  if current_setting('transaction_isolation') <> 'read committed' then
+    raise exception 'ROLLBACK 031 exige isolamento READ COMMITTED para enxergar commits concorrentes após espera.' using errcode = '42501';
+  end if;
+
+  if to_regprocedure('public.update_church_member_admin(uuid,uuid,uuid,text,text,text)') is not null then
+    revoke execute on function public.update_church_member_admin(uuid, uuid, uuid, text, text, text) from authenticated;
+  end if;
+end;
+$$;
 
 -- Trava escritores concorrentes ANTES de inspecionar dados dependentes (mantida até COMMIT).
 -- Ordem alinhada aos escritores canônicos (audit_entries ANTES de command_receipts):
@@ -45,10 +75,24 @@ lock table app_private.command_receipts in share row exclusive mode;
 
 do $$
 declare
+  v_active_other_sessions integer := 0;
   v_contact_email_count bigint := 0;
   v_receipt_count bigint := 0;
   v_audit_count bigint := 0;
 begin
+  -- Verificação adicional de atividade (NÃO substitui a barreira de admissão prévia)
+  select count(*)
+  into v_active_other_sessions
+  from pg_stat_activity
+  where datname = current_database()
+    and pid <> pg_backend_pid()
+    and state in ('active', 'idle in transaction', 'idle in transaction (aborted)');
+
+  if v_active_other_sessions > 0 then
+    raise notice 'ROLLBACK 031 DIAGNÓSTICO: % outra(s) sessão(ões) ativa(s) em pg_stat_activity (verificação adicional; a proteção depende da barreira de admissão prévia + LOCK TABLE).',
+      v_active_other_sessions;
+  end if;
+
   if exists (
     select 1
     from information_schema.columns

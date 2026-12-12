@@ -1,11 +1,27 @@
 -- ============================================================================
 -- 031_update_church_member_admin.sql
 -- Issue #147: Editar dados de membro somente para administrador (nome e e-mail)
--- Revisão corretiva 3 — pós-revisão completa do Codex (12/12/2026)
+-- Revisão corretiva 4 — pós-3ª rodada do Codex (12/12/2026)
 --
 -- Ambiente alvo: teste (yshmtmjqwwsjrclhaqaf) — NÃO aplicar no piloto
 -- (jvpctgqudvjealzileib) sem preflight agregado autorizado (031_preflight),
 -- revisão independente do Codex e autorização expressa do responsável.
+--
+-- MECANISMO DE REVISÃO OTIMISTA MONOTÔNICA (justificativa — Parte A, Achado #2):
+--   - Escolheu-se avançar estritamente `app_private.members.updated_at` com
+--     `greatest(clock_timestamp(), m.updated_at + interval '1 microsecond')`,
+--     alinhado ao trigger monotônico já existente da SQL 013
+--     (`members_touch_updated_at` -> `app_private.touch_member_updated_at()`),
+--     em vez de criar uma segunda coluna de versão incompatível com o contrato
+--     `p_expected_updated_at` já consumido pela UI e pelas RPCs 013/016/018.
+--   - Essa estratégia NÃO depende de `statement_timestamp()` (que permanece
+--     congelado dentro de um bloco `DO` ou comando SQL único com múltiplas
+--     chamadas): mesmo em chamadas consecutivas no mesmo comando ou no mesmo
+--     microssegundo, `m.updated_at` avança no mínimo +1 µs.
+--   - Defesa em profundidade: o avanço monotônico é aplicado no próprio UPDATE,
+--     reforçado pelo trigger `members_touch_updated_at` (verificado em `031_verify`),
+--     devolvido via `RETURNING m.updated_at INTO v_now`, e protegido por guarda
+--     em tempo de execução (`if v_now <= v_target_member.updated_at then raise`).
 --
 -- ORDEM FÍSICA GLOBAL DE LOCKS (alinhada às SQL 011, 016 e 028):
 --   0. Pré-checagem somente leitura de autoridade administrativa (sem locks -> 42501 uniforme)
@@ -741,18 +757,24 @@ begin
     get diagnostics v_pending_invites_updated = row_count;
   end if;
 
-  v_now := clock_timestamp();
-
+  -- Avanço monotônico estrito da revisão efetiva do membro (independente de statement_timestamp()):
+  -- garante que múltiplas chamadas dentro do mesmo comando SQL/bloco DO sempre avancem
+  -- updated_at em pelo menos +1 microssegundo, fazendo qualquer reutilização da versão
+  -- anterior falhar com P0019.
   update app_private.members as m
   set display_name = v_name_clean,
       contact_email = case
         when v_email_changed then v_email_clean
         else m.contact_email
       end,
-      updated_at = v_now
+      updated_at = greatest(clock_timestamp(), m.updated_at + interval '1 microsecond')
   where m.church_id = p_church_id
     and m.id = p_member_id
   returning m.updated_at into v_now;
+
+  if v_now is null or v_now <= v_target_member.updated_at then
+    raise exception 'Falha interna: revisão monotônica updated_at não avançou após atualização.' using errcode = 'P0001';
+  end if;
 
   -- Recibo SEM e-mail em texto puro
   v_payload := jsonb_build_object(

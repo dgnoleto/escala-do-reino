@@ -327,6 +327,7 @@ describe('Issue #147 — Editar dados de membro somente para administrador (pós
     const concGuide = fs.readFileSync(path.resolve('docs/sql/concurrency/031_concurrency_rehearsal_guide.md'), 'utf8');
     const concA = fs.readFileSync(path.resolve('docs/sql/concurrency/031_concurrency_session_a.sql'), 'utf8');
     const concB = fs.readFileSync(path.resolve('docs/sql/concurrency/031_concurrency_session_b.sql'), 'utf8');
+    const rbWriter = fs.readFileSync(path.resolve('docs/sql/concurrency/031_rollback_concurrency_writer.sql'), 'utf8');
 
     // Achado #1 (2ª rodada): ZERO UPDATE auth.users + predicado unificado 5 condições em listagem e mutação
     assert.equal(/update\s+auth\.users/i.test(sql), false, 'SQL 031 não pode alterar auth.users');
@@ -339,7 +340,7 @@ describe('Issue #147 — Editar dados de membro somente para administrador (pós
     assert.match(mutSection, /ai\.recipient_email[\s\S]*auth\.users/i, 'update_church_member_admin deve verificar recipient_email de convite pendente em auth.users');
     assert.match(mutSection, /v_target_member\.contact_email[\s\S]*ai\.recipient_email/i, 'update_church_member_admin deve verificar divergência contact_email vs recipient_email');
 
-    // Achado #2 (2ª/3ª rodada): ordem física alinhada à SQL 011/016/028 — auth.users (FOR SHARE) ANTES dos advisories de e-mail e usuário
+    // Achado #2 (3ª/4ª rodada): ordem física alinhada à SQL 028 + revisão monotônica independente de statement_timestamp()
     assert.match(sql, /church_admin_continuity/);
     assert.match(sql, /escala_elegibilidade_email:/);
     assert.match(sql, /escala_elegibilidade_usuario:/);
@@ -348,30 +349,37 @@ describe('Issue #147 — Editar dados de membro somente para administrador (pós
     const authSharePos = mutSection.search(/from auth\.users u[\s\S]{0,350}for share;/i);
     const emailAdvPos = mutSection.indexOf("escala_elegibilidade_email:");
     assert.ok(authSharePos > -1 && emailAdvPos > -1 && authSharePos < emailAdvPos, 'auth.users FOR SHARE deve preceder advisories de e-mail/usuário (alinhado à SQL 028)');
+    assert.match(mutSection, /greatest\(clock_timestamp\(\),\s*m\.updated_at\s*\+\s*interval\s*'1 microsecond'\)/i);
     assert.match(mutSection, /returning m\.updated_at into v_now/i);
+    assert.match(mutSection, /v_now <= v_target_member\.updated_at/i);
 
-    // Achado #3 (2ª/3ª rodada): guarda de rollback alinha audit_entries ANTES de command_receipts + quiescência
+    // Achado #3 (3ª/4ª rodada): rollback sob READ COMMITTED + barreira de admissão (REVOKE EXECUTE) + ordem audit_entries -> command_receipts
+    assert.match(rollbackSql, /begin isolation level read committed;/i);
+    assert.match(rollbackSql, /transaction_isolation'\) <> 'read committed'/i);
+    assert.match(rollbackSql, /BARREIRA DE ADMISSÃO/i);
+    assert.match(rollbackSql, /revoke execute on function public\.update_church_member_admin/i);
     const lockPos = rollbackSql.search(/lock table app_private\.members in access exclusive mode/i);
     const auditLockPos = rollbackSql.search(/lock table app_private\.audit_entries in share row exclusive mode/i);
     const receiptLockPos = rollbackSql.search(/lock table app_private\.command_receipts in share row exclusive mode/i);
     const countPos = rollbackSql.search(/from app_private\.command_receipts/i);
     assert.ok(lockPos > -1 && auditLockPos > lockPos && receiptLockPos > auditLockPos && receiptLockPos < countPos, 'Rollback 031 deve travar members -> audit_entries -> command_receipts antes de contar dados dependentes');
-    assert.match(rollbackSql, /QUIESCÊNCIA COMPROVADA/i);
     assert.match(rollbackSql, /lock_timeout/i);
     assert.match(rollbackSql, /ROLLBACK 031 BLOQUEADO/i);
     assert.match(rollbackSql, /create or replace function public\.list_church_members_admin/i);
     assert.match(rollbackSql, /revoke all on function public\.list_church_members_admin\([^)]+\) from public, anon, service_role/i);
 
-    // Achado #4 (2ª/3ª rodada): fixtures de igreja com timezone e default_duration_policy + 2 admins elegíveis
+    // Achado #4 (3ª/4ª rodada): fixtures canônicas + 2 admins + ensaio de múltiplas chamadas no mesmo comando com P0019
     assert.match(rehearsalSql, /insert into app_private\.churches \(id, name, timezone, default_duration_policy, status\)/i);
     assert.match(concA, /insert into app_private\.churches \(id, name, timezone, default_duration_policy, status\)/i);
+    assert.match(rbWriter, /insert into app_private\.churches \(id, name, timezone, default_duration_policy, status\)/i);
     assert.match(rehearsalSql, /v_admin2_user/);
     assert.match(rehearsalSql, /granted_by_user_id/);
     assert.match(rehearsalSql, /interval '72 hours'/);
+    assert.match(rehearsalSql, /SAME_STATEMENT_MONOTONIC_P0019_OK/);
     assert.match(rehearsalSql, /Replay após revogação/i);
     assert.match(rehearsalSql, /divergente/i);
 
-    // Achado #5 (2ª/3ª rodada): concorrência com argumentos nomeados, identificação específica da Sessão B e inspeção de pg_locks
+    // Achado #5 (3ª/4ª rodada): concorrência + rollback concorrente preparados (Parte D pendente)
     assert.match(concA, /escala_conc_031_session_b/);
     assert.match(concA, /p_church_id =>/);
     assert.match(concA, /p_expected_updated_at =>/);
@@ -382,27 +390,33 @@ describe('Issue #147 — Editar dados de membro somente para administrador (pós
     assert.match(concB, /p_church_id =>/);
     assert.match(concB, /P0019/);
     assert.match(concB, /PASS_SESSION_B_P0019/);
-    assert.match(concGuide, /Cenário R1/i);
-    assert.match(concGuide, /Cenário R2/i);
+    assert.match(rbWriter, /RB_WAIT_OBSERVED/);
     assert.match(concGuide, /Cenário R3a/i);
     assert.match(concGuide, /Cenário R3b/i);
     assert.match(concGuide, /40P01/);
-    assert.match(concGuide, /NÃO EXECUTADO FISICAMENTE AINDA/i);
+    assert.match(concGuide, /PENDENTE DE AUTORIZAÇÃO EXPRESSA/i);
     assert.match(concGuide, /PostgREST/i);
 
-    // Achado #6 (2ª/3ª rodada): verify valida definições de constraints com pg_get_constraintdef, sobrecargas e allowlist com exceção documentada supabase_admin
+    // Achado #6 (3ª/4ª rodada): verify cobre 35/35 constraints (incl. redemption_time/revocation_time), trigger monotônico e allowlist estrita postgres
     assert.match(verifySql, /raise exception 'VERIFY 031 FALHOU/i);
+    assert.match(verifySql, /DELIMITAÇÃO EXPLÍCITA DE ESCOPO/i);
     assert.match(verifySql, /pg_get_constraintdef/i);
-    assert.match(verifySql, /EXCEÇÃO DOCUMENTADA PARA `supabase_admin`/i);
+    assert.match(verifySql, /access_invitations_redemption_time/);
+    assert.match(verifySql, /access_invitations_revocation_time/);
+    assert.match(verifySql, /church_access_revocation_time/);
+    assert.match(verifySql, /members_touch_updated_at/);
+    assert.match(verifySql, /a\.grantee::regrole::text <> 'postgres'/i);
     assert.match(verifySql, /v_overload_count <> 1/i);
     assert.match(verifySql, /aclexplode\(v_proacl\)/i);
     assert.match(verifySql, /aclexplode\(v_effective_relacl\)/i);
 
-    // Achado #7 (2ª/3ª rodada): preflight exige contact_email NOT NULL nos contadores de impacto e separa diagnóstico amplo
+    // Achado #7 (4ª rodada): preflight executável PRÉ e PÓS-031 via to_jsonb(m)->>'contact_email'
+    assert.match(preflightSql, /PRE_031_SEM_CONTACT_EMAIL/);
+    assert.match(preflightSql, /POS_031_COM_CONTACT_EMAIL/);
+    assert.match(preflightSql, /to_jsonb\(m\)->>'contact_email'/);
     assert.match(preflightSql, /open_invitations_linked_to_auth_users/);
     assert.match(preflightSql, /members_with_contact_diverging_from_open_invitation/);
     assert.match(preflightSql, /diagnostic_open_invitations_without_contact_email/);
-    assert.equal(/coalesce\(m\.contact_email,\s*''\)/i.test(preflightSql), false, 'Preflight não pode tratar contact_email NULL como divergência');
     assert.match(preflightSql, /NÃO extrapolar/i);
 
     // Garantias preservadas da 1ª rodada

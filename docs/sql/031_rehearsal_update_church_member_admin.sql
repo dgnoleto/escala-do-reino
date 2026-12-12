@@ -33,6 +33,7 @@ declare
   v_now timestamptz := clock_timestamp();
   v_ver text;
   v_ver_after text;
+  v_ver_after_2 text;
   v_ver_redeemed text;
   v_ver_invite_auth text;
   v_ver_divergent text;
@@ -162,12 +163,48 @@ begin
     end if;
   end;
 
-  -- 6. Campo e-mail em branco = sem alteração
+  -- 6. Campo e-mail em branco = sem alteração + múltiplas chamadas no MESMO comando SQL (mesmo statement_timestamp())
+  --    Comprova avanço monotônico estrito da revisão e recusa P0019 ao reutilizar a versão anterior no mesmo DO.
+  if v_ver_after = v_ver then
+    raise exception 'Revisão monotônica falhou: v_ver_after (%) igual a v_ver (%) no mesmo comando.', v_ver_after, v_ver;
+  end if;
+
   select * into v_res
-  from public.update_church_member_admin(v_church_id, gen_random_uuid(), v_unredeemed_member, 'Membro Nome Isolado', '  ', v_ver_after);
+  from public.update_church_member_admin(
+    p_church_id => v_church_id,
+    p_command_id => gen_random_uuid(),
+    p_member_id => v_unredeemed_member,
+    p_display_name => 'Membro Nome Isolado',
+    p_email => '  ',
+    p_expected_updated_at => v_ver_after
+  );
   if (v_res.result_payload->>'email_changed')::boolean <> false then
     raise exception 'Campo em branco não deveria alterar e-mail.';
   end if;
+  v_ver_after_2 := v_res.result_payload->>'updated_at';
+  if v_ver_after_2 = v_ver_after then
+    raise exception 'Revisão monotônica falhou na 2ª chamada no mesmo comando: v_ver_after_2 (%) = v_ver_after (%).', v_ver_after_2, v_ver_after;
+  end if;
+
+  -- Chamada subsequente no MESMO comando SQL reutilizando a versão anterior (v_ver_after) DEVE falhar com P0019
+  begin
+    perform * from public.update_church_member_admin(
+      p_church_id => v_church_id,
+      p_command_id => gen_random_uuid(),
+      p_member_id => v_unredeemed_member,
+      p_display_name => 'Reutilizacao Mesma Sentenca',
+      p_email => null,
+      p_expected_updated_at => v_ver_after
+    );
+    raise exception 'ERRO: segunda chamada no mesmo comando reutilizando versão anterior não retornou P0019!';
+  exception when others then
+    get stacked diagnostics v_sqlstate = returned_sqlstate;
+    if v_sqlstate <> 'P0019' then
+      raise exception 'Esperado P0019 ao reutilizar versão anterior no mesmo comando, obtido %', v_sqlstate;
+    end if;
+  end;
+
+  raise notice 'SAME_STATEMENT_MONOTONIC_P0019_OK ver0=% ver1=% ver2=%', v_ver, v_ver_after, v_ver_after_2;
 
   -- 7. P0026 para: (a) resgatado, (b) destinatário de convite em auth.users, (c) contact_email divergente de convite pendente
   begin
