@@ -1,31 +1,43 @@
 -- ============================================================================
 -- 030_rollback_church_liturgy_leaders.sql
 -- Reversão transacional segura da migração 030 (Issue #150).
--- Revisão corretiva 4 — pós-3ª rodada do Codex (12/12/2026)
+-- Revisão corretiva 5 — pós-4ª rodada do Codex (12/12/2026)
 --
 -- PROCEDIMENTO OPERACIONAL DE BARREIRA DE ADMISSÃO E QUIESCÊNCIA (OBRIGATÓRIO):
 --   Consultar `pg_stat_activity` isoladamente NÃO fecha a janela contra novos
 --   escritores; ela funciona apenas como verificação adicional de drenagem.
---   Em ambiente compartilhado, executar estritamente nesta ordem (detalhes em
---   docs/sql/concurrency/030_concurrency_rehearsal_guide.md):
---     Passo 1 (Suspender admissão): em transação preparatória curta, revogar
---       EXECUTE de `authenticated` nas RPCs escritoras de lista/eventos
---       (`add_church_liturgy_leader`, `remove_church_liturgy_leader`,
---       `create_church_event_edition`, `create_church_event`,
---       `assign_event_liturgy_leader`), impedindo novos escritores.
+--   Em ambiente compartilhado, executar estritamente nesta ordem (scripts
+--   dedicados em docs/sql/concurrency/030_rollback_admission_suspend.sql e
+--   030_rollback_admission_reopen.sql; detalhes no guia):
+--     Passo 1 (Suspender admissão — escopo completo):
+--       (a) Conferir TODAS as assinaturas com `to_regprocedure` e abortar com
+--           erro claro se alguma não existir no catálogo, ANTES de qualquer REVOKE;
+--       (b) Revogar EXECUTE de `authenticated` nas 13 RPCs escritoras de
+--           lista/eventos/programação canônicas (conferidas no baseline);
+--       (c) Revogar acessos diretos de `authenticated` nas tabelas envolvidas
+--           (`app_private.church_liturgy_leaders`, `app_private.events`,
+--            `app_private.event_planning_receipts`, `app_private.audit_entries`,
+--            `app_private.command_receipts`);
+--       (d) Pausar jobs/caminhos externos de escrita (no baseline atual não há
+--           `pg_cron`/`pgmq`; pausar quaisquer Edge Functions/scripts de
+--           manutenção que escrevam em `app_private.*`).
+--       (e) Verificar em OUTRA sessão a ACL efetiva (`has_function_privilege` /
+--           `has_table_privilege` = false) e a recusa de chamadas durante a
+--           suspensão.
 --     Passo 2 (Drenar escritores já admitidos): aguardar conclusão das
 --       transações já em voo, usando `pg_stat_activity` apenas como
 --       verificação adicional de drenagem.
 --     Passo 3 (Executar este rollback): transação única sob `READ COMMITTED`
---       com `lock_timeout = '5s'`; reforça o `REVOKE EXECUTE` nas RPCs
---       escritoras da 030, adquire os locks na ordem canônica, reconsulta
---       `pg_stat_activity` apenas como diagnóstico adicional, valida ausência
---       de dados dependentes (`P0001`), restaura definições anteriores + ACLs
---       e dropa os objetos da 030.
---     Passo 4 (Reabrir admissão no COMMIT): a suspensão vigora até o COMMIT
---       do rollback (quando os `GRANT EXECUTE` das RPCs canônicas restauradas
---       se tornam visíveis) ou, se bloqueado por `P0001`, mediante decisão
---       explícita de restauração do `GRANT EXECUTE`.
+--       com `lock_timeout = '5s'`; valida `to_regprocedure` antes do REVOKE
+--       interno, reforça REVOKE nas RPCs e tabelas envolvidas, mantém os locks
+--       internos na ordem canônica (`church_liturgy_leaders` -> `events` ->
+--       `event_planning_receipts` -> `audit_entries` -> `command_receipts`),
+--       reconsulta `pg_stat_activity` apenas como diagnóstico adicional,
+--       bloqueia com `P0001` se houver dados dependentes, restaura definições
+--       anteriores + ACLs e dropa objetos da 030 mantendo a suspensão até o COMMIT.
+--     Passo 4 (Reabrir admissão após COMMIT): executar
+--       `030_rollback_admission_reopen.sql` e verificar em outra sessão que as
+--       chamadas canônicas voltam a funcionar.
 --
 -- ISOLAMENTO EXPLÍCITO (`BEGIN ISOLATION LEVEL READ COMMITTED`):
 --   Fixado explicitamente porque sob REPEATABLE READ/SERIALIZABLE o snapshot
@@ -65,27 +77,46 @@ declare
   v_list_rows bigint := 0;
   v_receipt_rows bigint := 0;
   v_audit_rows bigint := 0;
+  v_sig text;
+  v_missing text[] := array[]::text[];
+  v_internal_revoke_sigs text[] := array[
+    'public.add_church_liturgy_leader(uuid,uuid,uuid)',
+    'public.remove_church_liturgy_leader(uuid,uuid,uuid)',
+    'public.create_church_event_edition(uuid,uuid,text,text,timestamp with time zone,timestamp with time zone,uuid,text)',
+    'public.create_church_event(uuid,uuid,text,text,timestamp with time zone,timestamp with time zone,uuid)',
+    'public.assign_event_liturgy_leader(uuid,uuid,uuid,uuid,integer)'
+  ];
 begin
   if current_setting('transaction_isolation') <> 'read committed' then
     raise exception 'ROLLBACK 030 exige isolamento READ COMMITTED para enxergar commits concorrentes após espera.' using errcode = '42501';
   end if;
 
+  -- Validação prévia obrigatória via to_regprocedure antes de qualquer REVOKE interno
+  foreach v_sig in array v_internal_revoke_sigs loop
+    if to_regprocedure(v_sig) is null then
+      v_missing := array_append(v_missing, v_sig);
+    end if;
+  end loop;
+  if cardinality(v_missing) > 0 then
+    raise exception 'ROLLBACK 030 ABORTADO: assinatura(s) canônica(s) ausente(s) antes do REVOKE: %',
+      array_to_string(v_missing, ', ')
+      using errcode = 'P0001';
+  end if;
+
   -- Reforço da barreira de admissão dentro da própria transação (mantida até o COMMIT)
-  if to_regprocedure('public.add_church_liturgy_leader(uuid,uuid,uuid)') is not null then
-    revoke execute on function public.add_church_liturgy_leader(uuid, uuid, uuid) from authenticated;
+  foreach v_sig in array v_internal_revoke_sigs loop
+    execute format('revoke execute on function %s from authenticated', v_sig);
+  end loop;
+
+  if to_regclass('app_private.church_liturgy_leaders') is not null then
+    revoke all on table app_private.church_liturgy_leaders from authenticated;
   end if;
-  if to_regprocedure('public.remove_church_liturgy_leader(uuid,uuid,uuid)') is not null then
-    revoke execute on function public.remove_church_liturgy_leader(uuid, uuid, uuid) from authenticated;
-  end if;
-  if to_regprocedure('public.create_church_event_edition(uuid,uuid,text,text,timestamp with time zone,timestamp with time zone,uuid,text)') is not null then
-    revoke execute on function public.create_church_event_edition(uuid, uuid, text, text, timestamptz, timestamptz, uuid, text) from authenticated;
-  end if;
-  if to_regprocedure('public.create_church_event(uuid,uuid,text,text,timestamp with time zone,timestamp with time zone,uuid)') is not null then
-    revoke execute on function public.create_church_event(uuid, uuid, text, text, timestamptz, timestamptz, uuid) from authenticated;
-  end if;
-  if to_regprocedure('public.assign_event_liturgy_leader(uuid,uuid,uuid,uuid,integer)') is not null then
-    revoke execute on function public.assign_event_liturgy_leader(uuid, uuid, uuid, uuid, integer) from authenticated;
-  end if;
+  revoke all on table
+    app_private.events,
+    app_private.event_planning_receipts,
+    app_private.audit_entries,
+    app_private.command_receipts
+  from authenticated;
 
   -- Trava escritores ANTES de contar dados dependentes (locks mantidos até COMMIT).
   -- Ordem alinhada aos escritores canônicos:

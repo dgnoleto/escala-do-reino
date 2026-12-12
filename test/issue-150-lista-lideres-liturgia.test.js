@@ -410,6 +410,8 @@ describe('Issue #150 — Lista simples de líderes de liturgia da igreja e filtr
     const concA = fs.readFileSync(path.resolve('docs/sql/concurrency/030_concurrency_session_a.sql'), 'utf8');
     const concB = fs.readFileSync(path.resolve('docs/sql/concurrency/030_concurrency_session_b.sql'), 'utf8');
     const rbWriter = fs.readFileSync(path.resolve('docs/sql/concurrency/030_rollback_concurrency_writer.sql'), 'utf8');
+    const admSuspend = fs.readFileSync(path.resolve('docs/sql/concurrency/030_rollback_admission_suspend.sql'), 'utf8');
+    const admReopen = fs.readFileSync(path.resolve('docs/sql/concurrency/030_rollback_admission_reopen.sql'), 'utf8');
 
     assert.match(sql, /create table if not exists app_private\.church_liturgy_leaders/i);
     assert.match(sql, /alter table app_private\.church_liturgy_leaders enable row level security/i);
@@ -443,11 +445,14 @@ describe('Issue #150 — Lista simples de líderes de liturgia da igreja e filtr
     assert.match(rollbackSql, /023b_event_creation_security_hardening\.sql/);
     assert.match(rollbackSql, /025_atomic_event_planning_installer\.sql/);
 
-    // Achado #3 (3ª/4ª rodada): rollback sob READ COMMITTED + barreira de admissão (REVOKE EXECUTE) + ordem canônica
+    // Achado #3 (4ª/5ª rodada): barreira de admissão com to_regprocedure, revogação de tabelas, READ COMMITTED e ordem canônica
+    assert.match(admSuspend, /to_regprocedure\(v_sig\)/);
+    assert.match(admSuspend, /revoke all on table/i);
+    assert.match(admReopen, /to_regprocedure\(v_sig\)/);
     assert.match(rollbackSql, /begin isolation level read committed;/i);
     assert.match(rollbackSql, /transaction_isolation'\) <> 'read committed'/i);
     assert.match(rollbackSql, /BARREIRA DE ADMISSÃO/i);
-    assert.match(rollbackSql, /revoke execute on function public\.add_church_liturgy_leader/i);
+    assert.match(rollbackSql, /to_regprocedure\(v_sig\) is null/i);
     const lockPos = rollbackSql.search(/lock table app_private\.church_liturgy_leaders in access exclusive mode/i);
     const eprLockPos = rollbackSql.search(/lock table app_private\.event_planning_receipts in share row exclusive mode/i);
     const auditLockPos = rollbackSql.search(/lock table app_private\.audit_entries in share row exclusive mode/i);
@@ -463,7 +468,7 @@ describe('Issue #150 — Lista simples de líderes de liturgia da igreja e filtr
     assert.match(rollbackSql, /create or replace function public\.create_church_event/i);
     assert.match(rollbackSql, /create or replace function public\.assign_event_liturgy_leader/i);
 
-    // Achado #4 (3ª/4ª rodada): fixtures canônicas + 2 admins + RPC legada + scripts de concorrência/rollback preparados (Parte D pendente)
+    // Achado #4 (4ª/5ª rodada): fixtures canônicas + 2 admins + RPC legada + pg_stat_clear_snapshot() nos scripts de concorrência
     assert.match(rehearsalSql, /insert into app_private\.churches \(id, name, timezone, default_duration_policy, status\)/i);
     assert.match(concA, /insert into app_private\.churches \(id, name, timezone, default_duration_policy, status\)/i);
     assert.match(rbWriter, /insert into app_private\.churches \(id, name, timezone, default_duration_policy, status\)/i);
@@ -472,6 +477,8 @@ describe('Issue #150 — Lista simples de líderes de liturgia da igreja e filtr
     assert.match(rehearsalSql, /public\.create_church_event\(/);
     assert.match(rehearsalSql, /Replay após revogação/i);
     assert.match(rehearsalSql, /P0020 vazou/i);
+    assert.match(concA, /perform pg_stat_clear_snapshot\(\);/);
+    assert.match(rbWriter, /perform pg_stat_clear_snapshot\(\);/);
     assert.match(concA, /escala_conc_030_session_b/);
     assert.match(concA, /p_church_id =>/);
     assert.match(concA, /p_expected_version =>/);
@@ -486,7 +493,6 @@ describe('Issue #150 — Lista simples de líderes de liturgia da igreja e filtr
     assert.match(concGuide, /Cenário R3a/i);
     assert.match(concGuide, /Cenário R3b/i);
     assert.match(concGuide, /40P01/);
-    assert.match(concGuide, /PENDENTE DE AUTORIZAÇÃO EXPRESSA/i);
     assert.match(concGuide, /PostgREST/i);
 
     // Achado #5 (3ª/4ª rodada): verify cobre 17/17 constraints (incl. events_church_id_id_unique) e allowlist estrita postgres

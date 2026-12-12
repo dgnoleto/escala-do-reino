@@ -113,7 +113,9 @@ begin
     v_my_pid, current_setting('application_name'), v_event_id;
 
   -- Aguarda até 30s especificamente pela Sessão B ('escala_conc_030_session_b') bloqueada por este PID
+  -- Limpa o snapshot de estatísticas antes de cada consulta (padrão canônico SQL 015)
   loop
+    perform pg_stat_clear_snapshot();
     select count(*), min(a.pid)
       into v_waiter_count, v_waiter_pid
     from pg_stat_activity as a
