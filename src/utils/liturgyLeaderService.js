@@ -40,27 +40,41 @@ export function extractChurchLiturgyLeadersFromRpc(data) {
 
 /**
  * Valida estritamente o recibo canônico das RPCs add/remove_church_liturgy_leader.
+ * Exige todos os identificadores do recibo e confere member_id e status retornados
+ * com o alvo e a ação solicitada antes de aceitar como sucesso (Achado #7 Codex).
  */
-export function validateChurchLiturgyLeaderReceipt(data, commandId, churchId, expectedAction) {
+export function validateChurchLiturgyLeaderReceipt(data, commandId, churchId, expectedAction, expectedMemberId) {
   if (!data) return null;
   const rows = Array.isArray(data) ? data : [data];
   if (rows.length !== 1) return null;
   const receipt = rows[0];
   if (!receipt || typeof receipt !== 'object') return null;
 
-  if (receipt.command_id !== commandId) return null;
-  if (receipt.church_id !== churchId) return null;
-  if (receipt.action !== expectedAction) return null;
-  if (!receipt.result_entity_id) return null;
+  if (!commandId || receipt.command_id !== commandId) return null;
+  if (!churchId || receipt.church_id !== churchId) return null;
+  if (!expectedAction || receipt.action !== expectedAction) return null;
+  if (!receipt.result_entity_id || typeof receipt.result_entity_id !== 'string') return null;
   if (!receipt.created_at || typeof receipt.created_at !== 'string' || Number.isNaN(Date.parse(receipt.created_at))) {
     return null;
   }
+
   const payload = receipt.result_payload;
   if (!payload || typeof payload !== 'object' || Array.isArray(payload)) return null;
-  if (payload.liturgy_leader_entry_id && payload.liturgy_leader_entry_id !== receipt.result_entity_id) {
+  if (!payload.liturgy_leader_entry_id || payload.liturgy_leader_entry_id !== receipt.result_entity_id) {
     return null;
   }
-  if (!payload.member_id) return null;
+  if (!expectedMemberId || !payload.member_id || String(payload.member_id) !== String(expectedMemberId)) {
+    return null;
+  }
+
+  const expectedStatus = expectedAction === 'add_church_liturgy_leader'
+    ? 'active'
+    : expectedAction === 'remove_church_liturgy_leader'
+    ? 'inactive'
+    : null;
+  if (!expectedStatus || payload.status !== expectedStatus) {
+    return null;
+  }
 
   return receipt;
 }
@@ -182,7 +196,7 @@ export async function addChurchLiturgyLeaderRemote(supabaseClient, churchId, mem
         error: classifyLiturgyLeaderErrorMessage(error, 'Não foi possível adicionar o membro à lista de líderes de liturgia.'),
       };
     }
-    const receipt = validateChurchLiturgyLeaderReceipt(data, commandId, churchId, 'add_church_liturgy_leader');
+    const receipt = validateChurchLiturgyLeaderReceipt(data, commandId, churchId, 'add_church_liturgy_leader', memberId);
     if (!receipt) {
       return {
         success: false,
@@ -221,7 +235,7 @@ export async function removeChurchLiturgyLeaderRemote(supabaseClient, churchId, 
         error: classifyLiturgyLeaderErrorMessage(error, 'Não foi possível remover o membro da lista de líderes de liturgia.'),
       };
     }
-    const receipt = validateChurchLiturgyLeaderReceipt(data, commandId, churchId, 'remove_church_liturgy_leader');
+    const receipt = validateChurchLiturgyLeaderReceipt(data, commandId, churchId, 'remove_church_liturgy_leader', memberId);
     if (!receipt) {
       return {
         success: false,

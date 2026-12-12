@@ -125,7 +125,44 @@ describe('Issue #150 — Lista simples de líderes de liturgia da igreja e filtr
     assert.equal(remRes.uncertain, false);
     assert.equal(remRes.code, '42501');
 
-    assert.equal(validateChurchLiturgyLeaderReceipt([], 'cmd-1', CHURCH_ID, 'add_church_liturgy_leader'), null);
+    assert.equal(validateChurchLiturgyLeaderReceipt([], 'cmd-1', CHURCH_ID, 'add_church_liturgy_leader', 'm-1'), null);
+    // Achado #7 Codex: rejeita recibo com member_id divergente, status divergente ou sem liturgy_leader_entry_id
+    assert.equal(
+      validateChurchLiturgyLeaderReceipt([{
+        command_id: 'cmd-1',
+        action: 'add_church_liturgy_leader',
+        church_id: CHURCH_ID,
+        result_entity_id: 'entry-1',
+        result_payload: { liturgy_leader_entry_id: 'entry-1', member_id: 'm-outro', status: 'active' },
+        created_at: '2026-12-12T20:00:00Z',
+      }], 'cmd-1', CHURCH_ID, 'add_church_liturgy_leader', 'm-1'),
+      null,
+      'Recibo com member_id diferente do alvo deve ser rejeitado'
+    );
+    assert.equal(
+      validateChurchLiturgyLeaderReceipt([{
+        command_id: 'cmd-1',
+        action: 'remove_church_liturgy_leader',
+        church_id: CHURCH_ID,
+        result_entity_id: 'entry-1',
+        result_payload: { liturgy_leader_entry_id: 'entry-1', member_id: 'm-1', status: 'active' },
+        created_at: '2026-12-12T20:00:00Z',
+      }], 'cmd-1', CHURCH_ID, 'remove_church_liturgy_leader', 'm-1'),
+      null,
+      'Recibo de remoção com status active deve ser rejeitado'
+    );
+    assert.equal(
+      validateChurchLiturgyLeaderReceipt([{
+        command_id: 'cmd-1',
+        action: 'add_church_liturgy_leader',
+        church_id: CHURCH_ID,
+        result_entity_id: 'entry-1',
+        result_payload: { member_id: 'm-1', status: 'active' },
+        created_at: '2026-12-12T20:00:00Z',
+      }], 'cmd-1', CHURCH_ID, 'add_church_liturgy_leader', 'm-1'),
+      null,
+      'Recibo sem liturgy_leader_entry_id deve ser rejeitado'
+    );
     assert.equal(extractChurchLiturgyLeadersFromRpc(null), null);
   });
 
@@ -332,6 +369,7 @@ describe('Issue #150 — Lista simples de líderes de liturgia da igreja e filtr
     const modalOptions = modalSelect.findAllByType('option').map(o => o.props.value).filter(Boolean);
     assert.deepEqual(modalOptions, ['carlos', 'm-lit-2']);
 
+    // Contrato confirmado pelo responsável (12/12/2026): líder da lista pode indicar OUTRO membro da lista ao criar evento
     let createRes;
     await act(async () => {
       createRes = await litLeaderApp.createEventEdition({
@@ -339,13 +377,13 @@ describe('Issue #150 — Lista simples de líderes de liturgia da igreja e filtr
         type: 'Culto',
         plannedStartAt: '2026-12-20T19:00',
         plannedEndAt: '2026-12-20T21:00',
-        liturgyLeaderId: 'carlos',
+        liturgyLeaderId: 'm-lit-2',
       });
     });
     assert.equal(createRes.success, true);
     const createCall = litLeaderCalls.find(c => c.fn === 'create_church_event_edition');
     assert.ok(createCall);
-    assert.equal(createCall.params.p_liturgy_leader_member_id, 'carlos');
+    assert.equal(createCall.params.p_liturgy_leader_member_id, 'm-lit-2');
 
     // Líder da lista (não admin) tentando adicionar/remover na lista via contexto é recusado
     let addDenied;
@@ -363,14 +401,17 @@ describe('Issue #150 — Lista simples de líderes de liturgia da igreja e filtr
     assert.equal(litLeaderCalls.filter(c => c.fn === 'remove_church_liturgy_leader').length, 0);
   });
 
-  test('Contrato SQL 030 (#150): verifica RLS, FORCE RLS, SECURITY DEFINER, search_path, grants e auditoria', () => {
-    const sqlPath = path.resolve('docs/sql/030_church_liturgy_leaders.sql');
-    const sql = fs.readFileSync(sqlPath, 'utf8');
+  test('Contrato SQL 030, verify, rollback e rehearsal (#150 pós-Codex)', () => {
+    const sql = fs.readFileSync(path.resolve('docs/sql/030_church_liturgy_leaders.sql'), 'utf8');
+    const verifySql = fs.readFileSync(path.resolve('docs/sql/030_verify_church_liturgy_leaders.sql'), 'utf8');
+    const rollbackSql = fs.readFileSync(path.resolve('docs/sql/030_rollback_church_liturgy_leaders.sql'), 'utf8');
+    const rehearsalSql = fs.readFileSync(path.resolve('docs/sql/030_rehearsal_church_liturgy_leaders.sql'), 'utf8');
 
     assert.match(sql, /create table if not exists app_private\.church_liturgy_leaders/i);
     assert.match(sql, /alter table app_private\.church_liturgy_leaders enable row level security/i);
     assert.match(sql, /alter table app_private\.church_liturgy_leaders force row level security/i);
-    assert.match(sql, /revoke all on table app_private\.church_liturgy_leaders from public, anon, authenticated/i);
+    assert.match(sql, /revoke all on table app_private\.church_liturgy_leaders from public, anon, authenticated, service_role/i);
+    assert.match(sql, /c_auth_err constant text := 'Acesso administrativo não autorizado nesta igreja\.'/);
 
     for (const fn of [
       'list_church_liturgy_leaders',
@@ -389,5 +430,21 @@ describe('Issue #150 — Lista simples de líderes de liturgia da igreja e filtr
     assert.match(sql, /insert into app_private\.audit_entries/i);
     assert.match(sql, /'add_church_liturgy_leader'/);
     assert.match(sql, /'remove_church_liturgy_leader'/);
+
+    // Achado #4: rollback restaura as 3 RPCs na mesma transação e bloqueia se houver dados dependentes
+    assert.match(rollbackSql, /ROLLBACK 030 BLOQUEADO/i);
+    assert.match(rollbackSql, /create or replace function public\.create_church_event_edition/i);
+    assert.match(rollbackSql, /create or replace function public\.create_church_event/i);
+    assert.match(rollbackSql, /create or replace function public\.assign_event_liturgy_leader/i);
+
+    // Achado #5: ensaio inclui granted_by_user_id, concorrência e replay pós-revogação
+    assert.match(rehearsalSql, /granted_by_user_id/);
+    assert.match(rehearsalSql, /Replay após revogação/i);
+    assert.match(rehearsalSql, /P0020 vazou/i);
+
+    // Achado #6: verify assertivo com pg_class.relacl, proacl, service_role e RAISE EXCEPTION
+    assert.match(verifySql, /raise exception 'VERIFY 030 FALHOU/i);
+    assert.match(verifySql, /c\.relacl/i);
+    assert.match(verifySql, /service_role/i);
   });
 });

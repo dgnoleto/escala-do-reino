@@ -1,26 +1,25 @@
 -- ============================================================================
 -- 030_church_liturgy_leaders.sql
 -- Issue #150: Lista simples de líderes de liturgia da igreja e filtro de seletores
+-- Revisão corretiva pós-parecer do Codex (12/12/2026)
 --
 -- Ambiente alvo: teste (yshmtmjqwwsjrclhaqaf) — NÃO aplicar no piloto
--- (jvpctgqudvjealzileib) sem revisão independente do Codex e autorização expressa.
+-- (jvpctgqudvjealzileib) sem revisão independente obrigatória do Codex e
+-- autorização expressa do responsável.
 --
--- Escopo:
---   1. Cria tabela app_private.church_liturgy_leaders (RLS + FORCE RLS, sem acesso
---      direto a public/anon/authenticated).
---   2. Cria RPCs SECURITY DEFINER:
---      - public.list_church_liturgy_leaders(uuid)
---      - public.add_church_liturgy_leader(uuid, uuid, uuid)
---      - public.remove_church_liturgy_leader(uuid, uuid, uuid)
---   3. Atualiza RPCs SECURITY DEFINER de eventos para cumprir a regra da #150:
---      - public.create_church_event_edition: permite criação somente a admin ativo
---        ou membro ativo da lista app_private.church_liturgy_leaders; líder de
---        equipe fora da lista é recusado com 42501; quando p_liturgy_leader_member_id
---        é informado, exige membro ativo na lista app_private.church_liturgy_leaders.
---      - public.create_church_event: alinhada à mesma regra de criação e lista.
---      - public.assign_event_liturgy_leader: mantém exclusividade de admin (42501)
---        e exige que p_new_liturgy_leader_member_id esteja ativo na lista
---        app_private.church_liturgy_leaders.
+-- Correções incorporadas:
+--   1. Recusas uniformes (42501) para igreja inexistente, inativa ou falta de
+--      permissão em todas as RPCs; nenhum dado do alvo é acessado ou bloqueado
+--      antes da decisão definitiva de autorização.
+--   2. Ordem de locks alinhada à SQL 015 / 025 (evita ciclos com demais escritores):
+--      advisory(cmd) -> [advisory(church_admin_continuity)] -> churches ->
+--      church_access(caller) -> members(caller) -> auth.users(caller) ->
+--      [church_liturgy_leaders(caller)] -> (replay) ->
+--      members(target) -> church_liturgy_leaders(target) -> events(target).
+--   3. Autoridade vigente protegida e validada ANTES de qualquer devolução de
+--      recibo ou erro dependente do alvo (P0020 não vaza para não autorizado).
+--   4. Contrato confirmado pelo responsável (12/12/2026): membro ativo da lista
+--      pode indicar outro membro ativo da lista ao criar evento.
 -- ============================================================================
 
 begin;
@@ -47,19 +46,18 @@ create index if not exists church_liturgy_leaders_church_active_idx
   on app_private.church_liturgy_leaders (church_id, member_id)
   where status = 'active';
 
+alter table app_private.church_liturgy_leaders owner to postgres;
 alter table app_private.church_liturgy_leaders enable row level security;
 alter table app_private.church_liturgy_leaders force row level security;
 
-revoke all on table app_private.church_liturgy_leaders from public, anon, authenticated;
+revoke all on table app_private.church_liturgy_leaders from public, anon, authenticated, service_role;
 
 comment on table app_private.church_liturgy_leaders is
   'Lista simples de líderes de liturgia autorizados pela administração da igreja (Issue #150).';
 
 -- ----------------------------------------------------------------------------
 -- 2. public.list_church_liturgy_leaders(p_church_id uuid)
---    Leitura disponível a qualquer membro ativo e autenticado da igreja
---    (sem exposição de e-mails/PII; permite filtrar seletores e verificar
---    autoridade de criação de evento na tela).
+--    Leitura para membro ativo da igreja; recusa uniforme 42501.
 -- ----------------------------------------------------------------------------
 create or replace function public.list_church_liturgy_leaders(
   p_church_id uuid
@@ -71,6 +69,7 @@ returns table (
   updated_at timestamptz
 )
 language plpgsql
+stable
 security definer
 set search_path = ''
 set statement_timeout = '5s'
@@ -132,8 +131,8 @@ grant execute on function public.list_church_liturgy_leaders(uuid) to authentica
 
 -- ----------------------------------------------------------------------------
 -- 3. public.add_church_liturgy_leader(p_church_id, p_command_id, p_member_id)
---    Exclusiva de administrador ativo. Não exige que o membro seja líder de equipe.
---    Revalida autoridade antes de qualquer replay. Gera auditoria obrigatória.
+--    Exclusiva de administrador ativo. Não exige liderança de equipe.
+--    Recusa uniforme 42501 antes de tocar no alvo ou devolver recibo.
 -- ----------------------------------------------------------------------------
 create or replace function public.add_church_liturgy_leader(
   p_church_id uuid,
@@ -157,9 +156,6 @@ declare
   v_user_id uuid;
   v_caller_member_id uuid;
   v_is_admin boolean;
-  v_expected_member_ids uuid[];
-  v_member_rec app_private.members%rowtype;
-  v_caller_member app_private.members%rowtype;
   v_target_member app_private.members%rowtype;
   v_params_hash bytea;
   v_existing_receipt record;
@@ -169,6 +165,7 @@ declare
   v_now timestamptz;
   v_payload jsonb;
   c_action constant text := 'add_church_liturgy_leader';
+  c_auth_err constant text := 'Acesso administrativo não autorizado nesta igreja.';
 begin
   if current_setting('transaction_isolation') <> 'read committed' then
     raise exception 'Esta operação exige READ COMMITTED.' using errcode = '42501';
@@ -183,10 +180,35 @@ begin
     raise exception 'Parâmetros obrigatórios ausentes.' using errcode = '22004';
   end if;
 
-  -- [Lock 1] Advisory lock de idempotência por usuário/comando
+  -- Pré-checagem sem locks: igreja inexistente, inativa ou não-admin -> mesma recusa 42501
+  if not exists (
+    select 1
+    from app_private.church_access ca
+    join app_private.churches c on c.id = ca.church_id
+    join app_private.members m on m.church_id = ca.church_id and m.id = ca.member_id
+    join auth.users u on u.id = ca.user_id
+    where ca.church_id = p_church_id
+      and ca.user_id = v_user_id
+      and ca.is_admin = true
+      and ca.status = 'active'
+      and ca.onboarding_completed_at is not null
+      and c.status = 'active'
+      and m.status = 'active'
+      and u.email_confirmed_at is not null
+      and u.deleted_at is null
+      and not coalesce(u.is_anonymous, false)
+      and (u.banned_until is null or u.banned_until <= clock_timestamp())
+  ) then
+    raise exception '%', c_auth_err using errcode = '42501';
+  end if;
+
+  -- [Lock 1] Advisory lock de idempotência do comando
   perform pg_catalog.pg_advisory_xact_lock(hashtext(v_user_id::text), hashtext(p_command_id::text));
 
-  -- [Lock 2] Igreja ativa
+  -- [Lock 2] Gate de continuidade administrativa da igreja (alinhado ao 016)
+  perform pg_catalog.pg_advisory_xact_lock(hashtext('church_admin_continuity'), hashtext(p_church_id::text));
+
+  -- [Lock 3] Igreja ativa (FOR SHARE)
   perform 1
   from app_private.churches c
   where c.id = p_church_id
@@ -194,10 +216,10 @@ begin
   for share;
 
   if not found then
-    raise exception 'Igreja inativa ou inexistente.' using errcode = '42501';
+    raise exception '%', c_auth_err using errcode = '42501';
   end if;
 
-  -- [Lock 3] Vínculo de acesso do operador (estritamente administrador ativo)
+  -- [Lock 4] Vínculo de acesso do operador (FOR SHARE)
   select ca.member_id, coalesce(ca.is_admin, false)
   into v_caller_member_id, v_is_admin
   from app_private.church_access ca
@@ -208,39 +230,22 @@ begin
   for share;
 
   if v_caller_member_id is null or not v_is_admin then
-    raise exception 'Apenas administradores ativos podem adicionar líderes de liturgia.' using errcode = '42501';
+    raise exception '%', c_auth_err using errcode = '42501';
   end if;
 
-  -- [Lock 4] Aquisição determinística em app_private.members (UUID ASC)
-  v_expected_member_ids := array[v_caller_member_id];
-  if p_member_id <> v_caller_member_id then
-    v_expected_member_ids := array_append(v_expected_member_ids, p_member_id);
+  -- [Lock 5] Membro do operador (FOR SHARE — sem tocar no alvo ainda)
+  perform 1
+  from app_private.members m
+  where m.church_id = p_church_id
+    and m.id = v_caller_member_id
+    and m.status = 'active'
+  for share;
+
+  if not found then
+    raise exception '%', c_auth_err using errcode = '42501';
   end if;
 
-  v_caller_member := null;
-  v_target_member := null;
-
-  for v_member_rec in
-    select m.*
-    from app_private.members m
-    where m.church_id = p_church_id
-      and m.id = any(v_expected_member_ids)
-    order by m.id asc
-    for share
-  loop
-    if v_member_rec.id = v_caller_member_id then
-      v_caller_member := v_member_rec;
-    end if;
-    if v_member_rec.id = p_member_id then
-      v_target_member := v_member_rec;
-    end if;
-  end loop;
-
-  if v_caller_member.id is null or v_caller_member.status <> 'active' then
-    raise exception 'Operador inativo ou inexistente nesta igreja.' using errcode = '42501';
-  end if;
-
-  -- [Lock 5] Conta Auth do operador
+  -- [Lock 6] Conta Auth do operador (FOR SHARE)
   perform 1
   from auth.users u
   where u.id = v_user_id
@@ -251,10 +256,10 @@ begin
   for share;
 
   if not found then
-    raise exception 'Conta de usuário inativa, não confirmada ou suspensa.' using errcode = '42501';
+    raise exception '%', c_auth_err using errcode = '42501';
   end if;
 
-  -- Idempotência após plena confirmação da autoridade vigente do operador
+  -- Idempotência após decisão definitiva de autorização vigente
   v_params_hash := pg_catalog.sha256(convert_to(jsonb_build_object(
     'action', c_action,
     'church_id', p_church_id,
@@ -284,11 +289,20 @@ begin
     return;
   end if;
 
-  -- Validação do membro alvo (ativo na mesma igreja; NÃO exige liderança de equipe)
-  if v_target_member.id is null or v_target_member.status <> 'active' then
+  -- [Lock 7] Membro alvo (somente após autorização e não-replay; NÃO exige liderança de equipe)
+  select m.*
+  into v_target_member
+  from app_private.members m
+  where m.church_id = p_church_id
+    and m.id = p_member_id
+    and m.status = 'active'
+  for share;
+
+  if v_target_member.id is null then
     raise exception 'Membro não encontrado ou inativo nesta igreja.' using errcode = 'P0020';
   end if;
 
+  -- [Lock 8] Linha da lista de líderes de liturgia (depois de members, alinhado à SQL 015)
   v_now := clock_timestamp();
 
   select cll.*
@@ -392,8 +406,8 @@ grant execute on function public.add_church_liturgy_leader(uuid, uuid, uuid) to 
 
 -- ----------------------------------------------------------------------------
 -- 4. public.remove_church_liturgy_leader(p_church_id, p_command_id, p_member_id)
---    Exclusiva de administrador ativo (inclusive para saída voluntária de um líder).
---    Revalida autoridade antes de qualquer replay. Gera auditoria obrigatória.
+--    Exclusiva de administrador ativo (inclusive saída voluntária).
+--    Recusa uniforme 42501 antes de tocar no alvo ou devolver recibo.
 -- ----------------------------------------------------------------------------
 create or replace function public.remove_church_liturgy_leader(
   p_church_id uuid,
@@ -417,9 +431,6 @@ declare
   v_user_id uuid;
   v_caller_member_id uuid;
   v_is_admin boolean;
-  v_expected_member_ids uuid[];
-  v_member_rec app_private.members%rowtype;
-  v_caller_member app_private.members%rowtype;
   v_target_member app_private.members%rowtype;
   v_params_hash bytea;
   v_existing_receipt record;
@@ -427,6 +438,7 @@ declare
   v_now timestamptz;
   v_payload jsonb;
   c_action constant text := 'remove_church_liturgy_leader';
+  c_auth_err constant text := 'Acesso administrativo não autorizado nesta igreja.';
 begin
   if current_setting('transaction_isolation') <> 'read committed' then
     raise exception 'Esta operação exige READ COMMITTED.' using errcode = '42501';
@@ -441,10 +453,35 @@ begin
     raise exception 'Parâmetros obrigatórios ausentes.' using errcode = '22004';
   end if;
 
-  -- [Lock 1] Advisory lock de idempotência por usuário/comando
+  -- Pré-checagem sem locks: igreja inexistente, inativa ou não-admin -> mesma recusa 42501
+  if not exists (
+    select 1
+    from app_private.church_access ca
+    join app_private.churches c on c.id = ca.church_id
+    join app_private.members m on m.church_id = ca.church_id and m.id = ca.member_id
+    join auth.users u on u.id = ca.user_id
+    where ca.church_id = p_church_id
+      and ca.user_id = v_user_id
+      and ca.is_admin = true
+      and ca.status = 'active'
+      and ca.onboarding_completed_at is not null
+      and c.status = 'active'
+      and m.status = 'active'
+      and u.email_confirmed_at is not null
+      and u.deleted_at is null
+      and not coalesce(u.is_anonymous, false)
+      and (u.banned_until is null or u.banned_until <= clock_timestamp())
+  ) then
+    raise exception '%', c_auth_err using errcode = '42501';
+  end if;
+
+  -- [Lock 1] Advisory lock de idempotência do comando
   perform pg_catalog.pg_advisory_xact_lock(hashtext(v_user_id::text), hashtext(p_command_id::text));
 
-  -- [Lock 2] Igreja ativa
+  -- [Lock 2] Gate de continuidade administrativa da igreja
+  perform pg_catalog.pg_advisory_xact_lock(hashtext('church_admin_continuity'), hashtext(p_church_id::text));
+
+  -- [Lock 3] Igreja ativa (FOR SHARE)
   perform 1
   from app_private.churches c
   where c.id = p_church_id
@@ -452,10 +489,10 @@ begin
   for share;
 
   if not found then
-    raise exception 'Igreja inativa ou inexistente.' using errcode = '42501';
+    raise exception '%', c_auth_err using errcode = '42501';
   end if;
 
-  -- [Lock 3] Vínculo de acesso do operador (estritamente administrador ativo)
+  -- [Lock 4] Vínculo de acesso do operador (FOR SHARE)
   select ca.member_id, coalesce(ca.is_admin, false)
   into v_caller_member_id, v_is_admin
   from app_private.church_access ca
@@ -466,39 +503,22 @@ begin
   for share;
 
   if v_caller_member_id is null or not v_is_admin then
-    raise exception 'Apenas administradores ativos podem remover líderes de liturgia.' using errcode = '42501';
+    raise exception '%', c_auth_err using errcode = '42501';
   end if;
 
-  -- [Lock 4] Aquisição determinística em app_private.members (UUID ASC)
-  v_expected_member_ids := array[v_caller_member_id];
-  if p_member_id <> v_caller_member_id then
-    v_expected_member_ids := array_append(v_expected_member_ids, p_member_id);
+  -- [Lock 5] Membro do operador (FOR SHARE)
+  perform 1
+  from app_private.members m
+  where m.church_id = p_church_id
+    and m.id = v_caller_member_id
+    and m.status = 'active'
+  for share;
+
+  if not found then
+    raise exception '%', c_auth_err using errcode = '42501';
   end if;
 
-  v_caller_member := null;
-  v_target_member := null;
-
-  for v_member_rec in
-    select m.*
-    from app_private.members m
-    where m.church_id = p_church_id
-      and m.id = any(v_expected_member_ids)
-    order by m.id asc
-    for share
-  loop
-    if v_member_rec.id = v_caller_member_id then
-      v_caller_member := v_member_rec;
-    end if;
-    if v_member_rec.id = p_member_id then
-      v_target_member := v_member_rec;
-    end if;
-  end loop;
-
-  if v_caller_member.id is null or v_caller_member.status <> 'active' then
-    raise exception 'Operador inativo ou inexistente nesta igreja.' using errcode = '42501';
-  end if;
-
-  -- [Lock 5] Conta Auth do operador
+  -- [Lock 6] Conta Auth do operador (FOR SHARE)
   perform 1
   from auth.users u
   where u.id = v_user_id
@@ -509,10 +529,10 @@ begin
   for share;
 
   if not found then
-    raise exception 'Conta de usuário inativa, não confirmada ou suspensa.' using errcode = '42501';
+    raise exception '%', c_auth_err using errcode = '42501';
   end if;
 
-  -- Idempotência após plena confirmação da autoridade vigente do operador
+  -- Idempotência após decisão definitiva de autorização vigente
   v_params_hash := pg_catalog.sha256(convert_to(jsonb_build_object(
     'action', c_action,
     'church_id', p_church_id,
@@ -542,6 +562,15 @@ begin
     return;
   end if;
 
+  -- [Lock 7] Membro alvo (FOR SHARE — somente após autorização e não-replay)
+  select m.*
+  into v_target_member
+  from app_private.members m
+  where m.church_id = p_church_id
+    and m.id = p_member_id
+  for share;
+
+  -- [Lock 8] Linha da lista de líderes de liturgia (FOR UPDATE — após members)
   select cll.*
   into v_existing_row
   from app_private.church_liturgy_leaders cll
@@ -622,12 +651,10 @@ revoke all on function public.remove_church_liturgy_leader(uuid, uuid, uuid) fro
 grant execute on function public.remove_church_liturgy_leader(uuid, uuid, uuid) to authenticated;
 
 -- ----------------------------------------------------------------------------
--- 5. Atualização de public.create_church_event_edition (Issue #150 CA4 e CA5)
---    - Quem cria evento: administrador ativo OU membro ativo em
---      app_private.church_liturgy_leaders. Líder de equipe fora da lista é recusado (42501).
---    - Quando p_liturgy_leader_member_id é informado, o membro alvo deve estar
---      ativo em app_private.members E ativo em app_private.church_liturgy_leaders.
---    - Autoridade do chamador validada ANTES da devolução de recibo no replay.
+-- 5. public.create_church_event_edition (Issue #150 CA4, CA5 + contrato confirmado)
+--    - Somente admin ativo ou membro ativo da lista pode criar evento.
+--    - Membro da lista pode indicar outro membro ativo da lista ao criar evento.
+--    - Recusa uniforme 42501 antes de bloquear/ler membro alvo ou lista do alvo.
 -- ----------------------------------------------------------------------------
 create or replace function public.create_church_event_edition(
   p_church_id uuid,
@@ -667,26 +694,19 @@ declare
   v_payload                  jsonb;
   v_created_at               timestamptz;
   v_params_canonical         jsonb;
-  v_is_replay                boolean := false;
-  v_expected_member_ids      uuid[];
-  v_member_record            app_private.members%rowtype;
-  v_caller_member            app_private.members%rowtype;
   v_leader_member            app_private.members%rowtype;
-  v_liturgy_record           app_private.church_liturgy_leaders%rowtype;
   c_action constant          text := 'create_church_event_edition';
+  c_auth_err constant        text := 'Acesso não autorizado nesta igreja.';
 begin
-  -- 1. Delimitação estrita de isolamento transacional
   if current_setting('transaction_isolation') <> 'read committed' then
     raise exception 'Esta operação exige READ COMMITTED.' using errcode = '42501';
   end if;
 
-  -- 2. Autenticação obrigatória
   v_user_id := (select auth.uid());
   if v_user_id is null then
     raise exception 'Não autenticado.' using errcode = '28000';
   end if;
 
-  -- 3. Parâmetros obrigatórios e integridade sintática
   if p_church_id is null or p_command_id is null or p_title is null
      or p_planned_start_at is null or p_planned_end_at is null then
     raise exception 'Parâmetros obrigatórios ausentes.' using errcode = '22004';
@@ -711,7 +731,36 @@ begin
     raise exception 'Data/hora de término planejada deve ser posterior ao início.' using errcode = '22000';
   end if;
 
-  -- 4. Canonicalização de parâmetros
+  -- Pré-checagem sem locks: igreja inexistente, inativa ou operador sem permissão -> mesma recusa 42501
+  if not exists (
+    select 1
+    from app_private.church_access ca
+    join app_private.churches c on c.id = ca.church_id
+    join app_private.members m on m.church_id = ca.church_id and m.id = ca.member_id
+    join auth.users u on u.id = ca.user_id
+    where ca.church_id = p_church_id
+      and ca.user_id = v_user_id
+      and ca.status = 'active'
+      and ca.onboarding_completed_at is not null
+      and c.status = 'active'
+      and m.status = 'active'
+      and u.email_confirmed_at is not null
+      and u.deleted_at is null
+      and not coalesce(u.is_anonymous, false)
+      and (u.banned_until is null or u.banned_until <= clock_timestamp())
+      and (
+        coalesce(ca.is_admin, false)
+        or exists (
+          select 1 from app_private.church_liturgy_leaders cll
+          where cll.church_id = p_church_id
+            and cll.member_id = ca.member_id
+            and cll.status = 'active'
+        )
+      )
+  ) then
+    raise exception '%', c_auth_err using errcode = '42501';
+  end if;
+
   v_params_canonical := jsonb_build_object(
     'title', v_title_clean,
     'event_type', v_type_clean,
@@ -721,20 +770,20 @@ begin
     'duration_policy', v_policy_clean
   );
 
-  -- 5. [Lock 1] Advisory lock de comando
+  -- [Lock 1] Advisory lock de comando
   perform pg_catalog.pg_advisory_xact_lock(hashtext(v_user_id::text), hashtext(p_command_id::text));
 
-  -- 6. [Lock 2] Igreja ativa
+  -- [Lock 2] Igreja ativa (FOR SHARE)
   select coalesce(c.timezone, 'America/Sao_Paulo') into v_timezone
   from app_private.churches c
   where c.id = p_church_id and c.status = 'active'
   for share;
 
   if not found then
-    raise exception 'Igreja inativa ou inexistente.' using errcode = '42501';
+    raise exception '%', c_auth_err using errcode = '42501';
   end if;
 
-  -- 7. [Lock 3] Vínculo de acesso do chamador
+  -- [Lock 3] Vínculo de acesso do chamador (FOR SHARE)
   select ca.member_id, coalesce(ca.is_admin, false)
   into v_caller_member_id, v_is_admin
   from app_private.church_access ca
@@ -745,39 +794,22 @@ begin
   for share;
 
   if v_caller_member_id is null then
-    raise exception 'Usuário sem vínculo de acesso ativo nesta igreja.' using errcode = '42501';
+    raise exception '%', c_auth_err using errcode = '42501';
   end if;
 
-  -- 8. [Lock 4] Aquisição determinística em app_private.members (UUID ASC)
-  v_expected_member_ids := array[v_caller_member_id];
-  if p_liturgy_leader_member_id is not null and p_liturgy_leader_member_id <> v_caller_member_id then
-    v_expected_member_ids := array_append(v_expected_member_ids, p_liturgy_leader_member_id);
+  -- [Lock 4] Membro do chamador (FOR SHARE — sem tocar no alvo ainda)
+  perform 1
+  from app_private.members m
+  where m.church_id = p_church_id
+    and m.id = v_caller_member_id
+    and m.status = 'active'
+  for share;
+
+  if not found then
+    raise exception '%', c_auth_err using errcode = '42501';
   end if;
 
-  v_caller_member := null;
-  v_leader_member := null;
-
-  for v_member_record in
-    select m.*
-    from app_private.members m
-    where m.church_id = p_church_id
-      and m.id = any(v_expected_member_ids)
-    order by m.id asc
-    for share
-  loop
-    if v_member_record.id = v_caller_member_id then
-      v_caller_member := v_member_record;
-    end if;
-    if p_liturgy_leader_member_id is not null and v_member_record.id = p_liturgy_leader_member_id then
-      v_leader_member := v_member_record;
-    end if;
-  end loop;
-
-  if v_caller_member.id is null or v_caller_member.status <> 'active' then
-    raise exception 'Membro chamador inativo ou inexistente nesta igreja.' using errcode = '42501';
-  end if;
-
-  -- 9. [Lock 5] Conta Auth do chamador
+  -- [Lock 5] Conta Auth do chamador (FOR SHARE)
   perform 1
   from auth.users u
   where u.id = v_user_id
@@ -788,33 +820,26 @@ begin
   for share;
 
   if not found then
-    raise exception 'Conta de usuário inativa, não confirmada ou suspensa.' using errcode = '42501';
+    raise exception '%', c_auth_err using errcode = '42501';
   end if;
 
-  -- 10. [Lock 6] Lista de líderes de liturgia da igreja em ordem determinística (member_id ASC)
-  for v_liturgy_record in
-    select cll.*
+  -- [Lock 6] Verificação protegida da participação do chamador na lista de líderes de liturgia
+  if not v_is_admin then
+    perform 1
     from app_private.church_liturgy_leaders cll
     where cll.church_id = p_church_id
-      and cll.member_id = any(v_expected_member_ids)
+      and cll.member_id = v_caller_member_id
       and cll.status = 'active'
-    order by cll.member_id asc
-    for share
-  loop
-    if v_liturgy_record.member_id = v_caller_member_id then
-      v_caller_is_liturgy_leader := true;
-    end if;
-    if p_liturgy_leader_member_id is not null and v_liturgy_record.member_id = p_liturgy_leader_member_id then
-      v_target_is_liturgy_leader := true;
-    end if;
-  end loop;
+    for share;
 
-  -- Autoridade de criação (Issue #150 CA5): somente admin ativo ou membro ativo da lista de líderes de liturgia
-  if not v_is_admin and not v_caller_is_liturgy_leader then
-    raise exception 'Criação de evento restrita a administradores ou líderes de liturgia ativos desta igreja.' using errcode = '42501';
+    v_caller_is_liturgy_leader := found;
   end if;
 
-  -- 11. Verificação de idempotência após revalidação completa da autoridade vigente
+  if not v_is_admin and not v_caller_is_liturgy_leader then
+    raise exception '%', c_auth_err using errcode = '42501';
+  end if;
+
+  -- Idempotência após confirmação definitiva da autoridade vigente
   select r.* into v_existing_receipt
   from app_private.event_planning_receipts r
   where r.user_id = v_user_id and r.command_id = p_command_id;
@@ -825,10 +850,6 @@ begin
        or v_existing_receipt.params <> v_params_canonical then
       raise exception 'Comando já utilizado com outros parâmetros ou ação divergente.' using errcode = '23505';
     end if;
-    v_is_replay := true;
-  end if;
-
-  if v_is_replay then
     return query select
       p_command_id,
       c_action,
@@ -839,17 +860,33 @@ begin
     return;
   end if;
 
-  -- 12. Validação do líder de liturgia indicado no evento (Issue #150 CA4)
+  -- [Lock 7 & 8] Somente após decisão de autorização e não-replay: membro alvo -> lista do alvo
   if p_liturgy_leader_member_id is not null then
-    if v_leader_member.id is null or v_leader_member.status <> 'active' then
+    select m.* into v_leader_member
+    from app_private.members m
+    where m.church_id = p_church_id
+      and m.id = p_liturgy_leader_member_id
+      and m.status = 'active'
+    for share;
+
+    if v_leader_member.id is null then
       raise exception 'Membro designado como líder da liturgia não existe ou está inativo.' using errcode = '23503';
     end if;
+
+    perform 1
+    from app_private.church_liturgy_leaders cll
+    where cll.church_id = p_church_id
+      and cll.member_id = p_liturgy_leader_member_id
+      and cll.status = 'active'
+    for share;
+
+    v_target_is_liturgy_leader := found;
+
     if not v_target_is_liturgy_leader then
       raise exception 'Membro designado como líder da liturgia não está ativo na lista de líderes de liturgia desta igreja.' using errcode = '23503';
     end if;
   end if;
 
-  -- 13. Escrita transacional atômica
   v_event_id := gen_random_uuid();
   v_created_at := clock_timestamp();
 
@@ -923,7 +960,7 @@ revoke all on function public.create_church_event_edition(uuid, uuid, text, text
 grant execute on function public.create_church_event_edition(uuid, uuid, text, text, timestamptz, timestamptz, uuid, text) to authenticated;
 
 -- ----------------------------------------------------------------------------
--- 6. Alinhamento da RPC legada public.create_church_event (evita bypass da CA5)
+-- 6. public.create_church_event (legada — alinhada às mesmas garantias)
 -- ----------------------------------------------------------------------------
 create or replace function public.create_church_event(
   p_church_id uuid,
@@ -952,7 +989,6 @@ declare
   v_caller_member_id uuid;
   v_is_admin boolean;
   v_caller_is_liturgy_leader boolean := false;
-  v_target_is_liturgy_leader boolean := false;
   v_timezone text;
   v_title_clean text;
   v_type_clean text;
@@ -961,12 +997,8 @@ declare
   v_event_id uuid;
   v_payload jsonb;
   v_created_at timestamptz;
-  v_expected_member_ids uuid[];
-  v_member_record app_private.members%rowtype;
-  v_caller_member app_private.members%rowtype;
-  v_leader_member app_private.members%rowtype;
-  v_liturgy_record app_private.church_liturgy_leaders%rowtype;
   c_action constant text := 'create_church_event';
+  c_auth_err constant text := 'Acesso não autorizado nesta igreja.';
 begin
   if current_setting('transaction_isolation') <> 'read committed' then
     raise exception 'Esta operação exige READ COMMITTED.' using errcode = '42501';
@@ -992,16 +1024,45 @@ begin
     raise exception 'Data/hora de término planejada deve ser posterior ao início.' using errcode = '22000';
   end if;
 
+  if not exists (
+    select 1
+    from app_private.church_access ca
+    join app_private.churches c on c.id = ca.church_id
+    join app_private.members m on m.church_id = ca.church_id and m.id = ca.member_id
+    join auth.users u on u.id = ca.user_id
+    where ca.church_id = p_church_id
+      and ca.user_id = v_user_id
+      and ca.status = 'active'
+      and ca.onboarding_completed_at is not null
+      and c.status = 'active'
+      and m.status = 'active'
+      and u.email_confirmed_at is not null
+      and u.deleted_at is null
+      and not coalesce(u.is_anonymous, false)
+      and (u.banned_until is null or u.banned_until <= clock_timestamp())
+      and (
+        coalesce(ca.is_admin, false)
+        or exists (
+          select 1 from app_private.church_liturgy_leaders cll
+          where cll.church_id = p_church_id
+            and cll.member_id = ca.member_id
+            and cll.status = 'active'
+        )
+      )
+  ) then
+    raise exception '%', c_auth_err using errcode = '42501';
+  end if;
+
   perform pg_catalog.pg_advisory_xact_lock(hashtext(v_user_id::text), hashtext(p_command_id::text));
 
-  select c.timezone
+  select coalesce(c.timezone, 'America/Sao_Paulo')
   into v_timezone
   from app_private.churches as c
   where c.id = p_church_id and c.status = 'active'
   for share;
 
-  if v_timezone is null then
-    raise exception 'Igreja não encontrada, inativa ou sem fuso horário configurado.' using errcode = '42501';
+  if not found then
+    raise exception '%', c_auth_err using errcode = '42501';
   end if;
 
   select ca.member_id, coalesce(ca.is_admin, false)
@@ -1014,35 +1075,18 @@ begin
   for share;
 
   if v_caller_member_id is null then
-    raise exception 'Acesso não autorizado nesta igreja.' using errcode = '42501';
+    raise exception '%', c_auth_err using errcode = '42501';
   end if;
 
-  v_expected_member_ids := array[v_caller_member_id];
-  if p_liturgy_leader_member_id is not null and p_liturgy_leader_member_id <> v_caller_member_id then
-    v_expected_member_ids := array_append(v_expected_member_ids, p_liturgy_leader_member_id);
-  end if;
+  perform 1
+  from app_private.members m
+  where m.church_id = p_church_id
+    and m.id = v_caller_member_id
+    and m.status = 'active'
+  for share;
 
-  v_caller_member := null;
-  v_leader_member := null;
-
-  for v_member_record in
-    select m.*
-    from app_private.members m
-    where m.church_id = p_church_id
-      and m.id = any(v_expected_member_ids)
-    order by m.id asc
-    for share
-  loop
-    if v_member_record.id = v_caller_member_id then
-      v_caller_member := v_member_record;
-    end if;
-    if p_liturgy_leader_member_id is not null and v_member_record.id = p_liturgy_leader_member_id then
-      v_leader_member := v_member_record;
-    end if;
-  end loop;
-
-  if v_caller_member.id is null or v_caller_member.status <> 'active' then
-    raise exception 'Acesso não autorizado nesta igreja.' using errcode = '42501';
+  if not found then
+    raise exception '%', c_auth_err using errcode = '42501';
   end if;
 
   perform 1
@@ -1055,28 +1099,22 @@ begin
   for share;
 
   if not found then
-    raise exception 'Conta de usuário inativa, não confirmada ou suspensa.' using errcode = '42501';
+    raise exception '%', c_auth_err using errcode = '42501';
   end if;
 
-  for v_liturgy_record in
-    select cll.*
+  if not v_is_admin then
+    perform 1
     from app_private.church_liturgy_leaders cll
     where cll.church_id = p_church_id
-      and cll.member_id = any(v_expected_member_ids)
+      and cll.member_id = v_caller_member_id
       and cll.status = 'active'
-    order by cll.member_id asc
-    for share
-  loop
-    if v_liturgy_record.member_id = v_caller_member_id then
-      v_caller_is_liturgy_leader := true;
-    end if;
-    if p_liturgy_leader_member_id is not null and v_liturgy_record.member_id = p_liturgy_leader_member_id then
-      v_target_is_liturgy_leader := true;
-    end if;
-  end loop;
+    for share;
+
+    v_caller_is_liturgy_leader := found;
+  end if;
 
   if not v_is_admin and not v_caller_is_liturgy_leader then
-    raise exception 'Apenas administradores ou líderes de liturgia ativos podem criar eventos.' using errcode = '42501';
+    raise exception '%', c_auth_err using errcode = '42501';
   end if;
 
   v_params_hash := pg_catalog.sha256(convert_to(jsonb_build_object(
@@ -1108,11 +1146,19 @@ begin
     return;
   end if;
 
+  -- Alvo acessado somente após autorização e não-replay
   if p_liturgy_leader_member_id is not null then
-    if v_leader_member.id is null or v_leader_member.status <> 'active' then
+    perform 1 from app_private.members as m
+    where m.church_id = p_church_id and m.id = p_liturgy_leader_member_id and m.status = 'active'
+    for share;
+    if not found then
       raise exception 'Líder de liturgia indicado não encontrado ou inativo nesta igreja.' using errcode = 'P0020';
     end if;
-    if not v_target_is_liturgy_leader then
+
+    perform 1 from app_private.church_liturgy_leaders as cll
+    where cll.church_id = p_church_id and cll.member_id = p_liturgy_leader_member_id and cll.status = 'active'
+    for share;
+    if not found then
       raise exception 'Líder de liturgia indicado não está ativo na lista de líderes de liturgia desta igreja.' using errcode = 'P0020';
     end if;
   end if;
@@ -1163,9 +1209,11 @@ revoke all on function public.create_church_event(uuid, uuid, text, text, timest
 grant execute on function public.create_church_event(uuid, uuid, text, text, timestamptz, timestamptz, uuid) to authenticated;
 
 -- ----------------------------------------------------------------------------
--- 7. Atualização de public.assign_event_liturgy_leader (Issue #150 CA4)
---    Mantém exclusividade de admin e exige que o membro designado esteja
---    ativo na lista app_private.church_liturgy_leaders.
+-- 7. public.assign_event_liturgy_leader (Issue #150 CA4 + correções Codex)
+--    - Protege TODAS as linhas que sustentam a autoridade do operador (churches,
+--      church_access, members, auth.users) com FOR SHARE ANTES de consultar
+--      recibo, alvo ou evento (P0020 nunca vaza para não autorizado).
+--    - Ordem de locks alinhada à SQL 015: members -> church_liturgy_leaders -> events.
 -- ----------------------------------------------------------------------------
 create or replace function public.assign_event_liturgy_leader(
   p_church_id uuid,
@@ -1197,7 +1245,12 @@ declare
   v_payload jsonb;
   v_created_at timestamptz;
   c_action constant text := 'assign_event_liturgy_leader';
+  c_auth_err constant text := 'Acesso administrativo não autorizado nesta igreja.';
 begin
+  if current_setting('transaction_isolation') <> 'read committed' then
+    raise exception 'Esta operação exige READ COMMITTED.' using errcode = '42501';
+  end if;
+
   v_user_id := (select auth.uid());
   if v_user_id is null then
     raise exception 'Não autenticado.' using errcode = '28000';
@@ -1207,29 +1260,83 @@ begin
     raise exception 'Parâmetros obrigatórios ausentes.' using errcode = '22004';
   end if;
 
+  -- Pré-checagem sem locks: igreja inexistente, inativa ou não-admin -> recusa uniforme 42501
+  if not exists (
+    select 1
+    from app_private.church_access ca
+    join app_private.churches c on c.id = ca.church_id
+    join app_private.members m on m.church_id = ca.church_id and m.id = ca.member_id
+    join auth.users u on u.id = ca.user_id
+    where ca.church_id = p_church_id
+      and ca.user_id = v_user_id
+      and ca.is_admin = true
+      and ca.status = 'active'
+      and ca.onboarding_completed_at is not null
+      and c.status = 'active'
+      and m.status = 'active'
+      and u.email_confirmed_at is not null
+      and u.deleted_at is null
+      and not coalesce(u.is_anonymous, false)
+      and (u.banned_until is null or u.banned_until <= clock_timestamp())
+  ) then
+    raise exception '%', c_auth_err using errcode = '42501';
+  end if;
+
+  -- [Lock 1] Advisory lock de idempotência do comando
   perform pg_catalog.pg_advisory_xact_lock(hashtext(v_user_id::text), hashtext(p_command_id::text));
 
-  select ca.member_id, ca.is_admin
+  -- [Lock 2] Igreja ativa (FOR SHARE)
+  perform 1
+  from app_private.churches c
+  where c.id = p_church_id
+    and c.status = 'active'
+  for share;
+
+  if not found then
+    raise exception '%', c_auth_err using errcode = '42501';
+  end if;
+
+  -- [Lock 3] Vínculo de acesso do operador (FOR SHARE)
+  select ca.member_id, coalesce(ca.is_admin, false)
   into v_caller_member_id, v_is_admin
   from app_private.church_access ca
-  join auth.users u on u.id = ca.user_id
-  join app_private.churches c on c.id = ca.church_id
-  join app_private.members m on m.id = ca.member_id and m.church_id = ca.church_id
-  where ca.user_id = v_user_id
-    and ca.church_id = p_church_id
+  where ca.church_id = p_church_id
+    and ca.user_id = v_user_id
     and ca.status = 'active'
     and ca.onboarding_completed_at is not null
-    and c.status = 'active'
+  for share;
+
+  if v_caller_member_id is null or not v_is_admin then
+    raise exception '%', c_auth_err using errcode = '42501';
+  end if;
+
+  -- [Lock 4] Membro do operador (FOR SHARE)
+  perform 1
+  from app_private.members m
+  where m.church_id = p_church_id
+    and m.id = v_caller_member_id
     and m.status = 'active'
+  for share;
+
+  if not found then
+    raise exception '%', c_auth_err using errcode = '42501';
+  end if;
+
+  -- [Lock 5] Conta Auth do operador (FOR SHARE)
+  perform 1
+  from auth.users u
+  where u.id = v_user_id
     and u.email_confirmed_at is not null
     and u.deleted_at is null
     and not coalesce(u.is_anonymous, false)
-    and (u.banned_until is null or u.banned_until <= clock_timestamp());
+    and (u.banned_until is null or u.banned_until <= clock_timestamp())
+  for share;
 
-  if v_caller_member_id is null or not coalesce(v_is_admin, false) then
-    raise exception 'Apenas administradores ativos podem designar a liderança da liturgia.' using errcode = '42501';
+  if not found then
+    raise exception '%', c_auth_err using errcode = '42501';
   end if;
 
+  -- Idempotência: somente após todas as linhas que sustentam a autoridade estarem bloqueadas e confirmadas
   v_params_hash := pg_catalog.sha256(convert_to(jsonb_build_object(
     'action', c_action,
     'church_id', p_church_id,
@@ -1245,9 +1352,6 @@ begin
     and cr.command_id = p_command_id;
 
   if v_existing_receipt.command_id is not null then
-    if not coalesce(v_is_admin, false) then
-      raise exception 'Apenas administradores ativos podem designar a liderança da liturgia.' using errcode = '42501';
-    end if;
     if v_existing_receipt.action <> c_action or v_existing_receipt.church_id <> p_church_id then
       raise exception 'Identificador de comando já utilizado para outra operação.' using errcode = 'P0020';
     end if;
@@ -1260,6 +1364,7 @@ begin
     return;
   end if;
 
+  -- [Lock 6] Membro alvo (FOR SHARE — somente após decisão definitiva de autorização)
   perform 1 from app_private.members as m
   where m.church_id = p_church_id and m.id = p_new_liturgy_leader_member_id and m.status = 'active'
   for share;
@@ -1268,7 +1373,7 @@ begin
     raise exception 'Novo líder de liturgia não encontrado ou inativo nesta igreja.' using errcode = 'P0020';
   end if;
 
-  -- Issue #150 CA4: novo líder de liturgia deve estar ativo na lista da igreja
+  -- [Lock 7] Lista de líderes de liturgia (FOR SHARE — após members, antes de events)
   perform 1 from app_private.church_liturgy_leaders as cll
   where cll.church_id = p_church_id
     and cll.member_id = p_new_liturgy_leader_member_id
@@ -1279,6 +1384,7 @@ begin
     raise exception 'Novo líder de liturgia não está ativo na lista de líderes de liturgia desta igreja.' using errcode = 'P0020';
   end if;
 
+  -- [Lock 8] Evento alvo (FOR UPDATE — último na hierarquia, alinhado à SQL 015)
   select e.id, e.liturgy_leader_member_id, e.version, e.status
   into v_event
   from app_private.events as e
@@ -1295,28 +1401,6 @@ begin
 
   if p_expected_version is not null and v_event.version <> p_expected_version then
     raise exception 'Versão esperada divergente da versão atual do evento.' using errcode = 'P0020';
-  end if;
-
-  -- Revalidação da autoridade do operador após espera por locks
-  select ca.member_id, ca.is_admin
-  into v_caller_member_id, v_is_admin
-  from app_private.church_access ca
-  join auth.users u on u.id = ca.user_id
-  join app_private.churches c on c.id = ca.church_id
-  join app_private.members m on m.id = ca.member_id and m.church_id = ca.church_id
-  where ca.user_id = v_user_id
-    and ca.church_id = p_church_id
-    and ca.status = 'active'
-    and ca.onboarding_completed_at is not null
-    and c.status = 'active'
-    and m.status = 'active'
-    and u.email_confirmed_at is not null
-    and u.deleted_at is null
-    and not coalesce(u.is_anonymous, false)
-    and (u.banned_until is null or u.banned_until <= clock_timestamp());
-
-  if v_caller_member_id is null or not coalesce(v_is_admin, false) then
-    raise exception 'Apenas administradores ativos podem designar a liderança da liturgia.' using errcode = '42501';
   end if;
 
   update app_private.events as e
