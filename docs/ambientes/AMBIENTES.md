@@ -1,8 +1,8 @@
 # Ambientes da Escala do Reino
 
 > Referência única sobre quais ambientes existem, qual banco Supabase cada um usa e o que é permitido em cada um.
-> Relacionada à issue #124 (ambiente de teste separado do piloto).
-> Última atualização: 06/12/2026.
+> Relacionada à issue #124 (ambiente de teste separado do piloto) e à issue #72 (contenção de acesso MCP ao piloto).
+> Última atualização: 12/12/2026.
 
 ## Projetos Supabase (identificação obrigatória)
 
@@ -31,7 +31,40 @@ Linha de identificação para prompts: `Supabase produção = jvpctgqudvjealzile
 4. Schema é aplicado por migrations versionadas, nos dois ambientes.
 5. SQL, migração e deploy seguem a regra de escopo do AGENTS.md: exigem autorização expressa.
 6. Variáveis `VITE_*` são fixadas no build. Trocar a variável exige novo build.
-7. O acesso dos agentes aos projetos Supabase é definido pelo responsável e registrado no `AGENTS.md` v1.6.0 (PR #132). O Claude tem acesso total aos dois projetos (teste e piloto). Antigravity e Codex têm acesso somente ao projeto de teste (`yshmtmjqwwsjrclhaqaf`). O conector do Claude não é restrito por decisão do responsável em 06/12/2026; a contenção de acesso ao piloto continua em aberto na issue #72.
+7. O acesso dos agentes aos projetos Supabase é definido pelo responsável e registrado no `AGENTS.md` v1.6.0 (PR #132). Por decisão final de contenção da issue #72 (12/12/2026), o conector Supabase da conta `claude.ai` permanece disponível ao Claude; Antigravity e Codex seguem restritos ao projeto de teste (`yshmtmjqwwsjrclhaqaf`); e toda ação no piloto — inclusive leitura — exige autorização expressa do responsável registrada antes da execução (ver seção abaixo).
+
+## Contenção e acesso sob demanda ao piloto (#72)
+
+### Decisão final de contenção (12/12/2026)
+
+- O conector Supabase da conta `claude.ai` é mantido disponível ao Claude, para que pelo menos um dos três agentes tenha acesso ao projeto piloto (`jvpctgqudvjealzileib`) para comparações e análises futuras.
+- Antigravity e Codex seguem restritos exclusivamente ao projeto de teste (`yshmtmjqwwsjrclhaqaf`), conforme `AGENTS.md` v1.6.0, seção 2.9.
+- Toda ação no piloto — inclusive leitura — exige autorização expressa do responsável, registrada antes da execução.
+
+### Procedimento de acesso sob demanda ao piloto
+
+1. **Pedido prévio:** descrever claramente a ação pretendida e o motivo antes de qualquer acesso.
+2. **Autorização expressa:** obter autorização expressa do responsável na conversa antes de executar a ação.
+3. **Execução delimitada:** executar somente a ação autorizada, pelo Claude, via conector Supabase da conta `claude.ai`.
+4. **Registro de evidência:** registrar a evidência em comentário na issue #72 ou na issue específica da ação, sem dados pessoais e sem credenciais.
+5. **Ausência de vínculo persistente:** garantir que nenhuma configuração persistente fique apontando para o piloto ao final.
+
+### Reabilitação de MCP local para o piloto
+
+- **Não aplicável por padrão.** Os servidores MCP locais (Claude Code, Antigravity e Codex) não apontam para o piloto (`jvpctgqudvjealzileib`).
+- Qualquer uso ou reabilitação de MCP local apontando para o piloto exige nova decisão expressa do responsável, registrada na issue #72.
+
+### Estado local verificado
+
+- No checkout local, `.env.local` e `supabase/.temp/project-ref` devem apontar exclusivamente para o projeto de teste (`yshmtmjqwwsjrclhaqaf`).
+- Qualquer alteração desses arquivos locais para apontar ao piloto exige a mesma autorização expressa prévia do responsável.
+
+### Tokens de acesso ao Supabase (#72)
+
+1. **Antigravity e Codex:** não recebem token com acesso ao projeto piloto (`jvpctgqudvjealzileib`), nem para leitura. Utilizam somente um token de escopo restrito ao projeto de teste (`yshmtmjqwwsjrclhaqaf`), com permissão de leitura e escrita de banco (`Database read-write`) apenas quando necessário para o teste.
+2. **Acesso ao piloto pelo Claude:** o acesso ao piloto (`jvpctgqudvjealzileib`) fica restrito somente ao Claude, exclusivamente pelo conector da conta `claude.ai`, com autorização expressa por ação (sem emissão de token de acesso ao piloto).
+3. **Proibição de tokens de conta inteira (`legacy`):** tokens de conta inteira (`legacy`) não podem ser usados pelos agentes. Qualquer token com acesso à conta inteira deve ser revogado quando não tiver uso justificado.
+4. **Verificação prévia obrigatória (Antigravity e Codex):** antes de usar um token destinado ao Antigravity ou ao Codex, verificar no detalhe dele, na tela de tokens do Supabase, que o projeto piloto (`jvpctgqudvjealzileib`) aparece como inalcançável.
 
 ## Rótulos no GitHub
 
@@ -50,7 +83,7 @@ Linha de identificação para prompts: `Supabase produção = jvpctgqudvjealzile
 - [x] Versionar personas de teste sem credenciais em `docs/testes/personas-teste.md` (PR #133) — pendentes criação e testes de Líder de Liturgia e Liderado
 - [ ] Configurar o callback do Google para o projeto de teste
 - [x] Conectar `teste.plataformadoreino.com` ao app de teste na Hostinger (site no ar; issue #124)
-- [x] Decidir o acesso do conector Claude ao piloto (06/12/2026): acesso total mantido. Antigravity e Codex restritos ao projeto de teste (PR #132). Contenção definitiva segue na issue #72.
+- [x] Decidir o acesso do conector Claude ao piloto (06/12/2026, consolidado em 12/12/2026): conector mantido disponível ao Claude com autorização expressa por ação; Antigravity e Codex restritos ao projeto de teste (PR #132). Decisão final de contenção e procedimento sob demanda documentados neste arquivo (issue #72).
 
 ## Referências
 
