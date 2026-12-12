@@ -62,9 +62,9 @@ Linha de identificação para prompts: `Supabase produção = jvpctgqudvjealzile
 ### Tokens de acesso ao Supabase (#72)
 
 1. **Antigravity e Codex:** não recebem token com acesso ao projeto piloto (`jvpctgqudvjealzileib`), nem para leitura. Utilizam somente um token de escopo restrito ao projeto de teste (`yshmtmjqwwsjrclhaqaf`), com permissão de leitura e escrita de banco (`Database read-write`) apenas quando necessário para o teste.
-2. **Acesso ao piloto pelo Claude:** o acesso ao piloto (`jvpctgqudvjealzileib`) fica restrito ao Claude, pelo conector da conta `claude.ai`, com autorização expressa por ação. Caso seja necessário um token para o Claude atuar no piloto, ele é criado sob demanda, apenas com leitura, usado somente na ação autorizada e revogado em seguida.
+2. **Acesso ao piloto pelo Claude:** o acesso ao piloto (`jvpctgqudvjealzileib`) fica restrito somente ao Claude, exclusivamente pelo conector da conta `claude.ai`, com autorização expressa por ação (sem emissão de token de acesso ao piloto).
 3. **Proibição de tokens de conta inteira (`legacy`):** tokens de conta inteira (`legacy`) não podem ser usados pelos agentes. Qualquer token com acesso à conta inteira deve ser revogado quando não tiver uso justificado.
-4. **Verificação prévia obrigatória:** antes de usar um token, verificar no detalhe dele, na tela de tokens do Supabase, que o projeto piloto (`jvpctgqudvjealzileib`) aparece como inalcançável.
+4. **Verificação prévia obrigatória (Antigravity e Codex):** antes de usar um token destinado ao Antigravity ou ao Codex, verificar no detalhe dele, na tela de tokens do Supabase, que o projeto piloto (`jvpctgqudvjealzileib`) aparece como inalcançável.
 
 ## Rótulos no GitHub
 
