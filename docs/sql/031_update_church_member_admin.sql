@@ -1,7 +1,7 @@
 -- ============================================================================
 -- 031_update_church_member_admin.sql
 -- Issue #147: Editar dados de membro somente para administrador (nome e e-mail)
--- Revisão corretiva 2 — pós-revisão completa do Codex (12/12/2026)
+-- Revisão corretiva 3 — pós-revisão completa do Codex (12/12/2026)
 --
 -- Ambiente alvo: teste (yshmtmjqwwsjrclhaqaf) — NÃO aplicar no piloto
 -- (jvpctgqudvjealzileib) sem preflight agregado autorizado (031_preflight),
@@ -9,21 +9,35 @@
 --
 -- ORDEM FÍSICA GLOBAL DE LOCKS (alinhada às SQL 011, 016 e 028):
 --   0. Pré-checagem somente leitura de autoridade administrativa (sem locks -> 42501 uniforme)
---   1. pg_advisory_xact_lock(hashtext(v_user_id::text), hashtext(p_command_id::text))        [Comando]
---   2. pg_advisory_xact_lock(hashtext('church_admin_continuity'), hashtext(p_church_id::text)) [Continuidade 016]
---   3. pg_advisory_xact_lock(hashtextextended('escala_elegibilidade_email:' || email, 0))    [E-mails ASC — SQL 028]
+--   1. pg_advisory_xact_lock(hashtext(v_user_id::text), hashtext(p_command_id::text))          [Comando]
+--   2. pg_advisory_xact_lock(hashtext('church_admin_continuity'), hashtext(p_church_id::text)) [Continuidade 016/028]
+--   3. auth.users (conta do operador, FOR SHARE)                                                [Conta operador — ANTES dos advisories]
+--   4. pg_advisory_xact_lock(hashtextextended('escala_elegibilidade_email:' || email, 0))      [E-mails ASC — SQL 028]
 --      (todos os e-mails envolvidos: novo e-mail, contact_email, recipient_email de convites
 --       pendentes do membro alvo e e-mail da conta do operador, ordenados lexicograficamente ASC)
---   4. pg_advisory_xact_lock(hashtextextended('escala_elegibilidade_usuario:' || uid, 0))    [Usuários ASC — SQL 028]
+--   5. pg_advisory_xact_lock(hashtextextended('escala_elegibilidade_usuario:' || uid, 0))      [Usuários ASC — SQL 028]
 --      (v_user_id do operador e eventuais auth.users.id associados aos e-mails, ordenados ASC)
---   5. auth.users (conta do operador, FOR SHARE)                                              [Conta]
---   6. app_private.churches (igreja ativa, FOR SHARE)                                         [Igreja]
---   7. app_private.members (membro do operador, FOR SHARE ou FOR UPDATE em autoedição)        [Membro operador]
---   8. app_private.church_access (vínculo do operador, FOR SHARE) -> revalidação 42501        [Vínculo operador]
+--   6. app_private.churches (igreja ativa, FOR SHARE)                                           [Igreja]
+--   7. app_private.members (membro do operador, FOR SHARE ou FOR UPDATE em autoedição)          [Membro operador]
+--   8. app_private.church_access (vínculo do operador, FOR SHARE) -> revalidação 42501          [Vínculo operador]
 --   9. Verificação de recibo idempotente em app_private.command_receipts (após autoridade)
---  10. app_private.members (membro alvo, FOR UPDATE, se <> operador)                          [Membro alvo]
---  11. app_private.access_invitations (convites do membro alvo, ORDER BY id ASC FOR UPDATE)   [Convites alvo]
---  12. app_private.church_access (vínculos do membro alvo, ORDER BY id ASC FOR SHARE)         [Vínculos alvo]
+--  10. app_private.members (membro alvo, FOR UPDATE, se <> operador)                            [Membro alvo]
+--  11. app_private.access_invitations (convites do membro alvo, ORDER BY id ASC FOR UPDATE)     [Convites alvo]
+--  12. app_private.church_access (vínculos do membro alvo, ORDER BY id ASC FOR SHARE)           [Vínculos alvo]
+--
+-- JUSTIFICATIVA DE COMPATIBILIDADE DE LOCKS COM O RESGATE DA SQL 028:
+--   - Em docs/sql/028_elegibilidade_trava_efetiva_016.sql, redeem_invitation_confirm_name
+--     (linhas 557-566) e redeem_invitation_propose_name (linhas 828-837) executam:
+--       church_admin_continuity -> auth.users (FOR SHARE) -> escala_elegibilidade_email -> escala_elegibilidade_usuario -> linhas.
+--   - Ao adquirir auth.users (FOR SHARE) no Passo 3 (ANTES dos advisories de e-mail e usuário),
+--     update_church_member_admin segue exatamente a mesma direção física do resgate da SQL 028:
+--       (a) elimina qualquer inversão entre auth.users e os advisories de elegibilidade;
+--       (b) impede alteração do e-mail da conta do operador antes da leitura que alimenta o
+--           advisory escala_elegibilidade_email;
+--       (c) na mesma igreja, ambos já serializam no gate church_admin_continuity (Passo 2);
+--       (d) entre igrejas distintas com o mesmo usuário ou contra issue_church_invitation /
+--           decide_access_request (SQL 028), auth.users é travado apenas em modo FOR SHARE
+--           (mutuamente compatível entre leitores), mantendo a ausência de ciclos.
 --
 -- PREDICADO UNIFICADO DE TRAVA DE E-MAIL (idêntico na listagem e na mutação):
 --   O e-mail é considerado TRAVADO (email_locked = true -> P0026 na mutação) quando
@@ -415,8 +429,23 @@ begin
   -- [Lock 2] Gate global de continuidade administrativa da igreja (SQL 016 / 028)
   perform pg_catalog.pg_advisory_xact_lock(pg_catalog.hashtext('church_admin_continuity'), pg_catalog.hashtext(p_church_id::text));
 
-  -- [Lock 3] Advisories por e-mail normalizado em ordem determinística ASC (SQL 028)
-  -- Serializa com issue_church_invitation, redeem_invitation_* e create_my_church ANTES de locks de linha.
+  -- [Lock 3] Conta Auth do operador (FOR SHARE) ANTES dos advisories de e-mail e usuário
+  -- Mesma direção física de redeem_invitation_confirm_name / redeem_invitation_propose_name (SQL 028 linhas 561-566 e 832-837).
+  perform 1
+  from auth.users u
+  where u.id = v_user_id
+    and u.email_confirmed_at is not null
+    and u.deleted_at is null
+    and not coalesce(u.is_anonymous, false)
+    and (u.banned_until is null or u.banned_until <= clock_timestamp())
+  for share;
+
+  if not found then
+    raise exception '%', c_auth_err using errcode = '42501';
+  end if;
+
+  -- [Lock 4] Advisories por e-mail normalizado em ordem determinística ASC (SQL 028)
+  -- Serializa com issue_church_invitation, redeem_invitation_* e create_my_church ANTES de locks de domínio.
   for v_lock_email in
     select distinct e.email_norm
     from (
@@ -449,7 +478,7 @@ begin
     );
   end loop;
 
-  -- [Lock 4] Advisories por usuário em ordem determinística ASC (SQL 028)
+  -- [Lock 5] Advisories por usuário em ordem determinística ASC (SQL 028)
   for v_lock_uid in
     select distinct uid_set.uid
     from (
@@ -483,20 +512,6 @@ begin
       pg_catalog.hashtextextended('escala_elegibilidade_usuario:' || v_lock_uid::text, 0)
     );
   end loop;
-
-  -- [Lock 5] Conta Auth do operador (conta ANTES de membro e vínculo — alinhado à SQL 011)
-  perform 1
-  from auth.users u
-  where u.id = v_user_id
-    and u.email_confirmed_at is not null
-    and u.deleted_at is null
-    and not coalesce(u.is_anonymous, false)
-    and (u.banned_until is null or u.banned_until <= clock_timestamp())
-  for share;
-
-  if not found then
-    raise exception '%', c_auth_err using errcode = '42501';
-  end if;
 
   -- [Lock 6] Igreja ativa (FOR SHARE)
   perform 1
@@ -717,26 +732,27 @@ begin
     end if;
 
     -- Atualiza exclusivamente convites pendentes (não resgatados e não revogados) nesta igreja, sem tocar em auth.users
-    update app_private.access_invitations
+    update app_private.access_invitations as ai
     set recipient_email = v_email_clean
-    where church_id = p_church_id
-      and member_id = p_member_id
-      and redeemed_at is null
-      and revoked_at is null;
+    where ai.church_id = p_church_id
+      and ai.member_id = p_member_id
+      and ai.redeemed_at is null
+      and ai.revoked_at is null;
     get diagnostics v_pending_invites_updated = row_count;
   end if;
 
   v_now := clock_timestamp();
 
-  update app_private.members
+  update app_private.members as m
   set display_name = v_name_clean,
       contact_email = case
         when v_email_changed then v_email_clean
-        else contact_email
+        else m.contact_email
       end,
       updated_at = v_now
-  where church_id = p_church_id
-    and id = p_member_id;
+  where m.church_id = p_church_id
+    and m.id = p_member_id
+  returning m.updated_at into v_now;
 
   -- Recibo SEM e-mail em texto puro
   v_payload := jsonb_build_object(

@@ -339,47 +339,70 @@ describe('Issue #147 — Editar dados de membro somente para administrador (pós
     assert.match(mutSection, /ai\.recipient_email[\s\S]*auth\.users/i, 'update_church_member_admin deve verificar recipient_email de convite pendente em auth.users');
     assert.match(mutSection, /v_target_member\.contact_email[\s\S]*ai\.recipient_email/i, 'update_church_member_admin deve verificar divergência contact_email vs recipient_email');
 
-    // Achado #2 (2ª rodada): ordem física dos locks alinhada à SQL 011/016/028 + advisories por e-mail e por usuário
+    // Achado #2 (2ª/3ª rodada): ordem física alinhada à SQL 011/016/028 — auth.users (FOR SHARE) ANTES dos advisories de e-mail e usuário
     assert.match(sql, /church_admin_continuity/);
     assert.match(sql, /escala_elegibilidade_email:/);
     assert.match(sql, /escala_elegibilidade_usuario:/);
     assert.match(sql, /ORDEM FÍSICA GLOBAL DE LOCKS/i);
+    assert.match(sql, /JUSTIFICATIVA DE COMPATIBILIDADE DE LOCKS COM O RESGATE DA SQL 028/i);
+    const authSharePos = mutSection.search(/from auth\.users u[\s\S]{0,350}for share;/i);
+    const emailAdvPos = mutSection.indexOf("escala_elegibilidade_email:");
+    assert.ok(authSharePos > -1 && emailAdvPos > -1 && authSharePos < emailAdvPos, 'auth.users FOR SHARE deve preceder advisories de e-mail/usuário (alinhado à SQL 028)');
+    assert.match(mutSection, /returning m\.updated_at into v_now/i);
 
-    // Achado #3 (2ª rodada): guarda de rollback trava escritores ANTES de contar dados dependentes e mantém até COMMIT
+    // Achado #3 (2ª/3ª rodada): guarda de rollback alinha audit_entries ANTES de command_receipts + quiescência
     const lockPos = rollbackSql.search(/lock table app_private\.members in access exclusive mode/i);
+    const auditLockPos = rollbackSql.search(/lock table app_private\.audit_entries in share row exclusive mode/i);
+    const receiptLockPos = rollbackSql.search(/lock table app_private\.command_receipts in share row exclusive mode/i);
     const countPos = rollbackSql.search(/from app_private\.command_receipts/i);
-    assert.ok(lockPos > -1 && countPos > -1 && lockPos < countPos, 'Rollback deve adquirir LOCK TABLE antes de contar dados dependentes');
+    assert.ok(lockPos > -1 && auditLockPos > lockPos && receiptLockPos > auditLockPos && receiptLockPos < countPos, 'Rollback 031 deve travar members -> audit_entries -> command_receipts antes de contar dados dependentes');
+    assert.match(rollbackSql, /QUIESCÊNCIA COMPROVADA/i);
     assert.match(rollbackSql, /lock_timeout/i);
     assert.match(rollbackSql, /ROLLBACK 031 BLOQUEADO/i);
     assert.match(rollbackSql, /create or replace function public\.list_church_members_admin/i);
     assert.match(rollbackSql, /revoke all on function public\.list_church_members_admin\([^)]+\) from public, anon, service_role/i);
 
-    // Achado #4 (2ª rodada): ensaio com 2 admins elegíveis (trigger ativo, sem 23514) + casos P0026 novos
+    // Achado #4 (2ª/3ª rodada): fixtures de igreja com timezone e default_duration_policy + 2 admins elegíveis
+    assert.match(rehearsalSql, /insert into app_private\.churches \(id, name, timezone, default_duration_policy, status\)/i);
+    assert.match(concA, /insert into app_private\.churches \(id, name, timezone, default_duration_policy, status\)/i);
     assert.match(rehearsalSql, /v_admin2_user/);
     assert.match(rehearsalSql, /granted_by_user_id/);
     assert.match(rehearsalSql, /interval '72 hours'/);
     assert.match(rehearsalSql, /Replay após revogação/i);
     assert.match(rehearsalSql, /divergente/i);
 
-    // Achado #5 (2ª rodada): concorrência em duas sessões independentes (pg_blocking_pids + P0019) + 3 cenários de rollback + checklist HTTP
+    // Achado #5 (2ª/3ª rodada): concorrência com argumentos nomeados, identificação específica da Sessão B e inspeção de pg_locks
+    assert.match(concA, /escala_conc_031_session_b/);
+    assert.match(concA, /p_church_id =>/);
+    assert.match(concA, /p_expected_updated_at =>/);
+    assert.match(concA, /from pg_locks/i);
+    assert.match(concA, /WAIT_OBSERVED/);
     assert.match(concA, /pg_blocking_pids/);
-    assert.match(concA, /SESSION_A_READY_HOLDING_LOCK/);
+    assert.match(concB, /escala_conc_031_session_b/);
+    assert.match(concB, /p_church_id =>/);
     assert.match(concB, /P0019/);
     assert.match(concB, /PASS_SESSION_B_P0019/);
     assert.match(concGuide, /Cenário R1/i);
     assert.match(concGuide, /Cenário R2/i);
-    assert.match(concGuide, /Cenário R3/i);
+    assert.match(concGuide, /Cenário R3a/i);
+    assert.match(concGuide, /Cenário R3b/i);
+    assert.match(concGuide, /40P01/);
+    assert.match(concGuide, /NÃO EXECUTADO FISICAMENTE AINDA/i);
     assert.match(concGuide, /PostgREST/i);
 
-    // Achado #6 (2ª rodada): verify falha diante de sobrecargas inesperadas e allowlist estrita via aclexplode
+    // Achado #6 (2ª/3ª rodada): verify valida definições de constraints com pg_get_constraintdef, sobrecargas e allowlist com exceção documentada supabase_admin
     assert.match(verifySql, /raise exception 'VERIFY 031 FALHOU/i);
+    assert.match(verifySql, /pg_get_constraintdef/i);
+    assert.match(verifySql, /EXCEÇÃO DOCUMENTADA PARA `supabase_admin`/i);
     assert.match(verifySql, /v_overload_count <> 1/i);
     assert.match(verifySql, /aclexplode\(v_proacl\)/i);
-    assert.match(verifySql, /aclexplode\(coalesce\(v_relacl/i);
+    assert.match(verifySql, /aclexplode\(v_effective_relacl\)/i);
 
-    // Achado #7 (2ª rodada): preflight agregado somente leitura sem extrapolar teste ao piloto
+    // Achado #7 (2ª/3ª rodada): preflight exige contact_email NOT NULL nos contadores de impacto e separa diagnóstico amplo
     assert.match(preflightSql, /open_invitations_linked_to_auth_users/);
     assert.match(preflightSql, /members_with_contact_diverging_from_open_invitation/);
+    assert.match(preflightSql, /diagnostic_open_invitations_without_contact_email/);
+    assert.equal(/coalesce\(m\.contact_email,\s*''\)/i.test(preflightSql), false, 'Preflight não pode tratar contact_email NULL como divergência');
     assert.match(preflightSql, /NÃO extrapolar/i);
 
     // Garantias preservadas da 1ª rodada

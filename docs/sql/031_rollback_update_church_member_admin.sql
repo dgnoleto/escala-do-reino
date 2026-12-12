@@ -1,15 +1,30 @@
 -- ============================================================================
 -- 031_rollback_update_church_member_admin.sql
 -- Reversão transacional segura da migração 031 (Issue #147).
+-- Revisão corretiva 3 — pós-revisão completa do Codex (12/12/2026)
 --
--- Regras de segurança (pós-revisão Codex):
---   1. Transação única com lock_timeout = '5s'.
---   2. Trava TODOS os escritores concorrentes na ordem canônica das tabelas
---      (app_private.members -> app_private.access_invitations ->
---       app_private.command_receipts -> app_private.audit_entries) ANTES de
---      contar dados dependentes, mantendo os locks até o COMMIT.
---   3. BLOQUEIA reversão destrutiva se existirem dados dependentes (contact_email
---      preenchido, recibos ou auditoria de update_church_member_admin).
+-- PRÉ-CONDIÇÃO OPERACIONAL OBRIGATÓRIA — QUIESCÊNCIA COMPROVADA:
+--   Antes de executar este rollback em ambiente compartilhado, confirmar janela
+--   de manutenção sem sessões concorrentes ativas ou 'idle in transaction' em
+--   app_private (consulta pg_stat_activity documentada em
+--   docs/sql/concurrency/031_concurrency_rehearsal_guide.md). Escritores
+--   externos à 031 (ex.: equipes, eventos, permissões) podem gravar em
+--   audit_entries/command_receipts por outros caminhos fora da janela de
+--   quiescência.
+--
+-- Regras de segurança:
+--   1. Transação única com lock_timeout = '5s' e statement_timeout = '30s'.
+--   2. Ordem de travamento alinhada aos escritores canônicos (007/009/011/013/
+--      015/016/027/028/031), que sempre gravam audit_entries ANTES de
+--      command_receipts:
+--      app_private.members (ACCESS EXCLUSIVE) ->
+--      app_private.access_invitations (SHARE ROW EXCLUSIVE) ->
+--      app_private.audit_entries (SHARE ROW EXCLUSIVE) ->
+--      app_private.command_receipts (SHARE ROW EXCLUSIVE).
+--      Todos os locks são adquiridos ANTES de contar dados dependentes e
+--      mantidos até o COMMIT.
+--   3. BLOQUEIA reversão destrutiva (P0001) se existirem dados dependentes
+--      (contact_email preenchido, recibos ou auditoria de update_church_member_admin).
 --   4. Restaura a definição canônica anterior e as ACLs de
 --      public.list_church_members_admin (docs/sql/018_manage_church_admin.sql)
 --      na mesma transação.
@@ -21,11 +36,12 @@ set local lock_timeout = '5s';
 set local statement_timeout = '30s';
 
 -- Trava escritores concorrentes ANTES de inspecionar dados dependentes (mantida até COMMIT).
--- Ordem canônica: members -> access_invitations -> command_receipts -> audit_entries.
+-- Ordem alinhada aos escritores canônicos (audit_entries ANTES de command_receipts):
+-- members -> access_invitations -> audit_entries -> command_receipts.
 lock table app_private.members in access exclusive mode;
 lock table app_private.access_invitations in share row exclusive mode;
-lock table app_private.command_receipts in share row exclusive mode;
 lock table app_private.audit_entries in share row exclusive mode;
+lock table app_private.command_receipts in share row exclusive mode;
 
 do $$
 declare

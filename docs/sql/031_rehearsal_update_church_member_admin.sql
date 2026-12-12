@@ -51,8 +51,8 @@ begin
     (v_redeemed_user, 'ensaio147.resgatado@exemplo.com', v_now, '{}'::jsonb, '{}'::jsonb, 'authenticated', 'authenticated'),
     (v_invite_auth_user, 'ensaio147.destinatario.auth@exemplo.com', v_now, '{}'::jsonb, '{}'::jsonb, 'authenticated', 'authenticated');
 
-  insert into app_private.churches (id, name, timezone, status, created_by_user_id)
-  values (v_church_id, 'Igreja Ensaio 147', 'America/Sao_Paulo', 'active', v_admin1_user);
+  insert into app_private.churches (id, name, timezone, default_duration_policy, status)
+  values (v_church_id, 'Igreja Ensaio 147', 'America/Sao_Paulo', 'warn', 'active');
 
   insert into app_private.members (id, church_id, display_name, contact_email, status, created_by_user_id)
   values
