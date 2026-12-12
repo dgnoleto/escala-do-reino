@@ -1,0 +1,107 @@
+# Log bruto — Pendências da 6ª rodada (Itens 3, 4, 5 e 7) — 12/12/2026
+# Exit code: run_closure_items_3_4_5_7.ps1 = 0
+
+==========================================================
+ITEM 3: RECONCILIACAO DE CONTAGENS (4 CONFIGURACOES)
+==========================================================
+
+--- #154 (030) COM SQL 026 (Esperado=45) ---
+VERIFY_CODE=0
+DO
+psql:/tmp/c3_ver.sql:310: NOTICE:  VERIFY 030 (#150) APROVADO: 17/17 constraints conferidas por definição, RLS/FORCE RLS, sobrecargas=1, dono, allowlist ACL estrita (postgres / authenticated) e inventário automático de suspensão (45 escritores, 0 fora do inventário) conferidos.
+SUSPEND_CODE=0
+psql:/tmp/c3_sus.sql:94: NOTICE:  SUSPEND_030_COMMIT_READY rpcs_revoked=45 tables_revoked=24 roles=authenticated,anon
+
+--- #154 (030) SEM SQL 026 (Esperado=43) ---
+VERIFY_CODE=0
+DO
+psql:/tmp/c3_ver.sql:310: NOTICE:  VERIFY 030 (#150) APROVADO: 17/17 constraints conferidas por definição, RLS/FORCE RLS, sobrecargas=1, dono, allowlist ACL estrita (postgres / authenticated) e inventário automático de suspensão (43 escritores, 0 fora do inventário) conferidos.
+SUSPEND_CODE=0
+psql:/tmp/c3_sus.sql:94: NOTICE:  SUSPEND_030_COMMIT_READY rpcs_revoked=43 tables_revoked=24 roles=authenticated,anon
+
+--- #155 (031) COM SQL 026 (Esperado=44) ---
+VERIFY_CODE=0
+DO
+psql:/tmp/c3_ver.sql:391: NOTICE:  VERIFY 031 (#147) APROVADO: 35/35 constraints conferidas por definição, trigger monotônico (tgfoid+tgtype=19), sobrecargas=1, allowlist ACL estrita, RLS e inventário automático de suspensão (44 escritores, 0 fora do inventário) conferidos.
+SUSPEND_CODE=0
+psql:/tmp/c3_sus.sql:94: NOTICE:  SUSPEND_031_COMMIT_READY rpcs_revoked=44 tables_revoked=23 roles=authenticated,anon
+
+--- #155 (031) SEM SQL 026 (Esperado=42) ---
+VERIFY_CODE=0
+psql:/tmp/c3_ver.sql:391: NOTICE:  VERIFY 031 (#147) APROVADO: 35/35 constraints conferidas por definição, trigger monotônico (tgfoid+tgtype=19), sobrecargas=1, allowlist ACL estrita, RLS e inventário automático de suspensão (42 escritores, 0 fora do inventário) conferidos.
+DO
+SUSPEND_CODE=0
+psql:/tmp/c3_sus.sql:94: NOTICE:  SUSPEND_031_COMMIT_READY rpcs_revoked=42 tables_revoked=23 roles=authenticated,anon
+
+==========================================================
+ITEM 4 (25 public.*) & ITEM 5 (ESCRITA DIRETA NEGADA)
+==========================================================
+psql:/tmp/c45_sus.sql:94: NOTICE:  SUSPEND_031_COMMIT_READY rpcs_revoked=46 tables_revoked=24 roles=authenticated,anon
+--- ITEM 4: 25 funcoes public.* ainda chamaveis apos suspensao ---
+                               sig                                | auth_exec | anon_exec | indicio_palavra_inteira | secdef 
+------------------------------------------------------------------+-----------+-----------+-------------------------+--------
+ public.check_church_creation_eligibility()                       | t         | f         | f                       | t
+ public.get_create_church_receipt(uuid)                           | t         | f         | f                       | t
+ public.get_create_member_receipt(uuid, uuid)                     | t         | f         | f                       | t
+ public.get_event_program(uuid, uuid)                             | t         | f         | f                       | t
+ public.get_invitation_command_receipt(uuid)                      | t         | f         | f                       | t
+ public.get_invitation_details(text)                              | t         | f         | f                       | t
+ public.get_member_lifecycle_receipt(uuid)                        | t         | f         | f                       | t
+ public.get_my_access_request(uuid)                               | t         | f         | f                       | t
+ public.get_my_church_access()                                    | t         | f         | f                       | t
+ public.get_service_template(uuid)                                | t         | f         | f                       | t
+ public.instantiate_service_template(uuid, uuid, uuid)            | t         | f         | f                       | t
+ public.list_church_access_requests(uuid, text, integer, integer) | t         | f         | f                       | t
+ public.list_church_events(uuid, text, integer, integer)          | t         | f         | f                       | t
+ public.list_church_invitations(uuid, text, integer, integer)     | t         | f         | f                       | t
+ public.list_church_liturgy_leaders(uuid)                         | t         | f         | f                       | t
+ public.list_church_members(uuid, integer, integer)               | t         | f         | f                       | t
+ public.list_church_members_admin(uuid, text, integer, integer)   | t         | f         | f                       | t
+ public.list_church_members_for_team(uuid)                        | t         | f         | f                       | t
+ public.list_church_team_roles(uuid, uuid)                        | t         | f         | f                       | t
+ public.list_church_teams(uuid)                                   | t         | f         | f                       | t
+ public.list_event_assignments(uuid, uuid)                        | t         | f         | f                       | t
+ public.list_event_types(uuid, boolean)                           | t         | f         | f                       | t
+ public.list_member_qualifications(uuid, uuid)                    | t         | f         | f                       | t
+ public.list_service_templates(uuid, boolean, uuid)               | t         | f         | f                       | t
+ public.list_standard_activities(uuid, boolean)                   | t         | f         | f                       | t
+ public.list_team_members(uuid, uuid)                             | t         | f         | f                       | t
+(26 rows)
+
+ITEM5_CODE=0
+--- ITEM 5: Tabelas em public (contagem) + Tentativas diretas INSERT/UPDATE/DELETE como authenticated durante suspensao ---
+ public_tables_count 
+---------------------
+                   0
+(1 row)
+
+psql:/tmp/c5_direct.sql:74: NOTICE:  ITEM5_DIRECT role=authenticated table=app_private.members op=INSERT sqlstate=42501 msg=permission denied for schema app_private
+psql:/tmp/c5_direct.sql:74: NOTICE:  ITEM5_DIRECT role=authenticated table=app_private.members op=UPDATE sqlstate=42501 msg=permission denied for schema app_private
+psql:/tmp/c5_direct.sql:74: NOTICE:  ITEM5_DIRECT role=authenticated table=app_private.members op=DELETE sqlstate=42501 msg=permission denied for schema app_private
+psql:/tmp/c5_direct.sql:74: NOTICE:  ITEM5_DIRECT role=authenticated table=app_private.church_liturgy_leaders op=INSERT sqlstate=42501 msg=permission denied for schema app_private
+psql:/tmp/c5_direct.sql:74: NOTICE:  ITEM5_DIRECT role=authenticated table=app_private.church_liturgy_leaders op=UPDATE sqlstate=42501 msg=permission denied for schema app_private
+psql:/tmp/c5_direct.sql:74: NOTICE:  ITEM5_DIRECT role=authenticated table=app_private.church_liturgy_leaders op=DELETE sqlstate=42501 msg=permission denied for schema app_private
+psql:/tmp/c5_direct.sql:74: NOTICE:  ITEM5_DIRECT role=authenticated table=app_private.events op=INSERT sqlstate=42501 msg=permission denied for schema app_private
+psql:/tmp/c5_direct.sql:74: NOTICE:  ITEM5_DIRECT role=authenticated table=app_private.events op=UPDATE sqlstate=42501 msg=permission denied for schema app_private
+psql:/tmp/c5_direct.sql:74: NOTICE:  ITEM5_DIRECT role=authenticated table=app_private.events op=DELETE sqlstate=42501 msg=permission denied for schema app_private
+DO
+
+==========================================================
+ITEM 7: CONTROLE NEGATIVO DO HARNESS DA PARTE F
+==========================================================
+NEGATIVE_HARNESS_EXIT_CODE=1
+psql:/tmp/f1_check_suspended.sql:66: NOTICE:  F1_SUSPENDED_SEPARATE_SESSION_OK total_inv=42 auth_allowed=0 anon_allowed=0 app_private_tbl_allowed=0 effective_role=authenticated call_sqlstate=42501 call_msg=permission denied for function update_church_member_admin
+=== F_NEG_CONTROL: chamada esperada com sucesso recebe 42501 durante suspensÃ£o ===
+NEG_CONTROL_SQL_CODE=3
+psql:/tmp/f_neg_control.sql:1: ERROR:  permission denied for function update_church_member_admin
+RESUMO_CENARIO: F_NEG_CONTROL = FALHA (exit=3, esperado sucesso, recebido 42501)
+DISPOSABLE_DB_REMAINING=0
+BASELINE_INTACT_AUTH_CHURCHES=0|0
+F_NEG_CONTROL falhou propositalmente (controle negativo confirmado)
++     throw "F_NEG_CONTROL falhou propositalmente (controle negativo co ...
+    + CategoryInfo          : OperationStopped: (F_NEG_CONTROL f...ivo confirmado):String) [], RuntimeException
+    + FullyQualifiedErrorId : F_NEG_CONTROL falhou propositalmente (controle negativo confirmado)
+NEGATIVE_HARNESS_FILE_EXISTS=False
+
+CLOSURE_ITEMS_3_4_5_7_DONE
+FINAL_DISPOSABLE_DB_REMAINING=0 FINAL_BASELINE_INTACT=0|0

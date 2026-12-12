@@ -67,9 +67,19 @@ Arquivos executáveis (argumentos nomeados, `perform pg_stat_clear_snapshot();`,
    - Reabre `GRANT EXECUTE ... TO authenticated` (nunca `anon`) pelo mesmo inventário automático e valida `has_function_privilege('authenticated', oid, 'EXECUTE') = true` em cada assinatura reaberta.
    - **Prova executada em outra sessão (F2, 12/12/2026 — chamada autenticada válida, sem sonda `28000`):** `REOPEN_030_OK rpcs_reopened=43`; em outra sessão: `has_function_privilege('authenticated') = true` em **43/43** funções (`anon = 0/43`), `effective_role = authenticated` (JWT `sub` de admin ativo), chamada real a `add_church_liturgy_leader` retornou sucesso e inseriu `active_leaders_inserted=1`.
 
-### 3.2 Inventário automático gerado no laboratório (PR #154 / 030 — 43 funções `SECURITY DEFINER` escritoras)
+### 3.2 Inventário automático gerado no laboratório (condicional à instalação da SQL 026)
 
-Confirmado por `030_verify_church_liturgy_leaders.sql` (`43 escritores, 0 fora do inventário`) e revogado por `030_rollback_admission_suspend.sql` (`rpcs_revoked=43`, `tables_revoked=24`, `roles=authenticated,anon`), incluindo `assign_event_participant`, `replace_event_participant`, `create_event_item`, `reorder_event_items` e todas as RPCs de escrita em auditoria e recibos:
+O total de funções `SECURITY DEFINER` escritoras no inventário automático varia conforme a presença da SQL `026_event_program_editing.sql` (`+2`: `update_event_item` e `remove_event_item`) e das migrações 030/031 sobre as **41** escritoras do baseline canônico `escala_rehearsal_086c` (todas as 4 configurações verificadas fisicamente em 12/12/2026 com `0` escritores fora do inventário):
+
+| Configuração na base descartável | Escritoras no inventário (`verify`) | Revogadas na suspensão (`suspend`) | Composição sobre as 41 do baseline |
+|---|---:|---:|---|
+| **#154 (030) SEM SQL 026** | **43** | **43** | 41 baseline + 2 (`add/remove_church_liturgy_leader`) |
+| **#154 (030) COM SQL 026** | **45** | **45** | 41 baseline + 2 (030) + 2 (`update_event_item`, `remove_event_item`) |
+| **#155 (031) SEM SQL 026** | **42** | **42** | 41 baseline + 1 (`update_church_member_admin`) |
+| **#155 (031) COM SQL 026** | **44** | **44** | 41 baseline + 1 (031) + 2 (026) |
+| *Combinação 026 + 030 + 031 (auditoria conjunta)* | *46* | *46* | *41 baseline + 2 (026) + 2 (030) + 1 (031)* |
+
+Lista completa das **43** funções na configuração **#154 sem SQL 026** (confirmadas por `030_verify_church_liturgy_leaders.sql` e `030_rollback_admission_suspend.sql`, `tables_revoked=24`, `roles=authenticated,anon`), incluindo `assign_event_participant`, `replace_event_participant`, `create_event_item`, `reorder_event_items` e todas as RPCs de escrita em auditoria e recibos:
 
 1. `public.add_church_liturgy_leader(uuid, uuid, uuid)`
 2. `public.add_team_member(uuid, uuid, uuid, uuid)`
@@ -115,7 +125,7 @@ Confirmado por `030_verify_church_liturgy_leaders.sql` (`43 escritores, 0 fora d
 42. `public.update_service_template(uuid, uuid, uuid, text, text, jsonb, jsonb)`
 43. `public.update_standard_activity(uuid, uuid, uuid, text, integer, text, text)`
 
-> *Nota sobre `update_event_item` e `remove_event_item` (SQL 026):* não estão instaladas no baseline de laboratório `escala_rehearsal_086c`, mas por gravarem em `event_items`/`audit_entries`/`event_planning_receipts` são capturadas automaticamente pelo inventário dinâmico sempre que a SQL 026 estiver presente no ambiente.
+> *Prova física com SQL 026 instalada (12/12/2026):* instalando `026_event_program_editing.sql` sobre `escala_rehearsal_086c`, `030_verify` passou com **45 escritores (0 fora do inventário)**, `030_rollback_admission_suspend.sql` capturou automaticamente `update_event_item` e `remove_event_item` (`rpcs_revoked=45`), ambas foram negadas com `42501` como `authenticated` durante a suspensão e voltaram a executar mutações válidas (`updated_title='Louvor Editado 026 OK'`, `remaining_after_remove=0`) com `has_function_privilege = true` após `030_rollback_admission_reopen.sql` (`rpcs_reopened=45`).
 
 ### 3.3 Ensaios do rollback (`030_rollback_church_liturgy_leaders.sql`) — CONCLUÍDOS NO LAB
 
