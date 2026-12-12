@@ -1,7 +1,7 @@
 -- ============================================================================
 -- 030_verify_church_liturgy_leaders.sql
--- Verificação assertiva (allowlist + conjunto completo de constraints do escopo)
--- Migration 030 (Issue #150) — Revisão corretiva 4 (pós-3ª rodada do Codex, 12/12/2026)
+-- Verificação assertiva (allowlist + conjunto completo de constraints + inventário automático)
+-- Migration 030 (Issue #150) — Revisão corretiva 6 (pós-5ª rodada do Codex, Opção A, 12/12/2026)
 --
 -- DELIMITAÇÃO EXPLÍCITA DE ESCOPO COBERTO POR ESTE VERIFY:
 --   Cobre 100% dos objetos criados, alterados ou diretamente dependentes da 030:
@@ -24,6 +24,11 @@
 --        `statement_timeout=5s` e `proacl` exato
 --        `{postgres=X/postgres,authenticated=X/postgres}` (allowlist `postgres` +
 --        `authenticated` EXECUTE sem GRANT OPTION).
+--     4. Cobertura 100% do inventário automático de suspensão (Opção A): falha
+--        se existir QUALQUER função SECURITY DEFINER em `public` (ou em
+--        `app_private` chamada por `public`) que escreva em tabelas de
+--        `app_private` e não esteja coberta pela expressão do inventário
+--        automático de suspensão (`030_rollback_admission_suspend.sql`).
 --   Fora do escopo deste verify: tabelas e RPCs de outros módulos (cobertos pelos
 --   respectivos scripts de verify do baseline e pelo preflight de catálogo #58).
 -- ============================================================================
@@ -48,6 +53,10 @@ declare
   v_actual_count integer;
   v_con record;
   v_tbl_count record;
+  v_inventory_count integer := 0;
+  v_uncovered_writers text;
+  v_scope_regex constant text :=
+    '(insert[[:space:]]+into|update[[:space:]]+(only[[:space:]]+)?|delete[[:space:]]+from)[[:space:]]*(app_private\.)?(members|access_invitations|church_access|churches|audit_entries|command_receipts|events|event_planning_receipts|church_liturgy_leaders|member_permission_receipts|event_items|assignments|teams|team_memberships|team_roles|member_qualifications|access_requests|event_types|standard_activities|service_templates|service_template_activities|service_template_parallel_services|event_type_activity_receipts|service_template_receipts)\y';
   v_expected_names text[] := array[
     'list_church_liturgy_leaders',
     'add_church_liturgy_leader',
@@ -258,6 +267,44 @@ begin
     end if;
   end loop;
 
-  raise notice 'VERIFY 030 (#150) APROVADO: 17/17 constraints conferidas por definição, RLS/FORCE RLS, sobrecargas=1, dono e allowlist ACL estrita (postgres / authenticated) conferidos.';
+  -- 6. Cobertura 100% do inventário automático de suspensão (Parte A, Achado #3):
+  --    Falha se existir QUALQUER função SECURITY DEFINER em public (ou app_private chamada por public)
+  --    que escreva (INSERT/UPDATE/DELETE) em tabelas de app_private e não seja capturada pelo inventário.
+  with public_bodies as (
+    select coalesce(string_agg(p.prosrc, E'\n'), '') as all_src
+    from pg_proc p
+    join pg_namespace n on n.oid = p.pronamespace
+    where n.nspname = 'public'
+  ),
+  all_secdef_writers as (
+    select distinct
+      p.oid,
+      (n.nspname || '.' || p.proname || '(' || pg_get_function_identity_arguments(p.oid) || ')') as full_sig,
+      (p.prosrc ~* v_scope_regex) as in_inventory
+    from pg_proc p
+    join pg_namespace n on n.oid = p.pronamespace
+    cross join public_bodies pb
+    where p.prosecdef = true
+      and (
+        n.nspname = 'public'
+        or (n.nspname = 'app_private' and pb.all_src ~* ('app_private\.' || p.proname || '\y'))
+      )
+      and p.prosrc ~* '(insert[[:space:]]+into|update[[:space:]]+(only[[:space:]]+)?|delete[[:space:]]+from)[[:space:]]*(app_private\.)?[a-z_][a-z0-9_]*\y'
+  )
+  select
+    count(*) filter (where in_inventory),
+    string_agg(full_sig, ', ' order by full_sig) filter (where not in_inventory)
+  into v_inventory_count, v_uncovered_writers
+  from all_secdef_writers;
+
+  if v_uncovered_writers is not null then
+    raise exception 'VERIFY 030 FALHOU: escritor(es) SECURITY DEFINER fora do inventário automático de suspensão: %', v_uncovered_writers;
+  end if;
+
+  if v_inventory_count = 0 then
+    raise exception 'VERIFY 030 FALHOU: inventário automático de suspensão retornou 0 funções.';
+  end if;
+
+  raise notice 'VERIFY 030 (#150) APROVADO: 17/17 constraints conferidas por definição, RLS/FORCE RLS, sobrecargas=1, dono, allowlist ACL estrita (postgres / authenticated) e inventário automático de suspensão (% escritores, 0 fora do inventário) conferidos.', v_inventory_count;
 end;
 $$;

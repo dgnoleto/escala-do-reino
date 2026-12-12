@@ -445,10 +445,16 @@ describe('Issue #150 — Lista simples de líderes de liturgia da igreja e filtr
     assert.match(rollbackSql, /023b_event_creation_security_hardening\.sql/);
     assert.match(rollbackSql, /025_atomic_event_planning_installer\.sql/);
 
-    // Achado #3 (4ª/5ª rodada): barreira de admissão com to_regprocedure, revogação de tabelas, READ COMMITTED e ordem canônica
-    assert.match(admSuspend, /to_regprocedure\(v_sig\)/);
-    assert.match(admSuspend, /revoke all on table/i);
-    assert.match(admReopen, /to_regprocedure\(v_sig\)/);
+    // Achado #3 (6ª rodada — Opção A): barreira de admissão por inventário automático (sem lista fixa), authenticated+anon, Parte B/C e READ COMMITTED
+    assert.match(admSuspend, /p\.prosecdef = true/);
+    assert.match(admSuspend, /v_scope_regex/);
+    assert.match(admSuspend, /to_regprocedure\(v_fn\.full_sig\)/);
+    assert.match(admSuspend, /from authenticated, anon/i);
+    assert.match(admSuspend, /revoke all on table %s from authenticated, anon/i);
+    assert.match(admSuspend, /service_role/i);
+    assert.match(admSuspend, /pg_cron/i);
+    assert.match(admReopen, /to_regprocedure\(v_fn\.full_sig\)/);
+    assert.match(admReopen, /has_function_privilege\('authenticated', v_fn\.oid, 'EXECUTE'\)/);
     assert.match(rollbackSql, /begin isolation level read committed;/i);
     assert.match(rollbackSql, /transaction_isolation'\) <> 'read committed'/i);
     assert.match(rollbackSql, /BARREIRA DE ADMISSÃO/i);
@@ -494,8 +500,16 @@ describe('Issue #150 — Lista simples de líderes de liturgia da igreja e filtr
     assert.match(concGuide, /Cenário R3b/i);
     assert.match(concGuide, /40P01/);
     assert.match(concGuide, /PostgREST/i);
+    assert.match(concGuide, /assign_event_participant/);
+    assert.match(concGuide, /replace_event_participant/);
+    assert.match(concGuide, /update_event_item/);
+    assert.match(concGuide, /remove_event_item/);
+    // Parte E: consistência entre resumo e seções operacionais
+    const guideBeforeHttp = concGuide.slice(0, concGuide.indexOf('## 4. Checklist de testes HTTP'));
+    assert.equal(/Cenário R3a[^.\n]*PENDENTE/i.test(guideBeforeHttp), false);
+    assert.equal(/Procedimento \(pendente/i.test(guideBeforeHttp), false);
 
-    // Achado #5 (3ª/4ª rodada): verify cobre 17/17 constraints (incl. events_church_id_id_unique) e allowlist estrita postgres
+    // Achado #5 (3ª/4ª/6ª rodada): verify cobre 17/17 constraints, allowlist estrita postgres e 100% do inventário automático
     assert.match(verifySql, /raise exception 'VERIFY 030 FALHOU/i);
     assert.match(verifySql, /DELIMITAÇÃO EXPLÍCITA DE ESCOPO/i);
     assert.match(verifySql, /pg_get_constraintdef/i);
@@ -504,5 +518,6 @@ describe('Issue #150 — Lista simples de líderes de liturgia da igreja e filtr
     assert.match(verifySql, /v_overload_count <> 1/i);
     assert.match(verifySql, /aclexplode\(v_proacl\)/i);
     assert.match(verifySql, /aclexplode\(v_effective_relacl\)/i);
+    assert.match(verifySql, /escritor\(es\) SECURITY DEFINER fora do inventário automático/i);
   });
 });

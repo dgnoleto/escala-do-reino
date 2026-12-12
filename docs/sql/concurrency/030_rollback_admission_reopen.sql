@@ -1,61 +1,61 @@
 -- =============================================================================
--- BARREIRA DE ADMISSÃO DO ROLLBACK 030 — PASSO 4: REABERTURA APÓS COMMIT
--- Issue #150 (PR #154) — Revisão corretiva 5 (pós-4ª rodada do Codex, 12/12/2026)
+-- BARREIRA DE ADMISSÃO DO ROLLBACK 030 — PASSO 4: REABERTURA AUTOMÁTICA (OPÇÃO A)
+-- Issue #150 (PR #154) — Revisão corretiva 6 (pós-5ª rodada do Codex, 12/12/2026)
 -- =============================================================================
--- Restaura GRANT EXECUTE para authenticated nas 11 RPCs canônicas do baseline
--- após COMMIT do rollback 030 (ou também em add/remove_church_liturgy_leader
--- caso a migração 030 tenha sido mantida após P0001).
--- Confere todas as assinaturas via to_regprocedure() antes de conceder GRANT.
--- Acesso direto às tabelas app_private.* permanece REVOGADO para authenticated.
+-- Reabre `GRANT EXECUTE ... TO authenticated` (nunca `anon`) para todas as
+-- funções SECURITY DEFINER escritoras do schema `public` geradas pelo mesmo
+-- inventário automático da suspensão. Se o rollback 030 foi concluído com
+-- COMMIT, `add_church_liturgy_leader` e `remove_church_liturgy_leader` já foram
+-- removidas e não aparecem no inventário; se a 030 foi mantida após P0001, elas
+-- são reabertas automaticamente.
+-- Confere `has_function_privilege('authenticated', oid, 'EXECUTE') = true`
+-- para cada assinatura reaberta. Acessos diretos às tabelas `app_private.*`
+-- permanecem revogados para `authenticated` e `anon`.
 -- =============================================================================
 
 begin;
 
 do $$
 declare
-  v_sig text;
-  v_oid oid;
-  v_missing text[] := array[]::text[];
-  v_reopen_sigs text[] := array[
-    'public.create_church_event_edition(uuid,uuid,text,text,timestamp with time zone,timestamp with time zone,uuid,text)',
-    'public.create_church_event(uuid,uuid,text,text,timestamp with time zone,timestamp with time zone,uuid)',
-    'public.assign_event_liturgy_leader(uuid,uuid,uuid,uuid,integer)',
-    'public.cancel_church_event(uuid,uuid,uuid,text,integer)',
-    'public.start_event_service(uuid,uuid,uuid,integer)',
-    'public.finish_event_service(uuid,uuid,uuid,integer)',
-    'public.set_event_duration_policy(uuid,uuid,uuid,text)',
-    'public.publish_event_program(uuid,uuid,uuid)',
-    'public.save_event_program_draft(uuid,uuid,uuid)',
-    'public.create_event_item(uuid,uuid,uuid,text,text,integer,integer,uuid,uuid)',
-    'public.reorder_event_items(uuid,uuid,uuid,uuid[])'
-  ];
+  v_fn record;
+  v_reopened_count integer := 0;
+  v_scope_regex constant text :=
+    '(insert[[:space:]]+into|update[[:space:]]+(only[[:space:]]+)?|delete[[:space:]]+from)[[:space:]]*(app_private\.)?(members|access_invitations|church_access|churches|audit_entries|command_receipts|events|event_planning_receipts|church_liturgy_leaders|member_permission_receipts|event_items|assignments|teams|team_memberships|team_roles|member_qualifications|access_requests|event_types|standard_activities|service_templates|service_template_activities|service_template_parallel_services|event_type_activity_receipts|service_template_receipts)\y';
 begin
-  foreach v_sig in array v_reopen_sigs loop
-    v_oid := to_regprocedure(v_sig);
-    if v_oid is null then
-      v_missing := array_append(v_missing, v_sig);
+  for v_fn in
+    select distinct
+      p.oid,
+      (n.nspname || '.' || p.proname || '(' || oidvectortypes(p.proargtypes) || ')') as full_sig
+    from pg_proc p
+    join pg_namespace n on n.oid = p.pronamespace
+    where n.nspname = 'public'
+      and p.prosecdef = true
+      and p.prosrc ~* v_scope_regex
+    order by 2
+  loop
+    if to_regprocedure(v_fn.full_sig) is null then
+      raise exception 'REABERTURA 030 ABORTADA: assinatura ausente no catálogo: %', v_fn.full_sig
+        using errcode = 'P0001';
     end if;
+
+    execute format('grant execute on function %s to authenticated', v_fn.full_sig);
+
+    if not has_function_privilege('authenticated', v_fn.oid, 'EXECUTE') then
+      raise exception 'REABERTURA 030 FALHOU: has_function_privilege(authenticated) permaneceu false em %', v_fn.full_sig
+        using errcode = 'P0001';
+    end if;
+
+    v_reopened_count := v_reopened_count + 1;
   end loop;
 
-  if cardinality(v_missing) > 0 then
-    raise exception 'REABERTURA 030 ABORTADA: assinatura(s) ausente(s) no catálogo: %',
-      array_to_string(v_missing, ', ')
-      using errcode = 'P0001';
+  if v_reopened_count = 0 then
+    raise exception 'REABERTURA 030 ABORTADA: inventário automático retornou 0 funções.' using errcode = 'P0001';
   end if;
 
-  foreach v_sig in array v_reopen_sigs loop
-    execute format('grant execute on function %s to authenticated', v_sig);
-  end loop;
-
-  -- Se a 030 foi mantida (rollback bloqueado por P0001), reabre também as RPCs da lista
-  if to_regprocedure('public.add_church_liturgy_leader(uuid,uuid,uuid)') is not null
-     and to_regprocedure('public.remove_church_liturgy_leader(uuid,uuid,uuid)') is not null then
-    grant execute on function public.add_church_liturgy_leader(uuid, uuid, uuid) to authenticated;
-    grant execute on function public.remove_church_liturgy_leader(uuid, uuid, uuid) to authenticated;
-    raise notice 'REOPEN_030_OK baseline_rpcs=11 liturgy_list_rpcs=reopened';
-  else
-    raise notice 'REOPEN_030_OK baseline_rpcs=11 liturgy_list_rpcs=absent_after_rollback';
-  end if;
+  raise notice 'REOPEN_030_OK rpcs_reopened=% liturgy_list_rpcs_present=%',
+    v_reopened_count,
+    (to_regprocedure('public.add_church_liturgy_leader(uuid,uuid,uuid)') is not null
+     and to_regprocedure('public.remove_church_liturgy_leader(uuid,uuid,uuid)') is not null);
 end;
 $$;
 
