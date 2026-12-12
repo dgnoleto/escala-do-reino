@@ -1,37 +1,39 @@
-# Concorrência, Barreira de Admissão de Rollback e Checklist HTTP/PostgREST — Migration 031 (Issue #147)
+# Concorrência, Barreira de Admissão Automática (Opção A) e Checklist HTTP/PostgREST — Migration 031 (Issue #147)
 
-Este roteiro define a montagem da **base descartável a partir do baseline canônico**, as provas concorrentes em **duas sessões independentes**, o **procedimento operacional de barreira de admissão e isolamento `READ COMMITTED` do rollback** e a matriz de **testes HTTP/PostgREST** exigida antes do merge do PR #155.
+Este roteiro consolida a montagem da **base descartável a partir do baseline canônico**, as provas concorrentes em **duas sessões independentes** (incluindo as **3 variantes de concorrência de convites**), o **procedimento operacional de barreira de admissão automática (Opção A) e isolamento `READ COMMITTED` do rollback**, e a matriz de **testes HTTP/PostgREST** exigida antes do merge do PR #155.
 
-> **STATUS DE EXECUÇÃO (transparência obrigatória — 12/12/2026):**
-> - **EXECUTADO E COMPROVADO NO LABORATÓRIO LOCAL (PostgreSQL 17, base descartável `escala_conc_086d`, descartada ao final):**
->   - Preflight pré-031 (`PRE_031_SEM_CONTACT_EMAIL`) e pós-031 (`POS_031_COM_CONTACT_EMAIL`), instalação `031`, `031_verify` (35/35 constraints + `tgfoid`/`tgtype=19` do trigger monotônico + allowlist estrita), `031_rehearsal` (incluindo múltiplas chamadas no mesmo `DO` com `P0019`), rollback R1 (vazio) e R2 (`P0001`).
->   - Barreira de admissão (`031_rollback_admission_suspend.sql` / `reopen.sql`): 10/10 assinaturas conferidas via `to_regprocedure`; em outra sessão, ACL `authenticated = false` em 10 RPCs e 5 tabelas com recusa `42501` (`permission denied`), voltando a admitir após reabertura.
->   - **Parte D — Sessões A e B com `COMMIT`:** `pid=19527` bloqueou `pid=19541` (`WAIT_OBSERVED`, `lock_type=advisory`, `ExclusiveLock`); `PASS_SESSION_A` + `PASS_SESSION_B_P0019` (`P0019`) preservando `'Alvo Editado Sessao A'`.
->   - **Parte D — Rollback R3a (`hold=2s`):** `pid=19659` bloqueou `pid=19673` (`AccessExclusiveLock` em `app_private.members`), commitou e Sessão B retornou **`P0001`** (`contact_email=1, receipts=1, audit=1`). **`40P01`: não ocorreu.**
->   - **Parte D — Rollback R3b (`hold=7s`):** `pid=19721` bloqueou `pid=19735` (`AccessExclusiveLock` em `app_private.members`); Sessão B retornou **`55P03`** (`lock timeout`), dados preservados após commit de A. **`40P01`: não ocorreu.**
-> - **AINDA PENDENTE (NÃO EXECUTADO):**
->   - Prova física concorrente específica de edição × emissão/reemissão/resgate em 2 sessões;
->   - Testes HTTP/PostgREST no banco de teste (`yshmtmjqwwsjrclhaqaf`), pendentes de aprovação do Codex e aplicação autorizada da migração 031.
-> - **Nenhuma migração foi aplicada** no banco de teste (`yshmtmjqwwsjrclhaqaf`) ou no piloto (`jvpctgqudvjealzileib`).
+> **STATUS DE EXECUÇÃO (12/12/2026 — base descartável `escala_conc_086d` no laboratório PostgreSQL 17, descartada ao final):**
+> - **CONCLUÍDO E COMPROVADO NO LABORATÓRIO LOCAL (com `COMMIT` em base descartável limpa e descartada ao final):**
+>   - Preflight pré-031 (`PRE_031_SEM_CONTACT_EMAIL`) e pós-031 (`POS_031_COM_CONTACT_EMAIL`), instalação `031`, `031_verify` (**35/35** constraints, trigger monotônico `tgfoid` + `tgtype=19`, allowlist estrita `postgres` e **inventário automático: 42 escritores, 0 fora do inventário**), `031_rehearsal` (incl. múltiplas chamadas no mesmo `DO` com `P0019`), rollback R1 (vazio) e R2 (`P0001`).
+>   - **Barreira de admissão automática (Opção A — F1):** `031_rollback_admission_suspend.sql` revogou `EXECUTE` de `authenticated` e `anon` em **42** funções `SECURITY DEFINER` escritoras e `ALL` nas **23** tabelas de `app_private`. Em outra sessão: `auth_allowed=0`, `anon_allowed=0`, `app_private_tbl_allowed=0`, chamada autenticada (`effective_role=authenticated`) recusada com **`42501`** (`permission denied for function update_church_member_admin`). Após `031_rollback_admission_reopen.sql` (`rpcs_reopened=42`), em outra sessão: `has_function_privilege('authenticated', ..., 'EXECUTE') = true` em **42/42** funções (`anon=0`) e chamada autenticada válida (`effective_role=authenticated`) executou `update_church_member_admin` com sucesso, persistindo `'Membro F1 Reaberto OK'` / `'membro.f1.reaberto@exemplo.com'`.
+>   - **Sessões A × B (`update_church_member_admin` — F3):** `pid=23505` bloqueou `pid=23520` (`WAIT_OBSERVED`, `lock_type=advisory`, `ExclusiveLock`, `advisory(1254849172,3114946510,objsubid=2)`); `PASS_SESSION_A` + `PASS_SESSION_B_P0019` (`P0019`) preservando `'Alvo Editado Sessao A'`. **`40P01`: não ocorreu.**
+>   - **Rollback R3a (`hold=2s` — F5a):** escritor `pid=23643` segurou lock 2s; rollback esperou (`1780ms`), enxergou o commit sob `READ COMMITTED` e bloqueou com **`P0001`** (`contact_email=1, receipts=1, audit=1`). **`40P01`: não ocorreu.**
+>   - **Rollback R3b (`hold=7s` — F5b):** escritor `pid=23720` segurou lock 7s; rollback abortou por `lock_timeout = '5s'` (`5139ms`) com **`55P03`** (`canceling statement due to lock timeout` em `app_private.members`). **`40P01`: não ocorreu.**
+>   - **Concorrência de convites — 3 variantes executadas (F7a, F7b, F7c):**
+>     - **Variante 1 (Edição × Emissão):** `WAIT_OBSERVED` (`pid=23947` → `23962`, `advisory ExclusiveLock`), A editou + B emitiu após commit de A, invariantes OK (`auth_users_intact=2`, `40P01: não ocorreu`).
+>     - **Variante 2 (Edição × Reemissão):** `WAIT_OBSERVED` (`pid=24018` → `24033`, `advisory ExclusiveLock`), A reemitiu revogando v1, B recebeu **`P0026`**, v2 e versão do membro preservadas (`auth_users_intact=2`, `40P01: não ocorreu`).
+>     - **Variante 3 (Edição × Resgate):** `WAIT_OBSERVED` (`pid=24088` → `24103`, `advisory ExclusiveLock`), A resgatou criando `church_access` ativo, B recebeu **`P0026`**, resgate/vínculo/`auth.users` intactos (`40P01: não ocorreu`).
+> - **ÚNICO ITEM PENDENTE (NÃO EXECUTADO NESTA ETAPA):**
+>   - **Testes HTTP/PostgREST no banco de teste (`yshmtmjqwwsjrclhaqaf`)**, pendentes de nova aprovação do Codex e autorização expressa para aplicar a migração 031 no ambiente de teste.
+> - **Nenhuma migração foi aplicada** no banco de teste (`yshmtmjqwwsjrclhaqaf`) nem no piloto (`jvpctgqudvjealzileib`).
 
 ---
 
 ## 1. Montagem da base descartável (baseline canônico — NUNCA usar banco de teste)
 
-As provas físicas com `COMMIT` da Parte D devem rodar exclusivamente em uma **base descartável local** (`escala_rehearsal_031`) montada a partir do dump somente-schema do baseline canônico no contêiner de laboratório (`supabase_db_escala-convites-http-lab`), **nunca** contra o banco de teste (`yshmtmjqwwsjrclhaqaf`) nem contra o piloto (`jvpctgqudvjealzileib`):
+As provas físicas com `COMMIT` rodam exclusivamente em uma **base descartável local** (`escala_conc_086d`) clonada do baseline canônico limpo (`escala_rehearsal_086c`) no contêiner de laboratório (`supabase_db_escala-convites-http-lab`), **nunca** contra o banco de teste (`yshmtmjqwwsjrclhaqaf`) nem contra o piloto (`jvpctgqudvjealzileib`):
 
-1. Obter autorização expressa do responsável para criar e descartar `escala_rehearsal_031`.
-2. Produzir dump somente-schema (`pg_dump --schema-only`) do baseline canônico (sem dados, sem senhas/tokens).
-3. Criar `escala_rehearsal_031`, restaurar o schema canônico, confirmar 0 registros em `app_private.churches`, executar `031_preflight_update_church_member_admin.sql` (estado `PRE_031_SEM_CONTACT_EMAIL`), instalar `031_update_church_member_admin.sql`, rodar `031_verify_update_church_member_admin.sql` e rodar `031_preflight_update_church_member_admin.sql` (estado `POS_031_COM_CONTACT_EMAIL`).
-4. Provisionar base limpa separada para cada cenário destrutivo/concorrente abaixo; descartar `escala_rehearsal_031` ao final sem `FORCE`.
+1. Provisionar `CREATE DATABASE escala_conc_086d TEMPLATE escala_rehearsal_086c OWNER postgres;` (confirmando 0 registros em `auth.users` e `app_private.churches` no baseline).
+2. Executar `031_preflight_update_church_member_admin.sql` (pré-031), instalar `031_update_church_member_admin.sql`, rodar `031_verify_update_church_member_admin.sql` e reexecutar o preflight (pós-031).
+3. Usar base descartável limpa por cenário destrutivo/concorrente e descartar `escala_conc_086d` ao final (`DROP DATABASE IF EXISTS escala_conc_086d`), confirmando `0` bases descartáveis remanescentes e `escala_rehearsal_086c` intacto (`auth_users=0`, `churches=0`).
 
 ---
 
 ## 2. Pré-requisito de produção/piloto (Preflight agregado pré e pós-031)
 
-Executar [`docs/sql/031_preflight_update_church_member_admin.sql`](../031_preflight_update_church_member_admin.sql) (somente leitura, sem PII, executável inclusive sob `SET TRANSACTION READ ONLY`):
+Executar [`docs/sql/031_preflight_update_church_member_admin.sql`](../031_preflight_update_church_member_admin.sql) (somente leitura, sem PII, executável sob `SET TRANSACTION READ ONLY`):
 
-- **Antes da 031 (`preflight_stage = 'PRE_031_SEM_CONTACT_EMAIL'`):** funciona sem depender de `m.contact_email`; colunas exclusivas de `contact_email` retornam `NULL` (indicando indisponibilidade pré-instalação, nunca falso zero).
+- **Antes da 031 (`preflight_stage = 'PRE_031_SEM_CONTACT_EMAIL'`):** funciona sem depender de `m.contact_email`; colunas exclusivas de `contact_email` retornam `NULL` (nunca falso zero).
 - **Depois da 031 (`preflight_stage = 'POS_031_COM_CONTACT_EMAIL'`):** calcula todas as 5 condições de impacto `P0026` e separa o diagnóstico amplo (`diagnostic_open_invitations_without_contact_email`).
 - Não extrapolar contagem zero do banco de teste para o piloto.
 
@@ -39,49 +41,41 @@ Executar [`docs/sql/031_preflight_update_church_member_admin.sql`](../031_prefli
 
 ## 3. Concorrência em duas sessões independentes (`update_church_member_admin`)
 
-### 3.1 Duas edições concorrentes sobre o mesmo membro (`WAIT_OBSERVED` → `P0019`)
+### 3.1 Duas edições concorrentes sobre o mesmo membro (`WAIT_OBSERVED` → `P0019`) — CONCLUÍDO NO LAB
 
-Arquivos executáveis (argumentos nomeados + identificação específica de `escala_conc_031_session_b` + inspeção de `pg_locks`):
+Arquivos executáveis (argumentos nomeados, `perform pg_stat_clear_snapshot();`, identificação específica de `escala_conc_031_session_b` e inspeção de `pg_locks`):
 - [`031_concurrency_session_a.sql`](031_concurrency_session_a.sql)
 - [`031_concurrency_session_b.sql`](031_concurrency_session_b.sql)
 
-Procedimento (pendente de autorização da Parte D em `escala_rehearsal_031`):
-1. Iniciar `031_concurrency_session_a.sql` (`psql -X -v ON_ERROR_STOP=1 ...`). Aguardar `SESSION_A_READY_HOLDING_LOCK`.
-2. Iniciar `031_concurrency_session_b.sql` em segunda sessão independente.
-3. Registrar na saída, **nesta ordem**:
-   - Sessão A: `WAIT_OBSERVED session_b_pid=... session_b_app=escala_conc_031_session_b blocked_by_pid=... lock_type=... lock_mode=... lock_target=...` e `PASS_SESSION_A preserved_display_name=Alvo Editado Sessao A`.
-   - Sessão B: `PASS_SESSION_B_P0019 sqlstate=P0019 final_name=Alvo Editado Sessao A`.
+**Resultado observado no laboratório (`escala_conc_086d`, 12/12/2026):**
+- Sessão A (`pid=23505`, `escala_conc_031_session_a`): `WAIT_OBSERVED session_b_pid=23520 session_b_app=escala_conc_031_session_b blocked_by_pid=23505 lock_type=advisory lock_mode=ExclusiveLock lock_target=advisory(1254849172,3114946510,objsubid=2)` → `PASS_SESSION_A preserved_display_name=Alvo Editado Sessao A`.
+- Sessão B (`pid=23520`, `escala_conc_031_session_b`): `PASS_SESSION_B_P0019 sqlstate=P0019 final_name=Alvo Editado Sessao A`.
+- Deadlock `40P01`: **NÃO ocorreu**.
 
-### 3.2 Edição concorrente com emissão, reemissão ou resgate de convite
+### 3.2 Roteiro reproduzível de concorrência de convites (Parte D) — CONCLUÍDO NO LAB
 
-A ordem física global de locks em `031_update_church_member_admin.sql` segue a mesma direção do resgate da SQL 028 (`church_admin_continuity` → `auth.users FOR SHARE` → `escala_elegibilidade_email:` ASC → `escala_elegibilidade_usuario:` ASC → linhas de domínio). A prova física contra `issue_church_invitation` e `redeem_invitation_confirm_name` permanece pendente de execução na base descartável (registrar SQLSTATE efetivo `P0026`/`P0019` e ausência de `40P01`).
+A ordem física global de locks em `031_update_church_member_admin.sql` segue a mesma direção do resgate da SQL 028 (`church_admin_continuity` → `auth.users FOR SHARE` → `escala_elegibilidade_email:` ASC → `escala_elegibilidade_usuario:` ASC → linhas de domínio). Três variantes separadas e reproduzíveis foram implementadas e executadas com `COMMIT` na base descartável `escala_conc_086d`:
+
+| Variante | Scripts executáveis | Condições iniciais, papéis e ordem controlada | Resultado esperado na ordem inversa | Resultado observado no laboratório (12/12/2026) |
+|---|---|---|---|---|
+| **V1 — Edição × Emissão** | [`031_concurrency_invite_issue_a.sql`](031_concurrency_invite_issue_a.sql) + [`031_concurrency_invite_issue_b.sql`](031_concurrency_invite_issue_b.sql) | 2 admins ativos (`authenticated`), membro pré-resgate (`orig.emissao@exemplo.com`) sem convite, sem `church_access` e sem `auth.users`. **Ordem:** A (`admin1`) edita nome/e-mail → espera B bloquear → `COMMIT`; B (`admin2`) emite convite (`emissao.b@exemplo.com`). | Se B emitisse antes de A para destinatário diferente de `contact_email`, a edição subsequente de A detectaria divergência e retornaria **`P0026`**. | **PASS** — `pid=23947` bloqueou `pid=23962` (`advisory ExclusiveLock`, `advisory(1254849172,2668845633,objsubid=2)`), `role=authenticated` em ambas; após COMMIT de A, B emitiu convite (`redeemed=null`, `access=0`, `receipts_edit=1`, `receipts_issue=1`, `auth_users_intact=2`, **`40P01`: não ocorreu**). |
+| **V2 — Edição × Reemissão** | [`031_concurrency_invite_reissue_a.sql`](031_concurrency_invite_reissue_a.sql) + [`031_concurrency_invite_reissue_b.sql`](031_concurrency_invite_reissue_b.sql) | 2 admins ativos (`authenticated`), membro pré-resgate (`reemissao.v1@exemplo.com`) com convite aberto v1 (`reemissao.v1@exemplo.com`), sem `church_access` e sem `auth.users`. **Ordem:** A (`admin1`) reemite para `reemissao.v2@exemplo.com` revogando v1 → espera B bloquear → `COMMIT`; B (`admin2`) tenta editar e-mail para `edicao.b@exemplo.com`. | Se B editasse antes de A, A veria o convite v1 já atualizado para `edicao.b@exemplo.com` e o revogaria ao reemitir v2 (sem erro, sem `40P01`). | **PASS** — `pid=24018` (`prev_revoked=t`) bloqueou `pid=24033` (`advisory ExclusiveLock`, `advisory(1254849172,3545553539,objsubid=2)`), `role=authenticated`; B recebeu **`P0026`**, `open_invite=reemissao.v2@exemplo.com`, `revoked_prev=1`, `member_ver_preserved=true`, `receipts_edit=0`, `receipts_issue=2`, `auth_users_intact=2`, **`40P01`: não ocorreu**. |
+| **V3 — Edição × Resgate** | [`031_concurrency_invite_redeem_a.sql`](031_concurrency_invite_redeem_a.sql) + [`031_concurrency_invite_redeem_b.sql`](031_concurrency_invite_redeem_b.sql) | 2 admins ativos + conta convidada em `auth.users` (`convidado.resgate@exemplo.com`), convite aberto emitido para essa conta. **Ordem:** A (`invitee_uid`, `authenticated`) executa `redeem_invitation_confirm_name` → espera B bloquear → `COMMIT`; B (`admin1`, `authenticated`) tenta alterar e-mail para `troca.pos.resgate@exemplo.com`. | Mesmo que B executasse antes de A, o destinatário do convite aberto já possui conta em `auth.users`, portanto a troca de e-mail também é bloqueada com **`P0026`** e o resgate de A conclui intacto. | **PASS** — `pid=24088` (`access_granted=t`) bloqueou `pid=24103` (`advisory ExclusiveLock`, `advisory(1254849172,385047830,objsubid=2)`), `role=authenticated`; B recebeu **`P0026`**, `invite_redeemed=true`, `access_active=true`, `member_ver_preserved=true`, `receipts_edit=0`, `receipts_redeem=1`, `auth_email_intact=convidado.resgate@exemplo.com`, **`40P01`: não ocorreu**. |
 
 ---
 
-## 4. Barreira de admissão, isolamento `READ COMMITTED` e ensaios do rollback (`031_rollback_update_church_member_admin.sql`)
+## 4. Barreira de admissão automática (Opção A), isolamento `READ COMMITTED` e ensaios do rollback
 
-### 4.1 Procedimento operacional obrigatório (barreira de admissão → drenagem → rollback → reabertura no COMMIT)
+### 4.1 Procedimento operacional obrigatório (barreira automática → drenagem → rollback → reabertura no COMMIT)
 
-> **Importante:** consultar `pg_stat_activity` isoladamente **NÃO** fecha a janela contra novos escritores. Ela deve ser usada apenas como **verificação adicional de drenagem** depois que a entrada de novos escritores já foi suspensa.
+> **Importante:** consultar `pg_stat_activity` isoladamente **NÃO** fecha a janela contra novos escritores. Ela funciona apenas como **verificação adicional de drenagem** após a suspensão da entrada de novos escritores.
 
-Executar estritamente nesta ordem em ambiente compartilhado:
-
-1. **Passo 1 — Suspender a entrada de escritores (escopo completo, via [`031_rollback_admission_suspend.sql`](031_rollback_admission_suspend.sql)):**
-   - **Conferência obrigatória pré-REVOKE:** valida todas as 10 assinaturas canônicas com `to_regprocedure()` e aborta com erro claro se alguma não existir no catálogo (sem executar `REVOKE` parcial).
-   - **RPCs suspensas (`REVOKE EXECUTE ... FROM authenticated`):**
-     - `public.update_church_member_admin(uuid,uuid,uuid,text,text,text)`
-     - `public.create_church_member(uuid,uuid,text)`
-     - `public.create_my_church(uuid,text,text,text,text,text,text)`
-     - `public.deactivate_church_member(uuid,uuid,uuid,text)`
-     - `public.restore_church_member(uuid,uuid,uuid,text)` *(assinatura canônica SQL 016)*
-     - `public.issue_church_invitation(uuid,uuid,uuid,text)`
-     - `public.redeem_invitation_confirm_name(uuid,text,text)`
-     - `public.redeem_invitation_propose_name(uuid,text,text)`
-     - `public.decide_access_request(uuid,uuid,uuid,text)` *(4 parâmetros, assinatura canônica SQL 028)*
-     - `public.manage_church_admin(uuid,uuid,text,uuid)`
-   - **Acessos diretos às tabelas envolvidos (`REVOKE ALL ON TABLE ... FROM authenticated`):** `app_private.members`, `app_private.access_invitations`, `app_private.church_access`, `app_private.audit_entries` e `app_private.command_receipts`.
-   - **Jobs e caminhos de escrita externos:** no baseline atual `pg_cron` e `pgmq` não estão instalados; qualquer job externo, script de manutenção ou Edge Function que escreva em `app_private.*` deve ser pausado antes do Passo 2.
-   - **Verificação obrigatória em OUTRA sessão após o `COMMIT` preparatório:** confirmar `has_function_privilege('authenticated', sig::regprocedure, 'EXECUTE') = false` nas 10 RPCs, `has_table_privilege('authenticated', tbl, 'INSERT,UPDATE,DELETE') = false` nas 5 tabelas, e testar uma chamada real como `authenticated` confirmando recusa `42501` (`permission denied`).
+1. **Passo 1 — Suspender a entrada de escritores via inventário automático — Opção A ([`031_rollback_admission_suspend.sql`](031_rollback_admission_suspend.sql)):**
+   - **Sem lista fixa:** gera dinamicamente no próprio script o inventário de **todas** as funções `SECURITY DEFINER` de `public` (e de `app_private` quando chamadas por `public`) cujo corpo referencia `INSERT INTO`, `UPDATE` ou `DELETE FROM` em qualquer tabela do escopo (`members`, `access_invitations`, `church_access`, `churches`, `audit_entries`, `command_receipts`, `events`, `event_planning_receipts`, `church_liturgy_leaders`, `member_permission_receipts`, `event_items`, `assignments`, `teams`, `team_memberships`, `team_roles`, `member_qualifications`, `access_requests`, `event_types`, `standard_activities`, `service_templates`, `service_template_activities`, `service_template_parallel_services`, `event_type_activity_receipts`, `service_template_receipts`).
+   - Valida cada assinatura via `to_regprocedure()`, revoga `EXECUTE` de **`authenticated` e `anon`**, e revoga `ALL` de `authenticated` e `anon` em todas as tabelas de `app_private` (23 tabelas no baseline com 031).
+   - **Cobertura garantida pelo verify (Parte A):** o Passo 9 de [`031_verify_update_church_member_admin.sql`](../031_verify_update_church_member_admin.sql) **falha com `RAISE EXCEPTION`** se existir qualquer função `SECURITY DEFINER` escritora fora do inventário automático.
+   - **Caminhos de escrita fora de RPCs (Parte B):** jobs externos, Edge Functions e qualquer conexão com papel de serviço (`service_role`) ou de dono (`postgres`/`supabase_admin`) **NÃO são cobertos** pela revogação de `EXECUTE` de `authenticated`/`anon`. A regra operacional obrigatória é **pausar todas essas integrações antes da drenagem (Passo 2)**. No baseline canônico não há `pg_cron` nem `pgmq` instalados, mas a pausa de jobs externos permanece procedimento obrigatório mesmo sem extensão instalada.
+   - **Verificação em outra sessão (executada em F1, 12/12/2026):** `total_inv=42`, `auth_allowed=0`, `anon_allowed=0`, `app_private_tbl_allowed=0`, `effective_role=authenticated`, recusa **`42501`** (`permission denied for function update_church_member_admin`).
 
 2. **Passo 2 — Drenar os escritores já admitidos (verificação adicional via `pg_stat_activity`):**
    ```sql
@@ -90,31 +84,73 @@ Executar estritamente nesta ordem em ambiente compartilhado:
    where datname = current_database()
      and pid <> pg_backend_pid()
      and state in ('active', 'idle in transaction', 'idle in transaction (aborted)');
-   -- Aguardar até 0 linhas de escritores ativos/em transação (verificação complementar à Fase 1).
    ```
 
-3. **Passo 3 — Executar o rollback sob `READ COMMITTED` (`031_rollback_update_church_member_admin.sql`):**
-   - Fixa explicitamente `BEGIN ISOLATION LEVEL READ COMMITTED` (impede snapshot congelado antes da espera de lock, que esconderia um commit concorrente no cenário R3a).
-   - Valida `to_regprocedure` antes do `REVOKE` interno, reforça o `REVOKE` na RPC e nas 5 tabelas envolvidas, mantém os locks internos (`members` → `access_invitations` → `audit_entries` → `command_receipts`, `lock_timeout = '5s'`) protegendo a contagem e a remoção, executa `pg_stat_activity` apenas como diagnóstico adicional, bloqueia com `P0001` se houver dados dependentes, restaura `list_church_members_admin` (018) e dropa os objetos da 031 mantendo a suspensão até o `COMMIT`.
+3. **Passo 3 — Executar o rollback sob `READ COMMITTED` ([`031_rollback_update_church_member_admin.sql`](../031_rollback_update_church_member_admin.sql)):**
+   - Fixa `BEGIN ISOLATION LEVEL READ COMMITTED` e `lock_timeout = '5s'`; reforça `REVOKE` de `authenticated, anon`; adquire locks internos na ordem canônica (`members` → `access_invitations` → `audit_entries` → `command_receipts`); bloqueia com `P0001` se houver dados dependentes; caso vazio, restaura `list_church_members_admin` (018) e dropa objetos da 031 mantendo a suspensão até o `COMMIT`.
 
-4. **Passo 4 — Reabrir admissão das RPCs canônicas após o `COMMIT` (via [`031_rollback_admission_reopen.sql`](031_rollback_admission_reopen.sql)):**
-   - Reabre `GRANT EXECUTE ... TO authenticated` nas 9 RPCs canônicas do baseline (e em `update_church_member_admin` somente se o rollback tiver sido bloqueado por `P0001` e a 031 mantida). Acessos diretos às tabelas `app_private.*` permanecem revogados.
-   - **Verificação obrigatória em OUTRA sessão após a reabertura:** confirmar `has_function_privilege('authenticated', sig::regprocedure, 'EXECUTE') = true` e que uma chamada autorizada volta a ser admitida (não falha com `permission denied for function`).
+4. **Passo 4 — Reabrir admissão após o `COMMIT` ([`031_rollback_admission_reopen.sql`](031_rollback_admission_reopen.sql)) e comprovar com chamada autenticada válida (Parte C):**
+   - Reabre `GRANT EXECUTE ... TO authenticated` (nunca `anon`) pelo mesmo inventário automático e valida `has_function_privilege('authenticated', oid, 'EXECUTE') = true` em cada assinatura reaberta.
+   - **Prova executada em outra sessão (F1, 12/12/2026 — chamada autenticada válida, sem sonda `28000`):** `REOPEN_031_OK rpcs_reopened=42`; em outra sessão: `has_function_privilege('authenticated') = true` em **42/42** funções (`anon = 0/42`), `effective_role = authenticated` (JWT `sub` de admin ativo), chamada real a `update_church_member_admin` retornou sucesso e persistiu `persisted_name='Membro F1 Reaberto OK'`, `persisted_email='membro.f1.reaberto@exemplo.com'`.
 
-### 4.2 Cenários de ensaio do rollback (Parte D — R3a/R3b/40P01 PENDENTES de autorização de base descartável)
+### 4.2 Inventário automático gerado no laboratório (PR #155 / 031 — 42 funções `SECURITY DEFINER` escritoras)
 
-1. **Cenário R1 (vazio) e Cenário R2 (com dados → `P0001`):** já validados em ensaio reversível (`BEGIN ... ROLLBACK`) no laboratório local.
-2. **Cenário R3a (espera seguida de `P0001`) — PENDENTE:**
-   - Sessão A: `psql -X -v ON_ERROR_STOP=1 -c "set escala.hold_seconds='2';" -f 031_rollback_concurrency_writer.sql`
-   - Sessão B (iniciar ao ver `RB_WRITER_READY`): `PGAPPNAME=escala_rb_031_runner psql -X -v ON_ERROR_STOP=1 -f ../031_rollback_update_church_member_admin.sql`
-   - Registrar evidência bruta: `RB_WAIT_OBSERVED`, SQLSTATE da Sessão B (esperado `P0001`), se ocorreu `40P01` (deadlock — registrar explicitamente `SIM/NÃO`) e preservação dos dados.
-3. **Cenário R3b (timeout `55P03`) — PENDENTE:**
-   - Repetir com `set escala.hold_seconds='7';` (acima de `lock_timeout = '5s'`).
-   - Registrar evidência bruta: `RB_WAIT_OBSERVED`, SQLSTATE da Sessão B (esperado `55P03`), se ocorreu `40P01` (registrar explicitamente `SIM/NÃO`) e integridade após `RB_WRITER_COMMITTED`.
+Confirmado por `031_verify_update_church_member_admin.sql` (`42 escritores, 0 fora do inventário`) e revogado por `031_rollback_admission_suspend.sql` (`rpcs_revoked=42`, `tables_revoked=23`, `roles=authenticated,anon`), incluindo todas as RPCs de escrita em `audit_entries`, `command_receipts`, `member_permission_receipts`, `event_planning_receipts` e demais tabelas de `app_private`:
+
+1. `public.add_team_member(uuid, uuid, uuid, uuid)`
+2. `public.assign_event_liturgy_leader(uuid, uuid, uuid, uuid, integer)`
+3. `public.assign_event_participant(uuid, uuid, uuid, uuid, uuid, uuid, uuid, text)`
+4. `public.assign_team_leader(uuid, uuid, uuid, uuid, integer)`
+5. `public.cancel_church_event(uuid, uuid, uuid, text, integer)`
+6. `public.create_church_event(uuid, uuid, text, text, timestamp with time zone, timestamp with time zone, uuid)`
+7. `public.create_church_event_edition(uuid, uuid, text, text, timestamp with time zone, timestamp with time zone, uuid, text)`
+8. `public.create_church_member(uuid, uuid, text)`
+9. `public.create_church_team(uuid, uuid, text, uuid)`
+10. `public.create_event_item(uuid, uuid, uuid, text, text, integer, integer, uuid, uuid)`
+11. `public.create_event_type(uuid, uuid, text, text)`
+12. `public.create_my_church(uuid, text, text, text, text, text, text)`
+13. `public.create_service_template(uuid, uuid, uuid, text, text, jsonb, jsonb)`
+14. `public.create_standard_activity(uuid, uuid, text, integer, text, text)`
+15. `public.create_team_role(uuid, uuid, uuid, text, text)`
+16. `public.deactivate_church_member(uuid, uuid, uuid, text)`
+17. `public.decide_access_request(uuid, uuid, uuid, text)`
+18. `public.delete_event_type(uuid, uuid, uuid)`
+19. `public.delete_service_template(uuid, uuid)`
+20. `public.delete_standard_activity(uuid, uuid, uuid)`
+21. `public.finish_event_service(uuid, uuid, uuid, integer)`
+22. `public.grant_member_qualification(uuid, uuid, uuid, uuid, uuid)`
+23. `public.issue_church_invitation(uuid, uuid, uuid, text)`
+24. `public.manage_church_admin(uuid, uuid, text, uuid)`
+25. `public.publish_event_program(uuid, uuid, uuid)`
+26. `public.redeem_invitation_confirm_name(uuid, text, text)`
+27. `public.redeem_invitation_propose_name(uuid, text, text)`
+28. `public.remove_team_member(uuid, uuid, uuid, uuid)`
+29. `public.reorder_event_items(uuid, uuid, uuid, uuid[])`
+30. `public.replace_event_participant(uuid, uuid, uuid, uuid, text, text)`
+31. `public.restore_church_member(uuid, uuid, uuid, text)`
+32. `public.revoke_member_qualification(uuid, uuid, uuid, uuid, uuid)`
+33. `public.save_event_program_draft(uuid, uuid, uuid)`
+34. `public.set_event_duration_policy(uuid, uuid, uuid, text)`
+35. `public.start_event_service(uuid, uuid, uuid, integer)`
+36. `public.toggle_event_type_status(uuid, uuid, uuid)`
+37. `public.toggle_service_template_status(uuid, uuid, boolean)`
+38. `public.toggle_standard_activity_status(uuid, uuid, uuid)`
+39. `public.update_church_member_admin(uuid, uuid, uuid, text, text, text)`
+40. `public.update_event_type(uuid, uuid, uuid, text, text)`
+41. `public.update_service_template(uuid, uuid, uuid, text, text, jsonb, jsonb)`
+42. `public.update_standard_activity(uuid, uuid, uuid, text, integer, text, text)`
+
+> *Nota sobre `update_event_item` e `remove_event_item` (SQL 026):* não estão instaladas no baseline de laboratório `escala_rehearsal_086c`, mas por gravarem em `event_items`/`audit_entries`/`event_planning_receipts` são capturadas automaticamente pelo inventário dinâmico sempre que a SQL 026 estiver presente no ambiente.
+
+### 4.3 Ensaios do rollback (`031_rollback_update_church_member_admin.sql`) — CONCLUÍDOS NO LAB
+
+1. **Cenário R1 (vazio) e Cenário R2 (com dados → `P0001`):** validados no laboratório local.
+2. **Cenário R3a (espera seguida de `P0001` — F5a, `hold=2s`, 12/12/2026):** escritor `pid=23643` segurou lock 2s e commitou; rollback aguardou (`1780ms`), observou os dados sob `READ COMMITTED` e bloqueou com **`P0001`** (`contact_email=1, receipts=1, audit=1`). **`40P01`: não ocorreu.**
+3. **Cenário R3b (timeout `55P03` — F5b, `hold=7s`, 12/12/2026):** escritor `pid=23720` segurou lock 7s; rollback abortou por `lock_timeout = '5s'` (`5139ms`) com **`55P03`** (`canceling statement due to lock timeout` na linha 99 `lock table app_private.members in access exclusive mode`), preservando o commit do escritor. **`40P01`: não ocorreu.**
 
 ---
 
-## 5. Checklist de testes HTTP / PostgREST (PENDENTE — somente após aplicação autorizada no banco de teste)
+## 5. Checklist de testes HTTP / PostgREST (PENDENTE — somente após aprovação do Codex e aplicação autorizada no banco de teste)
 
 Registrar **Status HTTP** e **código/SQLSTATE do corpo da resposta** em colunas separadas e cruzar com o catálogo (`031_verify_update_church_member_admin.sql`):
 

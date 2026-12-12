@@ -1,7 +1,7 @@
 -- ============================================================================
 -- 031_rollback_update_church_member_admin.sql
 -- Reversão transacional segura da migração 031 (Issue #147).
--- Revisão corretiva 5 — pós-4ª rodada do Codex (12/12/2026)
+-- Revisão corretiva 6 — pós-5ª rodada do Codex (Opção A, 12/12/2026)
 --
 -- PROCEDIMENTO OPERACIONAL DE BARREIRA DE ADMISSÃO E QUIESCÊNCIA (OBRIGATÓRIO):
 --   Consultar `pg_stat_activity` isoladamente NÃO fecha a janela contra novos
@@ -9,44 +9,40 @@
 --   Em ambiente compartilhado, executar estritamente nesta ordem (scripts
 --   dedicados em docs/sql/concurrency/031_rollback_admission_suspend.sql e
 --   031_rollback_admission_reopen.sql; detalhes no guia):
---     Passo 1 (Suspender admissão — escopo completo):
---       (a) Conferir TODAS as assinaturas com `to_regprocedure` e abortar com
---           erro claro se alguma não existir no catálogo, ANTES de qualquer REVOKE;
---       (b) Revogar EXECUTE de `authenticated` nas RPCs escritoras canônicas:
---           `update_church_member_admin(uuid,uuid,uuid,text,text,text)`,
---           `create_church_member(uuid,uuid,text)`,
---           `create_my_church(uuid,text,text,text,text,text,text)`,
---           `deactivate_church_member(uuid,uuid,uuid,text)`,
---           `restore_church_member(uuid,uuid,uuid,text)` (assinatura SQL 016),
---           `issue_church_invitation(uuid,uuid,uuid,text)`,
---           `redeem_invitation_confirm_name(uuid,text,text)`,
---           `redeem_invitation_propose_name(uuid,text,text)`,
---           `decide_access_request(uuid,uuid,uuid,text)` (4 args, SQL 028),
---           `manage_church_admin(uuid,uuid,text,uuid)`;
---       (c) Revogar acessos diretos de `authenticated` nas tabelas envolvidas
---           (`app_private.members`, `app_private.access_invitations`,
---            `app_private.church_access`, `app_private.audit_entries`,
---            `app_private.command_receipts`);
---       (d) Pausar jobs/caminhos externos de escrita (no baseline atual não há
---           `pg_cron`/`pgmq`; pausar quaisquer Edge Functions/scripts de
---           manutenção que escrevam em `app_private.*`).
---       (e) Verificar em OUTRA sessão a ACL efetiva (`has_function_privilege` /
---           `has_table_privilege` = false) e a recusa de chamadas durante a
---           suspensão.
+--     Passo 1 (Suspender admissão — Opção A: inventário automático, sem lista fixa):
+--       (a) Executar `031_rollback_admission_suspend.sql`, que gera
+--           dinamicamente no próprio script o inventário de TODAS as funções
+--           SECURITY DEFINER de `public` (e de `app_private` chamadas por
+--           `public`) que escrevem em tabelas do escopo (incluindo auditoria
+--           e recibos), valida via `to_regprocedure` e revoga `EXECUTE` de
+--           `authenticated` e `anon`, além de revogar acessos diretos de
+--           `authenticated` e `anon` em todas as tabelas de `app_private`;
+--       (b) CAMINHOS FORA DE RPCs (Parte B): jobs externos, Edge Functions e
+--           conexões com papel de serviço (`service_role`) ou de dono
+--           (`postgres`/`supabase_admin`) NÃO são cobertos pela revogação de
+--           `EXECUTE`; a regra operacional é pausar todas essas integrações
+--           antes da drenagem, mesmo não havendo `pg_cron` nem `pgmq`
+--           instalados no baseline canônico;
+--       (c) Verificar em OUTRA sessão a ACL efetiva (`has_function_privilege`
+--           = false) e a recusa (`42501`) durante a suspensão.
 --     Passo 2 (Drenar escritores já admitidos): aguardar conclusão das
 --       transações já em voo, usando `pg_stat_activity` apenas como
 --       verificação adicional de drenagem.
 --     Passo 3 (Executar este rollback): transação única sob `READ COMMITTED`
 --       com `lock_timeout = '5s'`; valida `to_regprocedure` antes do REVOKE
---       interno, reforça REVOKE nas RPCs e tabelas envolvidas, adquire os locks
---       internos na ordem canônica (`members` -> `access_invitations` ->
---       `audit_entries` -> `command_receipts`), reconsulta `pg_stat_activity`
---       apenas como diagnóstico adicional, bloqueia com `P0001` se houver dados
---       dependentes, restaura `list_church_members_admin` (018) e dropa objetos
---       da 031 mantendo a suspensão até o COMMIT.
+--       interno, reforça REVOKE na RPC e nas tabelas envolvidas para
+--       `authenticated` e `anon`, mantém os locks internos na ordem canônica
+--       (`members` -> `access_invitations` -> `audit_entries` ->
+--       `command_receipts`), reconsulta `pg_stat_activity` apenas como
+--       diagnóstico adicional, bloqueia com `P0001` se houver dados dependentes,
+--       restaura `list_church_members_admin` (018) e dropa objetos da 031
+--       mantendo a suspensão até o COMMIT.
 --     Passo 4 (Reabrir admissão após COMMIT): executar
---       `031_rollback_admission_reopen.sql` e verificar em outra sessão que as
---       chamadas canônicas voltam a funcionar.
+--       `031_rollback_admission_reopen.sql` e comprovar em OUTRA sessão, com
+--       chamada autenticada válida (não sonda `28000`) e papel efetivo
+--       registrado, que a operação volta a produzir o efeito esperado e que
+--       `has_function_privilege('authenticated', ...)` é true em todas as
+--       assinaturas reabertas.
 --
 -- ISOLAMENTO EXPLÍCITO (`BEGIN ISOLATION LEVEL READ COMMITTED`):
 --   Fixado explicitamente porque sob REPEATABLE READ/SERIALIZABLE o snapshot
@@ -86,14 +82,14 @@ begin
     raise exception 'ROLLBACK 031 ABORTADO: assinatura canônica esperada ausente no catálogo: %', v_sig using errcode = 'P0001';
   end if;
 
-  revoke execute on function public.update_church_member_admin(uuid, uuid, uuid, text, text, text) from authenticated;
+  revoke execute on function public.update_church_member_admin(uuid, uuid, uuid, text, text, text) from authenticated, anon;
   revoke all on table
     app_private.members,
     app_private.access_invitations,
     app_private.church_access,
     app_private.audit_entries,
     app_private.command_receipts
-  from authenticated;
+  from authenticated, anon;
 end;
 $$;
 

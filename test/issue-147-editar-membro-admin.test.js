@@ -330,6 +330,12 @@ describe('Issue #147 — Editar dados de membro somente para administrador (pós
     const rbWriter = fs.readFileSync(path.resolve('docs/sql/concurrency/031_rollback_concurrency_writer.sql'), 'utf8');
     const admSuspend = fs.readFileSync(path.resolve('docs/sql/concurrency/031_rollback_admission_suspend.sql'), 'utf8');
     const admReopen = fs.readFileSync(path.resolve('docs/sql/concurrency/031_rollback_admission_reopen.sql'), 'utf8');
+    const invIssueA = fs.readFileSync(path.resolve('docs/sql/concurrency/031_concurrency_invite_issue_a.sql'), 'utf8');
+    const invIssueB = fs.readFileSync(path.resolve('docs/sql/concurrency/031_concurrency_invite_issue_b.sql'), 'utf8');
+    const invReissueA = fs.readFileSync(path.resolve('docs/sql/concurrency/031_concurrency_invite_reissue_a.sql'), 'utf8');
+    const invReissueB = fs.readFileSync(path.resolve('docs/sql/concurrency/031_concurrency_invite_reissue_b.sql'), 'utf8');
+    const invRedeemA = fs.readFileSync(path.resolve('docs/sql/concurrency/031_concurrency_invite_redeem_a.sql'), 'utf8');
+    const invRedeemB = fs.readFileSync(path.resolve('docs/sql/concurrency/031_concurrency_invite_redeem_b.sql'), 'utf8');
 
     // Achado #1 (2ª rodada): ZERO UPDATE auth.users + predicado unificado 5 condições em listagem e mutação
     assert.equal(/update\s+auth\.users/i.test(sql), false, 'SQL 031 não pode alterar auth.users');
@@ -355,15 +361,19 @@ describe('Issue #147 — Editar dados de membro somente para administrador (pós
     assert.match(mutSection, /returning m\.updated_at into v_now/i);
     assert.match(mutSection, /v_now <= v_target_member\.updated_at/i);
 
-    // Achado #3 (4ª/5ª rodada): barreira de admissão com assinaturas canônicas (decide_access_request 4 args, restore_church_member), to_regprocedure e READ COMMITTED
-    assert.match(admSuspend, /decide_access_request\(uuid,uuid,uuid,text\)/);
-    assert.match(admSuspend, /restore_church_member\(uuid,uuid,uuid,text\)/);
+    // Achado #3 (6ª rodada — Opção A): barreira de admissão por inventário automático (sem lista fixa), authenticated+anon, Parte B/C e READ COMMITTED
+    assert.match(admSuspend, /p\.prosecdef = true/);
+    assert.match(admSuspend, /v_scope_regex/);
+    assert.match(admSuspend, /to_regprocedure\(v_fn\.full_sig\)/);
+    assert.match(admSuspend, /from authenticated, anon/i);
+    assert.match(admSuspend, /revoke all on table %s from authenticated, anon/i);
+    assert.match(admSuspend, /service_role/i);
+    assert.match(admSuspend, /pg_cron/i);
+    assert.match(admReopen, /to_regprocedure\(v_fn\.full_sig\)/);
+    assert.match(admReopen, /has_function_privilege\('authenticated', v_fn\.oid, 'EXECUTE'\)/);
     assert.equal(/reactivate_church_member/i.test(admSuspend), false);
     assert.equal(/reactivate_church_member/i.test(concGuide), false);
     assert.equal(/decide_access_request\([^)]*text,\s*text\)/i.test(concGuide), false);
-    assert.match(admSuspend, /to_regprocedure\(v_sig\)/);
-    assert.match(admSuspend, /revoke all on table/i);
-    assert.match(admReopen, /to_regprocedure\(v_sig\)/);
     assert.match(rollbackSql, /begin isolation level read committed;/i);
     assert.match(rollbackSql, /transaction_isolation'\) <> 'read committed'/i);
     assert.match(rollbackSql, /BARREIRA DE ADMISSÃO/i);
@@ -408,8 +418,24 @@ describe('Issue #147 — Editar dados de membro somente para administrador (pós
     assert.match(concGuide, /Cenário R3b/i);
     assert.match(concGuide, /40P01/);
     assert.match(concGuide, /PostgREST/i);
+    assert.match(concGuide, /V1 — Edição × Emissão/);
+    assert.match(concGuide, /V2 — Edição × Reemissão/);
+    assert.match(concGuide, /V3 — Edição × Resgate/);
+    // Parte E: consistência entre resumo e seções operacionais (nenhuma seção operacional de lab marcada como PENDENTE)
+    const guideBeforeHttp = concGuide.slice(0, concGuide.indexOf('## 5. Checklist de testes HTTP'));
+    assert.equal(/Cenário R3a[^.\n]*PENDENTE/i.test(guideBeforeHttp), false);
+    assert.equal(/Procedimento \(pendente/i.test(guideBeforeHttp), false);
+    // Parte D: 3 variantes executáveis de concorrência de convites com pg_stat_clear_snapshot(), WAIT_OBSERVED e invariantes
+    for (const scriptA of [invIssueA, invReissueA, invRedeemA]) {
+      assert.match(scriptA, /perform pg_stat_clear_snapshot\(\);/);
+      assert.match(scriptA, /WAIT_OBSERVED/);
+      assert.match(scriptA, /pg_blocking_pids/);
+    }
+    assert.match(invIssueB, /PASS_INV_ISSUE_B_VERIFIED/);
+    assert.match(invReissueB, /PASS_INV_REISSUE_B_P0026/);
+    assert.match(invRedeemB, /PASS_INV_REDEEM_B_P0026/);
 
-    // Achado #6 (4ª/5ª rodada): verify cobre 35/35 constraints, trigger BEFORE UPDATE FOR EACH ROW ligado a tgfoid canônico e allowlist estrita postgres
+    // Achado #6 (4ª/5ª/6ª rodada): verify cobre 35/35 constraints, trigger BEFORE UPDATE FOR EACH ROW ligado a tgfoid canônico, allowlist estrita postgres e 100% do inventário automático
     assert.match(verifySql, /raise exception 'VERIFY 031 FALHOU/i);
     assert.match(verifySql, /DELIMITAÇÃO EXPLÍCITA DE ESCOPO/i);
     assert.match(verifySql, /pg_get_constraintdef/i);
@@ -423,6 +449,7 @@ describe('Issue #147 — Editar dados de membro somente para administrador (pós
     assert.match(verifySql, /v_overload_count <> 1/i);
     assert.match(verifySql, /aclexplode\(v_proacl\)/i);
     assert.match(verifySql, /aclexplode\(v_effective_relacl\)/i);
+    assert.match(verifySql, /escritor\(es\) SECURITY DEFINER fora do inventário automático/i);
 
     // Achado #7 (4ª rodada): preflight executável PRÉ e PÓS-031 via to_jsonb(m)->>'contact_email'
     assert.match(preflightSql, /PRE_031_SEM_CONTACT_EMAIL/);

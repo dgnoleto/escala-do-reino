@@ -1,57 +1,59 @@
 -- =============================================================================
--- BARREIRA DE ADMISSÃO DO ROLLBACK 031 — PASSO 4: REABERTURA APÓS COMMIT
--- Issue #147 (PR #155) — Revisão corretiva 5 (pós-4ª rodada do Codex, 12/12/2026)
+-- BARREIRA DE ADMISSÃO DO ROLLBACK 031 — PASSO 4: REABERTURA AUTOMÁTICA (OPÇÃO A)
+-- Issue #147 (PR #155) — Revisão corretiva 6 (pós-5ª rodada do Codex, 12/12/2026)
 -- =============================================================================
--- Restaura GRANT EXECUTE para authenticated nas 9 RPCs canônicas do baseline
--- após COMMIT do rollback 031 (ou também em update_church_member_admin caso
--- a migração 031 tenha sido mantida após P0001).
--- Confere todas as assinaturas via to_regprocedure() antes de conceder GRANT.
--- Acesso direto às tabelas app_private.* permanece REVOGADO para authenticated.
+-- Reabre `GRANT EXECUTE ... TO authenticated` (nunca `anon`) para todas as
+-- funções SECURITY DEFINER escritoras do schema `public` geradas pelo mesmo
+-- inventário automático da suspensão. Se o rollback 031 foi concluído com
+-- COMMIT, `update_church_member_admin` já foi removida e não aparece no
+-- inventário; se a 031 foi mantida após P0001, ela é reaberta automaticamente.
+-- Confere `has_function_privilege('authenticated', oid, 'EXECUTE') = true`
+-- para cada assinatura reaberta. Acessos diretos às tabelas `app_private.*`
+-- permanecem revogados para `authenticated` e `anon`.
 -- =============================================================================
 
 begin;
 
 do $$
 declare
-  v_sig text;
-  v_oid oid;
-  v_missing text[] := array[]::text[];
-  v_reopen_sigs text[] := array[
-    'public.create_church_member(uuid,uuid,text)',
-    'public.create_my_church(uuid,text,text,text,text,text,text)',
-    'public.deactivate_church_member(uuid,uuid,uuid,text)',
-    'public.restore_church_member(uuid,uuid,uuid,text)',
-    'public.issue_church_invitation(uuid,uuid,uuid,text)',
-    'public.redeem_invitation_confirm_name(uuid,text,text)',
-    'public.redeem_invitation_propose_name(uuid,text,text)',
-    'public.decide_access_request(uuid,uuid,uuid,text)',
-    'public.manage_church_admin(uuid,uuid,text,uuid)'
-  ];
+  v_fn record;
+  v_reopened_count integer := 0;
+  v_scope_regex constant text :=
+    '(insert[[:space:]]+into|update[[:space:]]+(only[[:space:]]+)?|delete[[:space:]]+from)[[:space:]]*(app_private\.)?(members|access_invitations|church_access|churches|audit_entries|command_receipts|events|event_planning_receipts|church_liturgy_leaders|member_permission_receipts|event_items|assignments|teams|team_memberships|team_roles|member_qualifications|access_requests|event_types|standard_activities|service_templates|service_template_activities|service_template_parallel_services|event_type_activity_receipts|service_template_receipts)\y';
 begin
-  foreach v_sig in array v_reopen_sigs loop
-    v_oid := to_regprocedure(v_sig);
-    if v_oid is null then
-      v_missing := array_append(v_missing, v_sig);
+  for v_fn in
+    select distinct
+      p.oid,
+      (n.nspname || '.' || p.proname || '(' || oidvectortypes(p.proargtypes) || ')') as full_sig
+    from pg_proc p
+    join pg_namespace n on n.oid = p.pronamespace
+    where n.nspname = 'public'
+      and p.prosecdef = true
+      and p.prosrc ~* v_scope_regex
+    order by 2
+  loop
+    if to_regprocedure(v_fn.full_sig) is null then
+      raise exception 'REABERTURA 031 ABORTADA: assinatura ausente no catálogo: %', v_fn.full_sig
+        using errcode = 'P0001';
     end if;
+
+    execute format('grant execute on function %s to authenticated', v_fn.full_sig);
+
+    if not has_function_privilege('authenticated', v_fn.oid, 'EXECUTE') then
+      raise exception 'REABERTURA 031 FALHOU: has_function_privilege(authenticated) permaneceu false em %', v_fn.full_sig
+        using errcode = 'P0001';
+    end if;
+
+    v_reopened_count := v_reopened_count + 1;
   end loop;
 
-  if cardinality(v_missing) > 0 then
-    raise exception 'REABERTURA 031 ABORTADA: assinatura(s) ausente(s) no catálogo: %',
-      array_to_string(v_missing, ', ')
-      using errcode = 'P0001';
+  if v_reopened_count = 0 then
+    raise exception 'REABERTURA 031 ABORTADA: inventário automático retornou 0 funções.' using errcode = 'P0001';
   end if;
 
-  foreach v_sig in array v_reopen_sigs loop
-    execute format('grant execute on function %s to authenticated', v_sig);
-  end loop;
-
-  -- Se a 031 foi mantida (rollback bloqueado por P0001), reabre também update_church_member_admin
-  if to_regprocedure('public.update_church_member_admin(uuid,uuid,uuid,text,text,text)') is not null then
-    grant execute on function public.update_church_member_admin(uuid, uuid, uuid, text, text, text) to authenticated;
-    raise notice 'REOPEN_031_OK baseline_rpcs=9 update_church_member_admin=reopened';
-  else
-    raise notice 'REOPEN_031_OK baseline_rpcs=9 update_church_member_admin=absent_after_rollback';
-  end if;
+  raise notice 'REOPEN_031_OK rpcs_reopened=% update_church_member_admin_present=%',
+    v_reopened_count,
+    (to_regprocedure('public.update_church_member_admin(uuid,uuid,uuid,text,text,text)') is not null);
 end;
 $$;
 
