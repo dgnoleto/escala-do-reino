@@ -1,21 +1,33 @@
 -- ============================================================================
 -- 030_rollback_church_liturgy_leaders.sql
 -- Reversão transacional segura da migração 030 (Issue #150).
+-- Revisão corretiva 2 — pós-revisão completa do Codex (12/12/2026)
 --
 -- Regras de segurança:
---   1. Executa em transação única (BEGIN ... COMMIT).
---   2. BLOQUEIA reversão destrutiva se existirem registros em
+--   1. Executa em transação única (BEGIN ... COMMIT) com lock_timeout = '5s'.
+--   2. GUARDA CONTRA ESCRITOR CONCORRENTE: trava os escritores na ordem das
+--      RPCs (church_liturgy_leaders em ACCESS EXCLUSIVE; events, command_receipts,
+--      event_planning_receipts e audit_entries em SHARE ROW EXCLUSIVE) ANTES de
+--      contar dados dependentes, mantendo os locks até o COMMIT.
+--   3. BLOQUEIA reversão destrutiva (P0001) se existirem registros em
 --      app_private.church_liturgy_leaders ou recibos/auditoria das ações
 --      add/remove_church_liturgy_leader, preservando os dados da lista e
 --      exigindo reconciliação explícita antes de remover a tabela.
---   3. Restaura as definições canônicas anteriores e ACLs de:
---      - public.create_church_event_edition (025_event_planning_security_hardening.sql)
---      - public.create_church_event (015/016 baseline)
---      - public.assign_event_liturgy_leader (015/016 baseline)
+--   4. Restaura as definições canônicas anteriores (corpo exato) e ACLs de:
+--      - public.create_church_event_edition
+--        (docs/sql/023b_event_creation_security_hardening.sql, incorporada pelo
+--         instalador docs/sql/025_atomic_event_planning_installer.sql)
+--      - public.create_church_event
+--        (corpo verbatim de docs/sql/016_member_lifecycle_effective.sql, linhas 2210-2431,
+--         incluindo a reverificação do membro indicado após revalidação de autoridade)
+--      - public.assign_event_liturgy_leader
+--        (docs/sql/016_member_lifecycle_effective.sql)
 --      na MESMA transação.
 -- ============================================================================
 
 begin;
+
+set local lock_timeout = '5s';
 
 do $$
 declare
@@ -23,6 +35,15 @@ declare
   v_receipt_rows bigint := 0;
   v_audit_rows bigint := 0;
 begin
+  -- Trava escritores ANTES de contar dados dependentes (locks mantidos até COMMIT)
+  if to_regclass('app_private.church_liturgy_leaders') is not null then
+    execute 'lock table app_private.church_liturgy_leaders in access exclusive mode';
+  end if;
+  lock table app_private.events in share row exclusive mode;
+  lock table app_private.command_receipts in share row exclusive mode;
+  lock table app_private.event_planning_receipts in share row exclusive mode;
+  lock table app_private.audit_entries in share row exclusive mode;
+
   if to_regclass('app_private.church_liturgy_leaders') is not null then
     execute 'select count(*) from app_private.church_liturgy_leaders' into v_list_rows;
   end if;
@@ -44,7 +65,9 @@ begin
 end;
 $$;
 
--- Restaura public.create_church_event_edition (definição canônica pré-030 / 025)
+-- Restaura public.create_church_event_edition
+-- (definição canônica pré-030: docs/sql/023b_event_creation_security_hardening.sql,
+--  incorporada pelo instalador docs/sql/025_atomic_event_planning_installer.sql)
 create or replace function public.create_church_event_edition(
   p_church_id uuid,
   p_command_id uuid,
@@ -273,7 +296,7 @@ alter function public.create_church_event_edition(uuid, uuid, text, text, timest
 revoke all on function public.create_church_event_edition(uuid, uuid, text, text, timestamptz, timestamptz, uuid, text) from public, anon, service_role;
 grant execute on function public.create_church_event_edition(uuid, uuid, text, text, timestamptz, timestamptz, uuid, text) to authenticated;
 
--- Restaura public.create_church_event (definição canônica pré-030)
+-- Restaura public.create_church_event (corpo verbatim de docs/sql/016_member_lifecycle_effective.sql, linhas 2210-2431)
 create or replace function public.create_church_event(
   p_church_id uuid,
   p_command_id uuid,
@@ -311,6 +334,7 @@ declare
   v_created_at timestamptz;
   c_action constant text := 'create_church_event';
 begin
+  -- 016: decisões após espera exigem snapshots novos por instrução.
   if current_setting('transaction_isolation') <> 'read committed' then
     raise exception 'Esta operação exige READ COMMITTED.' using errcode = '42501';
   end if;
@@ -318,18 +342,25 @@ begin
   if v_user_id is null then
     raise exception 'Não autenticado.' using errcode = '28000';
   end if;
+
   if p_church_id is null or p_command_id is null or p_title is null or p_planned_start_at is null or p_planned_end_at is null then
     raise exception 'Parâmetros obrigatórios ausentes.' using errcode = '22004';
   end if;
+
   v_title_clean := btrim(normalize(p_title, NFC));
   if char_length(v_title_clean) < 1 or char_length(v_title_clean) > 200 then
     raise exception 'Título do evento deve ter entre 1 e 200 caracteres.' using errcode = '22000';
   end if;
+
   v_type_clean := lower(btrim(coalesce(p_event_type, 'culto')));
+
   if p_planned_end_at <= p_planned_start_at then
     raise exception 'Data/hora de término planejada deve ser posterior ao início.' using errcode = '22000';
   end if;
+
+  -- Advisory lock imediato antes de ler autoridade ou recibo
   perform pg_advisory_xact_lock(hashtext(v_user_id::text), hashtext(p_command_id::text));
+
   select ca.member_id, ca.is_admin
   into v_caller_member_id, v_is_admin
   from app_private.church_access ca
@@ -346,33 +377,53 @@ begin
     and u.deleted_at is null
     and not coalesce(u.is_anonymous, false)
     and (u.banned_until is null or u.banned_until <= clock_timestamp());
+
   if v_caller_member_id is null then
     raise exception 'Acesso não autorizado nesta igreja.' using errcode = '42501';
   end if;
+
+  -- B2-03: Restauração da permissão aprovada: Admin OU líder ministerial ativo pode criar eventos
   v_is_ministry_leader := exists (
     select 1 from app_private.teams as t
     where t.church_id = p_church_id and t.leader_member_id = v_caller_member_id and t.status = 'active'
   );
+
   if not coalesce(v_is_admin, false) and not v_is_ministry_leader then
     raise exception 'Apenas administradores ou líderes de ministério ativos podem criar eventos.' using errcode = '42501';
   end if;
+
+  -- Designação de dirigente de liturgia permanece exclusiva de administradores
   if p_liturgy_leader_member_id is not null and not coalesce(v_is_admin, false) then
     raise exception 'Apenas administradores podem designar dirigente de culto.' using errcode = '42501';
   end if;
-  select c.timezone into v_timezone from app_private.churches as c where c.id = p_church_id;
+
+  select c.timezone
+  into v_timezone
+  from app_private.churches as c
+  where c.id = p_church_id;
+
   if v_timezone is null then
     raise exception 'Igreja não encontrada ou sem fuso horário configurado.' using errcode = '22000';
   end if;
+
   v_params_hash := pg_catalog.sha256(convert_to(jsonb_build_object(
-    'action', c_action, 'church_id', p_church_id, 'title', v_title_clean, 'event_type', v_type_clean,
-    'planned_start_at', to_jsonb(p_planned_start_at), 'planned_end_at', to_jsonb(p_planned_end_at),
+    'action', c_action,
+    'church_id', p_church_id,
+    'title', v_title_clean,
+    'event_type', v_type_clean,
+    'planned_start_at', to_jsonb(p_planned_start_at),
+    'planned_end_at', to_jsonb(p_planned_end_at),
     'liturgy_leader_member_id', p_liturgy_leader_member_id
   )::text, 'UTF8'));
+
   select cr.command_id, cr.action, cr.church_id, cr.result_entity_id, cr.result_payload, cr.created_at, cr.params_hash
   into v_existing_receipt
   from app_private.command_receipts cr
-  where cr.user_id = v_user_id and cr.command_id = p_command_id;
+  where cr.user_id = v_user_id
+    and cr.command_id = p_command_id;
+
   if v_existing_receipt.command_id is not null then
+    -- Revalidação de autoridade no replay
     if not coalesce(v_is_admin, false) and not exists (
       select 1 from app_private.teams as t
       where t.church_id = p_church_id and t.leader_member_id = v_caller_member_id and t.status = 'active'
@@ -390,21 +441,27 @@ begin
            v_existing_receipt.result_entity_id, v_existing_receipt.result_payload, v_existing_receipt.created_at;
     return;
   end if;
+
   if p_liturgy_leader_member_id is not null then
     perform 1 from app_private.members m
     where m.church_id=p_church_id and m.id=p_liturgy_leader_member_id and m.status='active' for update;
     if not found then raise exception 'Responsável não encontrado ou inativo nesta igreja.' using errcode='P0020'; end if;
   end if;
+
   select ca.member_id, ca.is_admin
   into v_caller_member_id, v_is_admin
   from app_private.church_access ca
   join auth.users u on u.id = ca.user_id
   join app_private.churches c on c.id = ca.church_id
   join app_private.members m on m.id = ca.member_id and m.church_id = ca.church_id
-  where ca.user_id = v_user_id and ca.church_id = p_church_id
-    and ca.status = 'active' and ca.onboarding_completed_at is not null
-    and c.status = 'active' and m.status = 'active'
-    and u.email_confirmed_at is not null and u.deleted_at is null
+  where ca.user_id = v_user_id
+    and ca.church_id = p_church_id
+    and ca.status = 'active'
+    and ca.onboarding_completed_at is not null
+    and c.status = 'active'
+    and m.status = 'active'
+    and u.email_confirmed_at is not null
+    and u.deleted_at is null
     and not coalesce(u.is_anonymous, false)
     and (u.banned_until is null or u.banned_until <= clock_timestamp());
   if v_caller_member_id is null or (not coalesce(v_is_admin,false) and not exists (
@@ -412,29 +469,54 @@ begin
     or (p_liturgy_leader_member_id is not null and not coalesce(v_is_admin,false)) then
     raise exception 'Autoridade atual insuficiente para criar/designar o evento.' using errcode='42501';
   end if;
+
+  if p_liturgy_leader_member_id is not null then
+    if not exists (
+      select 1 from app_private.members as m
+      where m.church_id = p_church_id and m.id = p_liturgy_leader_member_id and m.status = 'active'
+    ) then
+      raise exception 'Líder de liturgia indicado não encontrado ou inativo nesta igreja.' using errcode = 'P0020';
+    end if;
+  end if;
+
   insert into app_private.events as e (
     church_id, title, event_type, timezone, status,
     planned_start_at, planned_end_at, liturgy_leader_member_id
   ) values (
     p_church_id, v_title_clean, v_type_clean, v_timezone, 'scheduled',
     p_planned_start_at, p_planned_end_at, p_liturgy_leader_member_id
-  ) returning e.id, e.created_at into v_event_id, v_created_at;
+  )
+  returning e.id, e.created_at into v_event_id, v_created_at;
+
   v_payload := jsonb_build_object(
-    'event_id', v_event_id, 'title', v_title_clean, 'event_type', v_type_clean, 'timezone', v_timezone,
-    'status', 'scheduled', 'planned_start_at', p_planned_start_at, 'planned_end_at', p_planned_end_at,
+    'event_id', v_event_id,
+    'title', v_title_clean,
+    'event_type', v_type_clean,
+    'timezone', v_timezone,
+    'status', 'scheduled',
+    'planned_start_at', p_planned_start_at,
+    'planned_end_at', p_planned_end_at,
     'liturgy_leader_member_id', p_liturgy_leader_member_id
   );
+
   insert into app_private.audit_entries (
-    church_id, action, actor_user_id, actor_source, maintenance_operator, target_type, target_id, details, occurred_at
+    church_id, action, actor_user_id, actor_source, maintenance_operator,
+    target_type, target_id, details, occurred_at
   ) values (
-    p_church_id, c_action, v_user_id, 'application', null, 'event', v_event_id, v_payload, v_created_at
+    p_church_id, c_action, v_user_id, 'application', null,
+    'event', v_event_id, v_payload, v_created_at
   );
+
   insert into app_private.command_receipts (
-    church_id, user_id, command_id, action, params_hash, result_member_id, result_entity_id, result_payload, created_at
+    church_id, user_id, command_id, action, params_hash,
+    result_member_id, result_entity_id, result_payload, created_at
   ) values (
-    p_church_id, v_user_id, p_command_id, c_action, v_params_hash, null, v_event_id, v_payload, v_created_at
+    p_church_id, v_user_id, p_command_id, c_action, v_params_hash,
+    null, v_event_id, v_payload, v_created_at
   );
-  return query select p_command_id, c_action, p_church_id, v_event_id, v_payload, v_created_at;
+
+  return query
+  select p_command_id, c_action, p_church_id, v_event_id, v_payload, v_created_at;
 end;
 $function$;
 

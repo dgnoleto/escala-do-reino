@@ -401,11 +401,14 @@ describe('Issue #150 — Lista simples de líderes de liturgia da igreja e filtr
     assert.equal(litLeaderCalls.filter(c => c.fn === 'remove_church_liturgy_leader').length, 0);
   });
 
-  test('Contrato SQL 030, verify, rollback e rehearsal (#150 pós-Codex)', () => {
+  test('Contrato SQL 030, verify, rollback, rehearsal e concorrência (#150 pós-revisão Codex 2ª rodada)', () => {
     const sql = fs.readFileSync(path.resolve('docs/sql/030_church_liturgy_leaders.sql'), 'utf8');
     const verifySql = fs.readFileSync(path.resolve('docs/sql/030_verify_church_liturgy_leaders.sql'), 'utf8');
     const rollbackSql = fs.readFileSync(path.resolve('docs/sql/030_rollback_church_liturgy_leaders.sql'), 'utf8');
     const rehearsalSql = fs.readFileSync(path.resolve('docs/sql/030_rehearsal_church_liturgy_leaders.sql'), 'utf8');
+    const concGuide = fs.readFileSync(path.resolve('docs/sql/concurrency/030_concurrency_rehearsal_guide.md'), 'utf8');
+    const concA = fs.readFileSync(path.resolve('docs/sql/concurrency/030_concurrency_session_a.sql'), 'utf8');
+    const concB = fs.readFileSync(path.resolve('docs/sql/concurrency/030_concurrency_session_b.sql'), 'utf8');
 
     assert.match(sql, /create table if not exists app_private\.church_liturgy_leaders/i);
     assert.match(sql, /alter table app_private\.church_liturgy_leaders enable row level security/i);
@@ -431,20 +434,43 @@ describe('Issue #150 — Lista simples de líderes de liturgia da igreja e filtr
     assert.match(sql, /'add_church_liturgy_leader'/);
     assert.match(sql, /'remove_church_liturgy_leader'/);
 
-    // Achado #4: rollback restaura as 3 RPCs na mesma transação e bloqueia se houver dados dependentes
+    // Achado #1 (2ª rodada): rollback de create_church_event preserva verificação do membro indicado da SQL 016
+    assert.match(rollbackSql, /Líder de liturgia indicado não encontrado ou inativo nesta igreja\./);
+
+    // Achado #2 (2ª rodada): referência à SQL 023b (incorporada pelo instalador 025)
+    assert.match(sql, /023b_event_creation_security_hardening\.sql/);
+    assert.match(rollbackSql, /023b_event_creation_security_hardening\.sql/);
+    assert.match(rollbackSql, /025_atomic_event_planning_installer\.sql/);
+
+    // Achado #3 (2ª rodada): guarda de rollback trava escritores ANTES de contar dados dependentes e mantém até COMMIT
+    const lockPos = rollbackSql.search(/lock table app_private\.church_liturgy_leaders in access exclusive mode/i);
+    const countPos = rollbackSql.search(/select count\(\*\) from app_private\.church_liturgy_leaders/i);
+    assert.ok(lockPos > -1 && countPos > -1 && lockPos < countPos, 'Rollback 030 deve adquirir LOCK TABLE antes de contar dados dependentes');
+    assert.match(rollbackSql, /lock_timeout/i);
     assert.match(rollbackSql, /ROLLBACK 030 BLOQUEADO/i);
     assert.match(rollbackSql, /create or replace function public\.create_church_event_edition/i);
     assert.match(rollbackSql, /create or replace function public\.create_church_event/i);
     assert.match(rollbackSql, /create or replace function public\.assign_event_liturgy_leader/i);
 
-    // Achado #5: ensaio inclui granted_by_user_id, concorrência e replay pós-revogação
+    // Achado #4 (2ª rodada): 2 admins elegíveis (trigger ativo) + RPC legada create_church_event + concorrência em 2 sessões + 3 cenários de rollback + checklist HTTP
+    assert.match(rehearsalSql, /v_admin2_user/);
     assert.match(rehearsalSql, /granted_by_user_id/);
+    assert.match(rehearsalSql, /public\.create_church_event\(/);
     assert.match(rehearsalSql, /Replay após revogação/i);
     assert.match(rehearsalSql, /P0020 vazou/i);
+    assert.match(concA, /pg_blocking_pids/);
+    assert.match(concA, /SESSION_A_READY_HOLDING_LOCK/);
+    assert.match(concB, /P0020/);
+    assert.match(concB, /PASS_SESSION_B_P0020/);
+    assert.match(concGuide, /Cenário R1/i);
+    assert.match(concGuide, /Cenário R2/i);
+    assert.match(concGuide, /Cenário R3/i);
+    assert.match(concGuide, /PostgREST/i);
 
-    // Achado #6: verify assertivo com pg_class.relacl, proacl, service_role e RAISE EXCEPTION
+    // Achado #5 (2ª rodada): verify falha diante de sobrecargas inesperadas e allowlist estrita via aclexplode
     assert.match(verifySql, /raise exception 'VERIFY 030 FALHOU/i);
-    assert.match(verifySql, /c\.relacl/i);
-    assert.match(verifySql, /service_role/i);
+    assert.match(verifySql, /v_overload_count <> 1/i);
+    assert.match(verifySql, /aclexplode\(v_proacl\)/i);
+    assert.match(verifySql, /aclexplode\(coalesce\(v_relacl/i);
   });
 });

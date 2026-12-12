@@ -1,17 +1,23 @@
 -- ============================================================================
 -- 030_church_liturgy_leaders.sql
 -- Issue #150: Lista simples de líderes de liturgia da igreja e filtro de seletores
--- Revisão corretiva pós-parecer do Codex (12/12/2026)
+-- Revisão corretiva 2 — pós-revisão completa do Codex (12/12/2026)
 --
 -- Ambiente alvo: teste (yshmtmjqwwsjrclhaqaf) — NÃO aplicar no piloto
 -- (jvpctgqudvjealzileib) sem revisão independente obrigatória do Codex e
 -- autorização expressa do responsável.
 --
+-- Referências de origem das RPCs evoluídas:
+--   - public.create_church_event_edition: docs/sql/023b_event_creation_security_hardening.sql
+--     (incorporada pelo instalador docs/sql/025_atomic_event_planning_installer.sql)
+--   - public.create_church_event e public.assign_event_liturgy_leader:
+--     docs/sql/016_member_lifecycle_effective.sql
+--
 -- Correções incorporadas:
 --   1. Recusas uniformes (42501) para igreja inexistente, inativa ou falta de
 --      permissão em todas as RPCs; nenhum dado do alvo é acessado ou bloqueado
 --      antes da decisão definitiva de autorização.
---   2. Ordem de locks alinhada à SQL 015 / 025 (evita ciclos com demais escritores):
+--   2. Ordem de locks alinhada à SQL 015 / 023b (via 025) (evita ciclos com demais escritores):
 --      advisory(cmd) -> [advisory(church_admin_continuity)] -> churches ->
 --      church_access(caller) -> members(caller) -> auth.users(caller) ->
 --      [church_liturgy_leaders(caller)] -> (replay) ->
@@ -652,6 +658,8 @@ grant execute on function public.remove_church_liturgy_leader(uuid, uuid, uuid) 
 
 -- ----------------------------------------------------------------------------
 -- 5. public.create_church_event_edition (Issue #150 CA4, CA5 + contrato confirmado)
+--    Origem pré-030: docs/sql/023b_event_creation_security_hardening.sql
+--    (incorporada pelo instalador docs/sql/025_atomic_event_planning_installer.sql).
 --    - Somente admin ativo ou membro ativo da lista pode criar evento.
 --    - Membro da lista pode indicar outro membro ativo da lista ao criar evento.
 --    - Recusa uniforme 42501 antes de bloquear/ler membro alvo ou lista do alvo.
