@@ -1481,26 +1481,29 @@ export function createListRequestCoordinator() {
 const SIMPLE_EMAIL_REGEX = /^[^@\s]+@[^@\s]+\.[^@\s]+$/;
 
 /**
- * Valida e normaliza o e-mail cadastral/pré-validação do membro (Issue #147).
- * Campo vazio é permitido quando o membro ainda não tem e-mail cadastrado.
+ * Valida e normaliza o e-mail pré-resgate do membro (Issue #147).
+ * Campo em branco ou nulo significa explicitamente "sem alteração" no e-mail
+ * (pois o convite exige e-mail válido e não pode ser limpo).
  */
 export function validateMemberEmail(rawEmail) {
   if (rawEmail === null || rawEmail === undefined || String(rawEmail).trim() === '') {
-    return { valid: true, normalized: null, error: null };
+    return { valid: true, normalized: null, unchanged: true, error: null };
   }
   const normalized = String(rawEmail).trim().toLowerCase();
   if (normalized.length > 254 || !SIMPLE_EMAIL_REGEX.test(normalized)) {
     return {
       valid: false,
       normalized: null,
-      error: 'Informe um endereço de e-mail válido (máximo de 254 caracteres).',
+      unchanged: false,
+      error: 'Informe um endereço de e-mail válido (máximo de 254 caracteres) ou deixe em branco para manter sem alteração.',
     };
   }
-  return { valid: true, normalized, error: null };
+  return { valid: true, normalized, unchanged: false, error: null };
 }
 
 /**
  * Valida estritamente o recibo retornado por public.update_church_member_admin.
+ * O recibo não carrega e-mail em texto puro — apenas identificadores, versão e indicadores de replay.
  */
 export function validateMemberUpdateReceipt(data, commandId, churchId, memberId) {
   if (!Array.isArray(data) || data.length !== 1) return null;
@@ -1515,7 +1518,14 @@ export function validateMemberUpdateReceipt(data, commandId, churchId, memberId)
   }
   const payload = receipt.result_payload;
   if (!payload || typeof payload !== 'object' || Array.isArray(payload)) return null;
-  if (payload.member_id !== memberId || typeof payload.display_name !== 'string' || !payload.display_name.trim()) {
+  if (
+    payload.member_id !== memberId ||
+    typeof payload.display_name !== 'string' ||
+    !payload.display_name.trim() ||
+    typeof payload.updated_at !== 'string' ||
+    !payload.updated_at.trim() ||
+    typeof payload.email_changed !== 'boolean'
+  ) {
     return null;
   }
   return receipt;
@@ -1528,20 +1538,23 @@ export function formatMemberUpdateErrorMessage(error) {
   const code = String(error?.code || '');
   const msg = String(error?.message || '');
   const lower = msg.toLowerCase();
-  if (code === '42501' || lower.includes('apenas administradores')) {
-    return msg || 'Permissão insuficiente. Apenas administradores ativos desta igreja podem editar membros.';
+  if (code === '42501' || lower.includes('acesso administrativo não autorizado') || lower.includes('apenas administradores')) {
+    return 'Acesso administrativo não autorizado nesta igreja.';
   }
-  if (code === 'P0026' || lower.includes('e-mail travado')) {
-    return 'E-mail travado após confirmação do convite e conclusão do onboarding. Apenas inativação ou exclusão lógica é permitida.';
+  if (code === 'P0026' || lower.includes('e-mail travado') || lower.includes('conta de usuário associada')) {
+    return msg || 'E-mail travado após resgate do convite (ou conta já associada). Inative o membro e cadastre-o novamente com outro e-mail — atenção: inativar e recadastrar não herda o histórico (funções, escalas e participações). Se for líder de liturgia em evento aberto, remova-o do evento antes de inativar.';
   }
   if (code === '23514' || lower.includes('entre 1 e 120')) {
     return 'O nome do membro é obrigatório e deve ter no máximo 120 caracteres.';
+  }
+  if (code === '22004' && lower.includes('p_expected_updated_at')) {
+    return 'Versão atual do cadastro não informada. Recarregue a lista antes de salvar.';
   }
   if (code === '22000' || lower.includes('e-mail inválido')) {
     return msg || 'Formato de e-mail inválido.';
   }
   if (code === '23505') {
-    return msg || 'Já existe outra conta cadastrada com este e-mail ou o comando foi reutilizado com parâmetros diferentes.';
+    return msg || 'Comando já utilizado com parâmetros diferentes.';
   }
   if (code === 'P0019') {
     return msg || 'O cadastro do membro foi modificado por outro operador ou está inativo. Recarregue a lista antes de tentar novamente.';
@@ -1554,6 +1567,9 @@ export function formatMemberUpdateErrorMessage(error) {
 
 /**
  * Envia o comando idempotente update_church_member_admin ao servidor (Issue #147).
+ * - Exige precondição otimista de versão (expectedUpdatedAt obrigatório).
+ * - email nulo ou em branco significa explicitamente "sem alteração".
+ * - Nunca altera auth.users; a tela recarrega list_church_members_admin para exibir o estado atual.
  */
 export async function dispatchMemberUpdate({
   supabase,
@@ -1561,7 +1577,7 @@ export async function dispatchMemberUpdate({
   memberId,
   displayName,
   email = null,
-  expectedUpdatedAt = null,
+  expectedUpdatedAt,
   commandId,
 }) {
   if (!supabase || typeof supabase.schema !== 'function') {
@@ -1569,6 +1585,13 @@ export async function dispatchMemberUpdate({
       success: false,
       uncertain: false,
       errorMessage: 'Cliente Supabase indisponível.',
+    };
+  }
+  if (!expectedUpdatedAt || !String(expectedUpdatedAt).trim()) {
+    return {
+      success: false,
+      uncertain: false,
+      errorMessage: 'Versão atual do cadastro (expectedUpdatedAt) é obrigatória. Recarregue a lista antes de salvar.',
     };
   }
   const nameCheck = validateAndNormalizeMemberName(displayName);
@@ -1598,7 +1621,7 @@ export async function dispatchMemberUpdate({
       p_member_id: memberId,
       p_display_name: nameCheck.normalizedName,
       p_email: emailCheck.normalized,
-      p_expected_updated_at: expectedUpdatedAt || null,
+      p_expected_updated_at: String(expectedUpdatedAt).trim(),
     });
 
     if (error) {

@@ -1,33 +1,38 @@
 -- ============================================================================
 -- 031_update_church_member_admin.sql
 -- Issue #147: Editar dados de membro somente para administrador (nome e e-mail)
+-- Revisão corretiva pós-parecer do Codex (12/12/2026)
 --
 -- Ambiente alvo: teste (yshmtmjqwwsjrclhaqaf) — NÃO aplicar no piloto
 -- (jvpctgqudvjealzileib) sem revisão independente obrigatória do Codex e
 -- autorização expressa do responsável.
 --
--- Regras definidas pelo responsável (12/12/2026):
+-- Regras consolidadas pelo responsável (12/12/2026):
 --   1. Somente administrador ativo da igreja pode editar membro da própria igreja.
+--      Igreja inexistente, inativa ou falta de permissão devolvem a mesma recusa
+--      externa (42501), antes de qualquer acesso ao alvo.
 --   2. Campos editáveis: nome (obrigatório, 1 a 120 caracteres NFC) e e-mail.
---   3. Membro validado = convite resgatado (app_private.access_invitations.redeemed_at
---      preenchido) E acesso ativo com onboarding concluído
---      (app_private.church_access.onboarding_completed_at preenchido, status = 'active').
---   4. Enquanto NÃO validado: admin pode alterar nome e e-mail.
---      - Atualiza app_private.members.contact_email;
---      - Atualiza recipient_email em convites pendentes (não resgatados e não revogados);
---      - Se houver auth.users vinculado sem onboarding concluído, somente atualiza
---        auth.users.email se a conta NÃO for compartilhada com outra igreja (proteção
---        multi-tenant estrita contra tomada de conta).
---   5. Após validado: e-mail fica TRAVADO (P0026). Admin ainda pode editar o nome
---      (mantendo o e-mail inalterado) ou realizar inativação/exclusão lógica
---      (deactivate_church_member).
---   6. Toda alteração gera registro em app_private.audit_entries.
+--   3. E-mail em branco/NULL significa explicitamente "sem alteração" (convite exige e-mail).
+--   4. O e-mail só pode ser alterado enquanto o convite NÃO tiver sido resgatado
+--      (access_invitations.redeemed_at IS NULL) E não houver vínculo de acesso
+--      (church_access) nem registro em auth.users associado.
+--   5. NUNCA altera auth.users (e-mail global). A troca de e-mail pré-resgate atua
+--      exclusivamente em app_private.members.contact_email e nos convites pendentes
+--      (app_private.access_invitations.recipient_email).
+--   6. Após o resgate (ou se já existir registro em auth.users/church_access), o
+--      e-mail fica travado (P0026). A alternativa administrativa é inativar o membro
+--      e cadastrá-lo novamente com outro e-mail (sem herdar histórico).
+--   7. Precondição otimista de versão (p_expected_updated_at) é OBRIGATÓRIA.
+--   8. Ordem global de locks alinhada ao resgate canônico (011) e ciclo de vida (016):
+--      advisory(cmd) -> advisory(church_admin_continuity) -> auth.users (conta) ->
+--      churches -> members (membro) -> access_invitations (convite) -> church_access (vínculo).
+--   9. Recibo e auditoria NÃO armazenam e-mail em texto puro.
 -- ============================================================================
 
 begin;
 
 -- ----------------------------------------------------------------------------
--- 1. Coluna contact_email em app_private.members (e-mail pré-validação/cadastral)
+-- 1. Coluna contact_email em app_private.members (e-mail pré-resgate/cadastral)
 -- ----------------------------------------------------------------------------
 alter table app_private.members
   add column if not exists contact_email text;
@@ -47,7 +52,7 @@ begin
         or (
           contact_email = lower(btrim(contact_email))
           and char_length(contact_email) between 3 and 254
-          and position('@' in contact_email) > 1
+          and contact_email ~ '^[^@\s]+@[^@\s]+\.[^@\s]+$'
         )
       );
   end if;
@@ -56,7 +61,8 @@ $$;
 
 -- ----------------------------------------------------------------------------
 -- 2. Atualização de public.list_church_members_admin para expor email,
---    is_validated e email_locked sem quebrar os campos existentes.
+--    is_validated (convite resgatado / conta vinculada) e email_locked.
+--    Mantém todos os campos existentes e a recusa uniforme 42501.
 -- ----------------------------------------------------------------------------
 create or replace function public.list_church_members_admin(
   p_church_id uuid,
@@ -91,7 +97,7 @@ begin
     raise exception 'Identificador de igreja obrigatório.' using errcode = '22004';
   end if;
 
-  -- Validação estrita de autorização administrativa nesta igreja
+  -- Validação estrita e uniforme de autorização administrativa nesta igreja
   if not exists (
     select 1
     from app_private.church_access ca
@@ -137,60 +143,13 @@ begin
     select jsonb_build_object(
       'member_id', m.id,
       'display_name', m.display_name,
-      'email', coalesce(
-        (
-          select lower(u.email)
-          from app_private.church_access ca
-          join auth.users u on u.id = ca.user_id
-          where ca.church_id = p_church_id
-            and ca.member_id = m.id
-            and ca.status = 'active'
-          limit 1
-        ),
-        m.contact_email,
-        (
-          select lower(ai.recipient_email)
-          from app_private.access_invitations ai
-          where ai.church_id = p_church_id
-            and ai.member_id = m.id
-            and ai.revoked_at is null
-          order by ai.issued_at desc
-          limit 1
-        )
-      ),
+      'email', eff.effective_email,
       'status', m.status,
       'created_at', m.created_at,
       'updated_at', to_char(m.updated_at at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"'),
-      'is_validated', (
-        exists (
-          select 1 from app_private.access_invitations ai
-          where ai.church_id = p_church_id
-            and ai.member_id = m.id
-            and ai.redeemed_at is not null
-        )
-        and exists (
-          select 1 from app_private.church_access ca
-          where ca.church_id = p_church_id
-            and ca.member_id = m.id
-            and ca.status = 'active'
-            and ca.onboarding_completed_at is not null
-        )
-      ),
-      'email_locked', (
-        exists (
-          select 1 from app_private.access_invitations ai
-          where ai.church_id = p_church_id
-            and ai.member_id = m.id
-            and ai.redeemed_at is not null
-        )
-        and exists (
-          select 1 from app_private.church_access ca
-          where ca.church_id = p_church_id
-            and ca.member_id = m.id
-            and ca.status = 'active'
-            and ca.onboarding_completed_at is not null
-        )
-      ),
+      'is_validated', eff.is_email_locked,
+      'email_locked', eff.is_email_locked,
+      'has_redeemed_invitation', eff.has_redeemed_invitation,
       'has_active_access', exists (
         select 1 from app_private.church_access ca
         where ca.church_id = p_church_id
@@ -224,6 +183,62 @@ begin
       ), false)
     ) as item_json
     from app_private.members m
+    cross join lateral (
+      select
+        v_email.val as effective_email,
+        (
+          exists (
+            select 1 from app_private.access_invitations ai
+            where ai.church_id = p_church_id
+              and ai.member_id = m.id
+              and ai.redeemed_at is not null
+          )
+        ) as has_redeemed_invitation,
+        (
+          exists (
+            select 1 from app_private.access_invitations ai
+            where ai.church_id = p_church_id
+              and ai.member_id = m.id
+              and ai.redeemed_at is not null
+          )
+          or exists (
+            select 1 from app_private.church_access ca
+            where ca.church_id = p_church_id
+              and ca.member_id = m.id
+          )
+          or (
+            v_email.val is not null
+            and exists (
+              select 1 from auth.users u
+              where lower(u.email) = v_email.val
+                and u.deleted_at is null
+            )
+          )
+        ) as is_email_locked
+      from (
+        select coalesce(
+          (
+            select lower(u.email)
+            from app_private.church_access ca
+            join auth.users u on u.id = ca.user_id
+            where ca.church_id = p_church_id
+              and ca.member_id = m.id
+              and ca.status = 'active'
+            limit 1
+          ),
+          m.contact_email,
+          (
+            select lower(ai.recipient_email)
+            from app_private.access_invitations ai
+            where ai.church_id = p_church_id
+              and ai.member_id = m.id
+              and ai.revoked_at is null
+            order by ai.issued_at desc
+            limit 1
+          )
+        ) as val
+      ) v_email
+    ) eff
     where m.church_id = p_church_id
       and (
         v_status = 'all'
@@ -246,15 +261,18 @@ grant execute on function public.list_church_members_admin(uuid, text, integer, 
 -- ----------------------------------------------------------------------------
 -- 3. public.update_church_member_admin(...)
 --    Edição de nome e e-mail exclusiva de administrador ativo da igreja.
---    Requer revisão obrigatória do Codex (SECURITY DEFINER + auth.users).
+--    - Nunca altera auth.users.
+--    - p_expected_updated_at é obrigatório.
+--    - p_email em branco ou NULL = sem alteração de e-mail.
+--    - Recibo e auditoria sem e-mail em texto puro.
 -- ----------------------------------------------------------------------------
 create or replace function public.update_church_member_admin(
   p_church_id uuid,
   p_command_id uuid,
   p_member_id uuid,
   p_display_name text,
-  p_email text default null,
-  p_expected_updated_at text default null
+  p_email text,
+  p_expected_updated_at text
 )
 returns table (
   command_id uuid,
@@ -272,28 +290,26 @@ as $$
 declare
   v_user_id uuid;
   v_caller_member_id uuid;
-  v_is_admin boolean;
+  v_caller_access_ok boolean := false;
   v_name_clean text;
   v_email_clean text;
-  v_expected_member_ids uuid[];
-  v_member_rec app_private.members%rowtype;
+  v_expected_ver text;
   v_caller_member app_private.members%rowtype;
   v_target_member app_private.members%rowtype;
   v_params_hash bytea;
   v_existing_receipt record;
   v_current_updated_at_iso text;
   v_has_redeemed_invite boolean := false;
-  v_has_completed_access boolean := false;
-  v_is_validated boolean := false;
-  v_linked_user_id uuid;
-  v_linked_user_email text;
+  v_has_any_church_access boolean := false;
+  v_has_auth_user_for_email boolean := false;
   v_current_effective_email text;
+  v_email_locked boolean := false;
   v_email_changed boolean := false;
-  v_auth_email_updated boolean := false;
   v_pending_invites_updated integer := 0;
   v_now timestamptz;
   v_payload jsonb;
   c_action constant text := 'update_church_member_admin';
+  c_auth_err constant text := 'Acesso administrativo não autorizado nesta igreja.';
 begin
   if current_setting('transaction_isolation') <> 'read committed' then
     raise exception 'Esta operação exige READ COMMITTED.' using errcode = '42501';
@@ -308,13 +324,19 @@ begin
     raise exception 'Parâmetros obrigatórios ausentes.' using errcode = '22004';
   end if;
 
-  -- Validação do nome: obrigatório, 1 a 120 caracteres (NFC, igual create_church_member)
+  -- Precondição de versão obrigatória (evita sobrescrita silenciosa)
+  v_expected_ver := btrim(coalesce(p_expected_updated_at, ''));
+  if char_length(v_expected_ver) = 0 then
+    raise exception 'Precondição de versão (p_expected_updated_at) é obrigatória.' using errcode = '22004';
+  end if;
+
+  -- Validação do nome: obrigatório, 1 a 120 caracteres (NFC)
   v_name_clean := btrim(normalize(p_display_name, NFC));
   if char_length(v_name_clean) < 1 or char_length(v_name_clean) > 120 then
     raise exception 'O nome do membro deve ter entre 1 e 120 caracteres.' using errcode = '23514';
   end if;
 
-  -- Normalização e validação sintática do e-mail (quando informado)
+  -- E-mail em branco ou NULL significa explicitamente "sem alteração"
   if p_email is not null and char_length(btrim(p_email)) > 0 then
     v_email_clean := lower(btrim(p_email));
     if char_length(v_email_clean) > 254
@@ -325,64 +347,36 @@ begin
     v_email_clean := null;
   end if;
 
-  -- [Lock 1] Advisory lock de idempotência
-  perform pg_catalog.pg_advisory_xact_lock(hashtext(v_user_id::text), hashtext(p_command_id::text));
-
-  -- [Lock 2] Igreja ativa
-  perform 1
-  from app_private.churches c
-  where c.id = p_church_id
-    and c.status = 'active'
-  for share;
-
-  if not found then
-    raise exception 'Igreja não encontrada ou inativa.' using errcode = '42501';
-  end if;
-
-  -- [Lock 3] Vínculo administrativo do operador (42501 antes de qualquer replay ou leitura do alvo)
-  select ca.member_id, coalesce(ca.is_admin, false)
-  into v_caller_member_id, v_is_admin
+  -- Pré-checagem sem locks de linha: igreja inexistente, inativa ou operador sem permissão -> mesma recusa 42501
+  select ca.member_id
+  into v_caller_member_id
   from app_private.church_access ca
+  join auth.users u on u.id = ca.user_id
+  join app_private.churches c on c.id = ca.church_id
+  join app_private.members m on m.church_id = ca.church_id and m.id = ca.member_id
   where ca.church_id = p_church_id
     and ca.user_id = v_user_id
+    and ca.is_admin = true
     and ca.status = 'active'
     and ca.onboarding_completed_at is not null
-  for share;
+    and c.status = 'active'
+    and m.status = 'active'
+    and u.email_confirmed_at is not null
+    and u.deleted_at is null
+    and not coalesce(u.is_anonymous, false)
+    and (u.banned_until is null or u.banned_until <= clock_timestamp());
 
-  if v_caller_member_id is null or not v_is_admin then
-    raise exception 'Apenas administradores ativos desta igreja podem editar membros.' using errcode = '42501';
+  if v_caller_member_id is null then
+    raise exception '%', c_auth_err using errcode = '42501';
   end if;
 
-  -- [Lock 4] Aquisição determinística em app_private.members (UUID ASC)
-  v_expected_member_ids := array[v_caller_member_id];
-  if p_member_id <> v_caller_member_id then
-    v_expected_member_ids := array_append(v_expected_member_ids, p_member_id);
-  end if;
+  -- [Lock 1] Advisory lock de idempotência do comando
+  perform pg_catalog.pg_advisory_xact_lock(hashtext(v_user_id::text), hashtext(p_command_id::text));
 
-  v_caller_member := null;
-  v_target_member := null;
+  -- [Lock 2] Gate global de continuidade administrativa da igreja (mesmo gate de 016)
+  perform pg_catalog.pg_advisory_xact_lock(hashtext('church_admin_continuity'), hashtext(p_church_id::text));
 
-  for v_member_rec in
-    select m.*
-    from app_private.members m
-    where m.church_id = p_church_id
-      and m.id = any(v_expected_member_ids)
-    order by m.id asc
-    for update
-  loop
-    if v_member_rec.id = v_caller_member_id then
-      v_caller_member := v_member_rec;
-    end if;
-    if v_member_rec.id = p_member_id then
-      v_target_member := v_member_rec;
-    end if;
-  end loop;
-
-  if v_caller_member.id is null or v_caller_member.status <> 'active' then
-    raise exception 'Operador inativo ou inexistente nesta igreja.' using errcode = '42501';
-  end if;
-
-  -- [Lock 5] Conta Auth do operador
+  -- [Lock 3] Conta Auth do operador (conta ANTES do membro e do vínculo, alinhado ao resgate 011)
   perform 1
   from auth.users u
   where u.id = v_user_id
@@ -393,17 +387,78 @@ begin
   for share;
 
   if not found then
-    raise exception 'Conta de usuário inativa, não confirmada ou suspensa.' using errcode = '42501';
+    raise exception '%', c_auth_err using errcode = '42501';
   end if;
 
-  -- Idempotência (somente após revalidação completa da autoridade administrativa vigente)
+  -- [Lock 4] Igreja ativa
+  perform 1
+  from app_private.churches c
+  where c.id = p_church_id
+    and c.status = 'active'
+  for share;
+
+  if not found then
+    raise exception '%', c_auth_err using errcode = '42501';
+  end if;
+
+  -- Releitura do member_id do operador após aguardar o gate administrativo
+  select ca.member_id
+  into v_caller_member_id
+  from app_private.church_access ca
+  where ca.church_id = p_church_id
+    and ca.user_id = v_user_id
+    and ca.is_admin = true
+    and ca.status = 'active'
+    and ca.onboarding_completed_at is not null;
+
+  if v_caller_member_id is null then
+    raise exception '%', c_auth_err using errcode = '42501';
+  end if;
+
+  -- [Lock 5] Membro do operador (membro ANTES do vínculo)
+  -- Em autoedição (p_member_id = v_caller_member_id), adquire diretamente FOR UPDATE para evitar upgrade de lock.
+  if p_member_id = v_caller_member_id then
+    select m.* into v_caller_member
+    from app_private.members m
+    where m.church_id = p_church_id
+      and m.id = v_caller_member_id
+    for update;
+  else
+    select m.* into v_caller_member
+    from app_private.members m
+    where m.church_id = p_church_id
+      and m.id = v_caller_member_id
+    for share;
+  end if;
+
+  if v_caller_member.id is null or v_caller_member.status <> 'active' then
+    raise exception '%', c_auth_err using errcode = '42501';
+  end if;
+
+  -- [Lock 6] Vínculo de acesso do operador (depois do membro, alinhado ao protocolo)
+  select true
+  into v_caller_access_ok
+  from app_private.church_access ca
+  where ca.church_id = p_church_id
+    and ca.user_id = v_user_id
+    and ca.member_id = v_caller_member_id
+    and ca.is_admin = true
+    and ca.status = 'active'
+    and ca.onboarding_completed_at is not null
+  for share;
+
+  if not coalesce(v_caller_access_ok, false) then
+    raise exception '%', c_auth_err using errcode = '42501';
+  end if;
+
+  -- Idempotência: executada SOMENTE após plena confirmação da autoridade vigente do operador
   v_params_hash := pg_catalog.sha256(convert_to(jsonb_build_object(
     'action', c_action,
     'church_id', p_church_id,
     'member_id', p_member_id,
     'display_name', v_name_clean,
     'email', v_email_clean,
-    'expected_updated_at', p_expected_updated_at
+    'expected_updated_at', v_expected_ver
   )::text, 'UTF8'));
 
   select cr.command_id, cr.action, cr.church_id, cr.result_member_id, cr.result_payload, cr.created_at, cr.params_hash
@@ -429,7 +484,17 @@ begin
     return;
   end if;
 
-  -- Validação de existência e estado do membro alvo
+  -- [Lock 7] Acesso ao ALVO somente após decisão definitiva de autorização e confirmação de não-replay
+  if p_member_id = v_caller_member_id then
+    v_target_member := v_caller_member;
+  else
+    select m.* into v_target_member
+    from app_private.members m
+    where m.church_id = p_church_id
+      and m.id = p_member_id
+    for update;
+  end if;
+
   if v_target_member.id is null then
     raise exception 'Membro não encontrado nesta igreja.' using errcode = 'P0002';
   end if;
@@ -438,17 +503,20 @@ begin
     raise exception 'Não é possível editar um membro inativo. Restaure-o antes de editar.' using errcode = 'P0019';
   end if;
 
-  -- Controle de concorrência otimista
+  -- Controle de concorrência otimista obrigatório
   v_current_updated_at_iso := to_char(v_target_member.updated_at at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"');
-  if p_expected_updated_at is not null and btrim(p_expected_updated_at) <> '' then
-    if v_current_updated_at_iso <> btrim(p_expected_updated_at) then
-      raise exception 'Cadastro do membro foi modificado por outro operador. Recarregue a lista antes de salvar.' using errcode = 'P0019';
-    end if;
+  if v_current_updated_at_iso <> v_expected_ver then
+    raise exception 'Cadastro do membro foi modificado por outro operador. Recarregue a lista antes de salvar.' using errcode = 'P0019';
   end if;
 
-  -- Definição canônica de "membro validado" (decisão do responsável em 12/12/2026):
-  -- convite resgatado (access_invitations.redeemed_at IS NOT NULL)
-  -- E acesso ativo com onboarding concluído (church_access.onboarding_completed_at IS NOT NULL, status = 'active').
+  -- [Lock 8] Convites do membro alvo em ordem determinística (após membro, antes do vínculo)
+  perform 1
+  from app_private.access_invitations ai
+  where ai.church_id = p_church_id
+    and ai.member_id = p_member_id
+  order by ai.id asc
+  for update;
+
   select exists (
     select 1
     from app_private.access_invitations ai
@@ -457,27 +525,31 @@ begin
       and ai.redeemed_at is not null
   ) into v_has_redeemed_invite;
 
-  select ca.user_id, (ca.onboarding_completed_at is not null)
-  into v_linked_user_id, v_has_completed_access
+  -- [Lock 9] Vínculos de acesso do membro alvo (depois do membro e dos convites)
+  perform 1
   from app_private.church_access ca
   where ca.church_id = p_church_id
     and ca.member_id = p_member_id
-    and ca.status = 'active'
-  for update
-  limit 1;
+  order by ca.id asc
+  for share;
 
-  v_is_validated := coalesce(v_has_redeemed_invite, false) and coalesce(v_has_completed_access, false);
-
-  if v_linked_user_id is not null then
-    select lower(u.email)
-    into v_linked_user_email
-    from auth.users u
-    where u.id = v_linked_user_id
-    for update;
-  end if;
+  select exists (
+    select 1
+    from app_private.church_access ca
+    where ca.church_id = p_church_id
+      and ca.member_id = p_member_id
+  ) into v_has_any_church_access;
 
   v_current_effective_email := coalesce(
-    v_linked_user_email,
+    (
+      select lower(u.email)
+      from app_private.church_access ca
+      join auth.users u on u.id = ca.user_id
+      where ca.church_id = p_church_id
+        and ca.member_id = p_member_id
+        and ca.status = 'active'
+      limit 1
+    ),
     v_target_member.contact_email,
     (
       select lower(ai.recipient_email)
@@ -490,63 +562,40 @@ begin
     )
   );
 
-  -- Avalia se houve tentativa de alteração de e-mail
+  -- Verifica se já existe conta auth.users associada ao e-mail atual (mesmo com convite não resgatado)
+  if v_current_effective_email is not null then
+    select exists (
+      select 1
+      from auth.users u
+      where lower(u.email) = v_current_effective_email
+        and u.deleted_at is null
+    ) into v_has_auth_user_for_email;
+  end if;
+
+  v_email_locked := v_has_redeemed_invite or v_has_any_church_access or v_has_auth_user_for_email;
+
+  -- Regra explícita: e-mail em branco (v_email_clean IS NULL) significa "sem alteração".
   if v_email_clean is not null and coalesce(v_current_effective_email, '') <> v_email_clean then
-    v_email_changed := true;
-  elsif p_email is not null and v_email_clean is null and v_current_effective_email is not null then
-    -- Limpar e-mail existente também conta como tentativa de alteração
     v_email_changed := true;
   end if;
 
   if v_email_changed then
-    if v_is_validated then
-      raise exception 'E-mail travado após confirmação do convite e conclusão do onboarding. Apenas inativação ou exclusão lógica é permitida.' using errcode = 'P0026';
+    if v_has_redeemed_invite then
+      raise exception 'E-mail travado após resgate do convite. Inative o membro e cadastre-o novamente com o novo e-mail (o histórico não será herdado).' using errcode = 'P0026';
     end if;
 
-    -- Se houver conta auth.users vinculada em estado pré-validação, proteger isolamento multi-tenant
-    if v_linked_user_id is not null then
-      if v_email_clean is null then
-        raise exception 'E-mail não pode ser removido enquanto houver conta de acesso vinculada.' using errcode = '22000';
-      end if;
-
-      if exists (
-        select 1
-        from app_private.church_access other_ca
-        where other_ca.user_id = v_linked_user_id
-          and other_ca.church_id <> p_church_id
-          and other_ca.status = 'active'
-      ) then
-        raise exception 'Não é permitido alterar o e-mail de login de uma conta compartilhada com outra igreja.' using errcode = '42501';
-      end if;
-
-      if exists (
-        select 1
-        from auth.users other_u
-        where lower(other_u.email) = v_email_clean
-          and other_u.id <> v_linked_user_id
-          and other_u.deleted_at is null
-      ) then
-        raise exception 'Já existe outra conta cadastrada com este e-mail.' using errcode = '23505';
-      end if;
-
-      update auth.users
-      set email = v_email_clean,
-          updated_at = clock_timestamp()
-      where id = v_linked_user_id;
-
-      v_auth_email_updated := true;
+    if v_has_any_church_access or v_has_auth_user_for_email then
+      raise exception 'Já existe conta de usuário associada a este membro/e-mail. Inative o membro e cadastre-o novamente com o novo e-mail (o histórico não será herdado).' using errcode = 'P0026';
     end if;
 
-    -- Atualiza convites pendentes (não resgatados e não revogados) do membro nesta igreja
-    if v_email_clean is not null then
-      update app_private.access_invitations
-      set recipient_email = v_email_clean
-      where church_id = p_church_id
-        and member_id = p_member_id
-        and redeemed_at is null
-        and revoked_at is null;
-      get diagnostics v_pending_invites_updated = row_count;
-    end if;
+    -- Atualiza exclusivamente o convite não resgatado/não revogado nesta igreja (sem tocar em auth.users)
+    update app_private.access_invitations
+    set recipient_email = v_email_clean
+    where church_id = p_church_id
+      and member_id = p_member_id
+      and redeemed_at is null
+      and revoked_at is null;
+    get diagnostics v_pending_invites_updated = row_count;
   end if;
 
   v_now := clock_timestamp();
@@ -561,20 +610,17 @@ begin
   where church_id = p_church_id
     and id = p_member_id;
 
+  -- Recibo SEM e-mail em texto puro (somente identificadores, versão e indicadores de replay)
   v_payload := jsonb_build_object(
     'member_id', p_member_id,
-    'previous_display_name', v_target_member.display_name,
     'display_name', v_name_clean,
-    'email', case when v_email_changed then v_email_clean else v_current_effective_email end,
     'email_changed', v_email_changed,
-    'auth_email_updated', v_auth_email_updated,
     'pending_invitations_updated', v_pending_invites_updated,
-    'is_validated', v_is_validated,
+    'email_locked', v_email_locked,
     'status', v_target_member.status,
     'updated_at', to_char(v_now at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"')
   );
 
-  -- Auditoria sem duplicar texto bruto de e-mail em logs (minimização LGPD)
   insert into app_private.audit_entries (
     church_id,
     action,
@@ -598,9 +644,9 @@ begin
       'previous_display_name', v_target_member.display_name,
       'new_display_name', v_name_clean,
       'email_changed', v_email_changed,
-      'auth_email_updated', v_auth_email_updated,
       'pending_invitations_updated', v_pending_invites_updated,
-      'is_validated', v_is_validated
+      'email_locked', v_email_locked,
+      'updated_at', to_char(v_now at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"')
     ),
     v_now
   );

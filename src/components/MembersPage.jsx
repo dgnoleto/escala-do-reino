@@ -889,14 +889,31 @@ export default function MembersPage({ onBack }) {
       return;
     }
 
-    const isEmailLocked = Boolean(editModalMember.is_validated || editModalMember.email_locked);
-    const effectiveEmail = isEmailLocked ? (editModalMember.email || null) : editEmailInput;
-    if (!isEmailLocked) {
+    const isEmailLocked = Boolean(
+      editModalMember.is_validated || editModalMember.email_locked || editModalMember.has_redeemed_invitation
+    );
+    const trimmedEmail = String(editEmailInput || '').trim();
+    const currentNormalizedEmail = String(editModalMember.email || '').trim().toLowerCase();
+    // E-mail em branco, inalterado ou travado envia null ("sem alteração")
+    const effectiveEmail = (
+      isEmailLocked ||
+      trimmedEmail === '' ||
+      trimmedEmail.toLowerCase() === currentNormalizedEmail
+    )
+      ? null
+      : trimmedEmail;
+
+    if (effectiveEmail !== null) {
       const emailCheck = validateMemberEmail(effectiveEmail);
       if (!emailCheck.valid) {
         setEditError(emailCheck.error);
         return;
       }
+    }
+
+    if (!editModalMember.updated_at) {
+      setEditError('Versão atual do cadastro não informada. Recarregue a lista antes de salvar.');
+      return;
     }
 
     setEditingMember(true);
@@ -908,7 +925,7 @@ export default function MembersPage({ onBack }) {
         memberId: editModalMember.member_id || editModalMember.id,
         displayName: nameCheck.normalizedName,
         email: effectiveEmail,
-        expectedUpdatedAt: editModalMember.updated_at || null,
+        expectedUpdatedAt: editModalMember.updated_at,
       });
 
       if (!isMountedRef.current || !isCurrentContext(targetChurchId, targetUserId, targetGen)) return;
@@ -1683,7 +1700,7 @@ export default function MembersPage({ onBack }) {
                 <div style={{ marginTop: '12px', padding: '12px', background: '#fffbeb', borderRadius: '6px', border: '1px solid #fef3c7', color: '#92400e', fontSize: '0.85rem' }}>
                   <strong>Confirme a exclusão do cadastro nesta igreja</strong>
                   <p style={{ marginTop: '4px' }}>
-                    O cadastro ficará inativo e o acesso a esta igreja será revogado. O histórico e a conta da pessoa serão preservados. Convites abertos válidos serão invalidados e solicitações pendentes serão encerradas. A restauração reativa apenas o cadastro, sem devolver acesso ou liderança.
+                    O cadastro ficará inativo e o acesso a esta igreja será revogado. O histórico e a conta da pessoa serão preservados. Convites abertos válidos serão invalidados e solicitações pendentes serão encerradas. A restauração reativa apenas o cadastro, sem devolver acesso ou liderança. Caso cadastre a pessoa novamente com outro e-mail, o novo cadastro não herdará histórico de funções, escalas ou participações. Se o membro for líder de liturgia em um evento aberto, remova-o do evento antes de inativar.
                   </p>
                 </div>
               </div>
@@ -1889,7 +1906,7 @@ export default function MembersPage({ onBack }) {
                   <div className="members-form-group">
                     <label htmlFor="edit-member-email" className="members-form-label" style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
                       <span>E-mail</span>
-                      {(editModalMember.is_validated || editModalMember.email_locked) && (
+                      {(editModalMember.is_validated || editModalMember.email_locked || editModalMember.has_redeemed_invitation) && (
                         <span
                           id="badge-edit-email-locked"
                           style={{
@@ -1904,7 +1921,7 @@ export default function MembersPage({ onBack }) {
                             fontWeight: 600,
                           }}
                         >
-                          <Lock size={11} aria-hidden="true" /> Travado após validação
+                          <Lock size={11} aria-hidden="true" /> Travado após resgate
                         </span>
                       )}
                     </label>
@@ -1914,26 +1931,26 @@ export default function MembersPage({ onBack }) {
                       className="members-form-input"
                       value={editEmailInput}
                       onChange={(e) => {
-                        if (!(editModalMember.is_validated || editModalMember.email_locked)) {
+                        if (!(editModalMember.is_validated || editModalMember.email_locked || editModalMember.has_redeemed_invitation)) {
                           setEditEmailInput(e.target.value);
                           if (editError) setEditError(null);
                         }
                       }}
                       maxLength={254}
-                      placeholder="membro@exemplo.com"
-                      disabled={editingMember || Boolean(editModalMember.is_validated || editModalMember.email_locked)}
-                      readOnly={Boolean(editModalMember.is_validated || editModalMember.email_locked)}
+                      placeholder="Deixe em branco para manter sem alteração"
+                      disabled={editingMember || Boolean(editModalMember.is_validated || editModalMember.email_locked || editModalMember.has_redeemed_invitation)}
+                      readOnly={Boolean(editModalMember.is_validated || editModalMember.email_locked || editModalMember.has_redeemed_invitation)}
                     />
-                    {(editModalMember.is_validated || editModalMember.email_locked) ? (
+                    {(editModalMember.is_validated || editModalMember.email_locked || editModalMember.has_redeemed_invitation) ? (
                       <div
                         id="notice-edit-email-locked"
-                        style={{ fontSize: '0.76rem', color: '#92400e', marginTop: '6px', lineHeight: 1.4 }}
+                        style={{ fontSize: '0.76rem', color: '#92400e', marginTop: '6px', lineHeight: 1.45 }}
                       >
-                        Este membro já confirmou o convite e concluiu o onboarding. O e-mail não pode mais ser alterado; para revogar o vínculo, utilize a exclusão lógica (inativação).
+                        O convite deste membro já foi resgatado (ou já há conta vinculada). O e-mail não pode mais ser alterado; a alternativa é inativar o membro e cadastrá-lo novamente com outro e-mail. <strong>Atenção:</strong> inativar e recadastrar não herda o histórico (funções, escalas e participações). Se o membro for líder de liturgia de um evento aberto, remova-o do evento antes de inativar.
                       </div>
                     ) : (
-                      <div style={{ fontSize: '0.75rem', color: 'var(--text-muted)', marginTop: '4px', lineHeight: 1.4 }}>
-                        O e-mail só pode ser alterado enquanto o membro não tiver confirmado o convite e concluído o onboarding.
+                      <div id="notice-edit-email-unlocked" style={{ fontSize: '0.75rem', color: 'var(--text-muted)', marginTop: '4px', lineHeight: 1.4 }}>
+                        Editável somente enquanto o convite não tiver sido resgatado (altera apenas o convite e o cadastro da igreja, sem modificar contas de login). Deixe em branco para manter o e-mail atual sem alteração.
                       </div>
                     )}
                   </div>
