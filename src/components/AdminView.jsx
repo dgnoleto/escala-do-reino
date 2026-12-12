@@ -570,8 +570,17 @@ export default function AdminView({ onBack, initialTab = 'event_types' } = {}) {
       return;
     }
 
+    for (const act of templateActivities) {
+      const dur = Number(act.plannedDurationMinutes);
+      if (!Number.isInteger(dur) || dur < 1 || dur > 720) {
+        setTemplateError(`A duração da etapa "${act.title}" deve ser um número inteiro entre 1 e 720 minutos.`);
+        return;
+      }
+    }
+
     const orderedActivities = templateActivities.map((act, idx) => ({
       ...act,
+      plannedDurationMinutes: Number(act.plannedDurationMinutes),
       displayOrder: idx + 1
     }));
 
@@ -652,6 +661,12 @@ export default function AdminView({ onBack, initialTab = 'event_types' } = {}) {
     setTemplateParallelServices(tpl.parallelServices && tpl.parallelServices.length > 0 ? [...tpl.parallelServices] : []);
     setTemplateError('');
     setTemplateSuccess('');
+    if (typeof document !== 'undefined' && typeof document.getElementById === 'function') {
+      const inputEl = document.getElementById('template-name-input');
+      if (inputEl && typeof inputEl.focus === 'function') {
+        inputEl.focus();
+      }
+    }
   };
 
   const handleCancelEditTemplate = () => {
@@ -722,6 +737,35 @@ export default function AdminView({ onBack, initialTab = 'event_types' } = {}) {
 
   const handleRemoveActivityFromTemplate = (idx) => {
     setTemplateActivities(prev => prev.filter((_, i) => i !== idx).map((a, i) => ({ ...a, displayOrder: i + 1 })));
+  };
+
+  const handleTemplateActivityDurationChange = (idx, val) => {
+    setTemplateError('');
+    setTemplateActivities(prev =>
+      prev.map((a, i) => {
+        if (i !== idx) return a;
+        if (val === '') return { ...a, plannedDurationMinutes: '' };
+        const parsed = parseInt(val, 10);
+        return { ...a, plannedDurationMinutes: Number.isNaN(parsed) ? '' : parsed };
+      })
+    );
+  };
+
+  const hasActiveCultoEventType = eventTypes.some(
+    t => t.active !== false && String(t.name || '').trim().toLowerCase() === 'culto'
+  );
+
+  const handleFillDefaultCultoType = () => {
+    setNewTypeName('Culto');
+    setNewTypeDesc('Culto principal da igreja (duração padrão de 2 horas / 120 min)');
+    setTypeError('');
+  };
+
+  const handleGoToCreateCultoType = () => {
+    if (!hasActiveCultoEventType) {
+      handleFillDefaultCultoType();
+    }
+    setActiveAdminTab('event_types');
   };
 
   // Reordenação de Atividades no Modelo (Issue #27)
@@ -1555,14 +1599,35 @@ export default function AdminView({ onBack, initialTab = 'event_types' } = {}) {
                 />
               </div>
 
-              <button
-                type="submit"
-                id="btn-add-event-type"
-                className="btn btn-primary"
-                disabled={isTypeControlsDisabled || !newTypeName.trim()}
-              >
-                <Plus size={15} /> Cadastrar Tipo de Evento
-              </button>
+              <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap', alignItems: 'center' }}>
+                <button
+                  type="submit"
+                  id="btn-add-event-type"
+                  className="btn btn-primary"
+                  disabled={isTypeControlsDisabled || !newTypeName.trim()}
+                >
+                  <Plus size={15} /> Cadastrar Tipo de Evento
+                </button>
+                {!hasActiveCultoEventType && (
+                  <button
+                    type="button"
+                    id="btn-preset-event-type-culto"
+                    className="btn btn-secondary"
+                    onClick={handleFillDefaultCultoType}
+                    disabled={isTypeControlsDisabled}
+                  >
+                    Preencher padrão MVP: Culto (2h)
+                  </button>
+                )}
+                <button
+                  type="button"
+                  id="btn-next-from-event-types-to-activities"
+                  className="btn btn-secondary"
+                  onClick={() => setActiveAdminTab('activities')}
+                >
+                  Ir para Atividades &amp; Durações →
+                </button>
+              </div>
             </form>
           </div>
 
@@ -1854,14 +1919,24 @@ export default function AdminView({ onBack, initialTab = 'event_types' } = {}) {
                 />
               </div>
 
-              <button
-                type="submit"
-                id="btn-add-activity"
-                className="btn btn-primary"
-                disabled={isActivityControlsDisabled || !newActName.trim() || !newActDuration}
-              >
-                <Plus size={15} /> Cadastrar Atividade Padrão
-              </button>
+              <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap', alignItems: 'center' }}>
+                <button
+                  type="submit"
+                  id="btn-add-activity"
+                  className="btn btn-primary"
+                  disabled={isActivityControlsDisabled || !newActName.trim() || !newActDuration}
+                >
+                  <Plus size={15} /> Cadastrar Atividade Padrão
+                </button>
+                <button
+                  type="button"
+                  id="btn-next-from-activities-to-templates"
+                  className="btn btn-secondary"
+                  onClick={() => setActiveAdminTab('templates')}
+                >
+                  Ir para Modelos de Culto →
+                </button>
+              </div>
             </form>
           </div>
 
@@ -2092,6 +2167,23 @@ export default function AdminView({ onBack, initialTab = 'event_types' } = {}) {
               Conforme o <strong>PRD §5 e CA03</strong>, o modelo organiza as etapas sem escalar ou reservar pessoas automaticamente.
             </p>
 
+            {editingTemplateId && (
+              <div
+                id="template-editing-banner"
+                style={{
+                  padding: '10px 12px',
+                  background: 'rgba(37, 99, 235, 0.08)',
+                  border: '1px solid rgba(37, 99, 235, 0.25)',
+                  borderRadius: 'var(--radius-sm)',
+                  marginBottom: '12px',
+                  fontSize: '12px',
+                  color: 'var(--text-primary)'
+                }}
+              >
+                <strong>Modo de edição ativo:</strong> alterações neste modelo preservam integralmente eventos já planejados (CA04).
+              </div>
+            )}
+
             {templateSuccess && (
               <div className="success-banner">
                 <CheckCircle2 size={16} /> {templateSuccess}
@@ -2213,6 +2305,35 @@ export default function AdminView({ onBack, initialTab = 'event_types' } = {}) {
                     <option key={t.id} value={t.id}>{t.name}</option>
                   ))}
                 </select>
+                {eventTypes.filter(t => t.active !== false).length === 0 && (
+                  <div
+                    id="empty-event-types-cta"
+                    style={{
+                      marginTop: '8px',
+                      padding: '8px 10px',
+                      background: 'var(--bg-inset)',
+                      border: '1px dashed var(--border-subtle)',
+                      borderRadius: 'var(--radius-sm)',
+                      display: 'flex',
+                      alignItems: 'center',
+                      justifyContent: 'space-between',
+                      gap: '8px',
+                      flexWrap: 'wrap',
+                      fontSize: '12px',
+                      color: 'var(--text-secondary)'
+                    }}
+                  >
+                    <span>Nenhum tipo de evento cadastrado ainda (MVP: tipo &quot;Culto&quot;, duração padrão de 2h).</span>
+                    <button
+                      type="button"
+                      id="btn-go-create-event-type"
+                      className="btn btn-sm btn-secondary"
+                      onClick={handleGoToCreateCultoType}
+                    >
+                      Cadastrar tipo &quot;Culto&quot; (2h)
+                    </button>
+                  </div>
+                )}
               </div>
 
               <div className="form-group">
@@ -2276,6 +2397,36 @@ export default function AdminView({ onBack, initialTab = 'event_types' } = {}) {
                     <Plus size={14} /> Adicionar Etapa
                   </button>
                 </div>
+
+                {standardActivities.filter(a => a.active !== false).length === 0 && (
+                  <div
+                    id="empty-standard-activities-cta"
+                    style={{
+                      marginBottom: '12px',
+                      padding: '8px 10px',
+                      background: 'var(--bg-surface)',
+                      border: '1px dashed var(--border-subtle)',
+                      borderRadius: 'var(--radius-sm)',
+                      display: 'flex',
+                      alignItems: 'center',
+                      justifyContent: 'space-between',
+                      gap: '8px',
+                      flexWrap: 'wrap',
+                      fontSize: '12px',
+                      color: 'var(--text-secondary)'
+                    }}
+                  >
+                    <span>Nenhuma atividade padrão cadastrada para alimentar o seletor de etapas.</span>
+                    <button
+                      type="button"
+                      id="btn-go-create-standard-activity"
+                      className="btn btn-sm btn-secondary"
+                      onClick={() => setActiveAdminTab('activities')}
+                    >
+                      Cadastrar Atividades Padrão
+                    </button>
+                  </div>
+                )}
 
                 {templateActivities.length === 0 ? (
                   <p style={{ fontSize: '12px', color: 'var(--text-muted)', fontStyle: 'italic', margin: 0 }}>
@@ -2352,8 +2503,29 @@ export default function AdminView({ onBack, initialTab = 'event_types' } = {}) {
                           <span className="badge badge-primary" style={{ fontSize: '10px', padding: '2px 6px' }}>{act.category || 'Liturgia'}</span>
                         </div>
 
-                        <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-                          <span style={{ color: 'var(--text-secondary)', fontWeight: 600 }}>{act.plannedDurationMinutes} min</span>
+                        <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
+                          <input
+                            type="number"
+                            id={`template-activity-duration-${idx}`}
+                            aria-label={`Duração em minutos de ${act.title}`}
+                            min={1}
+                            max={720}
+                            value={act.plannedDurationMinutes}
+                            onChange={(e) => handleTemplateActivityDurationChange(idx, e.target.value)}
+                            disabled={isControlsDisabled}
+                            style={{
+                              width: '62px',
+                              padding: '3px 6px',
+                              fontSize: '12px',
+                              fontWeight: 600,
+                              textAlign: 'right',
+                              border: '1px solid var(--border-subtle)',
+                              borderRadius: '4px',
+                              background: 'var(--bg-card)',
+                              color: 'var(--text-primary)'
+                            }}
+                          />
+                          <span style={{ color: 'var(--text-secondary)', fontSize: '11px', fontWeight: 600 }}>min</span>
                           <button
                             type="button"
                             id={`btn-remove-template-act-${idx}`}
@@ -2695,9 +2867,11 @@ export default function AdminView({ onBack, initialTab = 'event_types' } = {}) {
                             className="btn btn-secondary btn-sm"
                             onClick={() => handleStartEditTemplate(tpl)}
                             title="Editar modelo"
+                            aria-label={`Editar modelo ${tpl.name}`}
                             disabled={isControlsDisabled}
+                            style={{ display: 'inline-flex', alignItems: 'center', gap: '4px' }}
                           >
-                            <Edit2 size={12} />
+                            <Edit2 size={12} /> Editar
                           </button>
                           <button
                             type="button"

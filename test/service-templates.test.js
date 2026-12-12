@@ -740,4 +740,88 @@ describe('Issue #27: Preparar modelos reutilizáveis de culto', () => {
       assert.match(directRpcRes.error, /desativado/i);
     });
   });
+
+  describe('Issue #138: Modelo de culto — cadastro inicial, duração editável e edição visível', () => {
+    test('5.1 Exibe atalhos claros para cadastrar tipo "Culto" (2h) e atividades padrão quando vazios', async () => {
+      const mockEmptyClient = {
+        rpc: async () => ({ data: [], error: null })
+      };
+
+      let renderer;
+      await act(async () => {
+        renderer = TestRenderer.create(
+          React.createElement(
+            AppProvider,
+            {
+              initialUserId: 'marcos',
+              churchId: '00000000-0000-4000-8000-000000000138',
+              supabaseClient: mockEmptyClient
+            },
+            React.createElement(AdminView, { initialTab: 'templates' })
+          )
+        );
+      });
+
+      const root = renderer.root;
+      const goTypeBtn = root.findByProps({ id: 'btn-go-create-event-type' });
+      const goActBtn = root.findByProps({ id: 'btn-go-create-standard-activity' });
+      assert.ok(goTypeBtn, 'Deve exibir atalho para cadastrar tipo Culto quando não há tipos');
+      assert.ok(goActBtn, 'Deve exibir atalho para cadastrar atividades padrão quando não há atividades');
+
+      // Clicar no atalho de tipo deve abrir aba event_types com "Culto" pré-preenchido
+      act(() => {
+        goTypeBtn.props.onClick();
+      });
+      const typeNameInput = root.findByProps({ id: 'new-event-type-name-input' });
+      const typeDescInput = root.findByProps({ id: 'new-event-type-desc-input' });
+      assert.equal(typeNameInput.props.value, 'Culto');
+      assert.match(typeDescInput.props.value, /2 horas/i);
+
+      // Voltar para templates e clicar no atalho de atividades padrão deve abrir aba activities
+      act(() => {
+        root.findByProps({ id: 'tab-admin-templates' }).props.onClick();
+      });
+      act(() => {
+        root.findByProps({ id: 'btn-go-create-standard-activity' }).props.onClick();
+      });
+      assert.ok(root.findByProps({ id: 'panel-admin-activities' }), 'Atalho deve levar à aba de Atividades & Durações');
+    });
+
+    test('5.2 Permite alterar duração de etapas no formulário do modelo e exibe texto "Editar" em modelos salvos (CA04)', () => {
+      const renderer = renderWithProvider(React.createElement(AdminView, { initialTab: 'templates' }));
+      const root = renderer.root;
+
+      // Duração editável na primeira etapa do formulário
+      const durationInput0 = root.findByProps({ id: 'template-activity-duration-0' });
+      assert.equal(durationInput0.props.value, 5);
+
+      act(() => {
+        durationInput0.props.onChange({ target: { value: '15' } });
+      });
+      assert.equal(root.findByProps({ id: 'template-activity-duration-0' }).props.value, 15);
+
+      // Validação de duração inválida (0 min) bloqueia salvamento com mensagem clara
+      act(() => {
+        root.findByProps({ id: 'template-name-input' }).props.onChange({ target: { value: 'Culto Teste 138' } });
+        root.findByProps({ id: 'template-activity-duration-0' }).props.onChange({ target: { value: '0' } });
+      });
+      act(() => {
+        const form = root.findByType('form');
+        form.props.onSubmit({ preventDefault: () => {} });
+      });
+      const errorText = JSON.stringify(renderer.toJSON());
+      assert.match(errorText, /entre 1 e 720 minutos/i);
+
+      // Botão de edição do modelo salvo exibe texto explícito "Editar" e ativa banner CA04
+      const editBtn = root.findByProps({ id: 'btn-edit-template-0' });
+      const hasEditarLabel = editBtn.children.some(c => typeof c === 'string' && c.includes('Editar'));
+      assert.equal(hasEditarLabel, true, 'Botão de edição deve exibir texto explícito "Editar"');
+
+      act(() => {
+        editBtn.props.onClick();
+      });
+      const editingBanner = root.findByProps({ id: 'template-editing-banner' });
+      assert.ok(editingBanner, 'Modo edição deve exibir aviso claro de preservação de eventos planejados (CA04)');
+    });
+  });
 });
