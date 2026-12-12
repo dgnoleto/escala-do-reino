@@ -328,6 +328,8 @@ describe('Issue #147 — Editar dados de membro somente para administrador (pós
     const concA = fs.readFileSync(path.resolve('docs/sql/concurrency/031_concurrency_session_a.sql'), 'utf8');
     const concB = fs.readFileSync(path.resolve('docs/sql/concurrency/031_concurrency_session_b.sql'), 'utf8');
     const rbWriter = fs.readFileSync(path.resolve('docs/sql/concurrency/031_rollback_concurrency_writer.sql'), 'utf8');
+    const admSuspend = fs.readFileSync(path.resolve('docs/sql/concurrency/031_rollback_admission_suspend.sql'), 'utf8');
+    const admReopen = fs.readFileSync(path.resolve('docs/sql/concurrency/031_rollback_admission_reopen.sql'), 'utf8');
 
     // Achado #1 (2ª rodada): ZERO UPDATE auth.users + predicado unificado 5 condições em listagem e mutação
     assert.equal(/update\s+auth\.users/i.test(sql), false, 'SQL 031 não pode alterar auth.users');
@@ -353,10 +355,19 @@ describe('Issue #147 — Editar dados de membro somente para administrador (pós
     assert.match(mutSection, /returning m\.updated_at into v_now/i);
     assert.match(mutSection, /v_now <= v_target_member\.updated_at/i);
 
-    // Achado #3 (3ª/4ª rodada): rollback sob READ COMMITTED + barreira de admissão (REVOKE EXECUTE) + ordem audit_entries -> command_receipts
+    // Achado #3 (4ª/5ª rodada): barreira de admissão com assinaturas canônicas (decide_access_request 4 args, restore_church_member), to_regprocedure e READ COMMITTED
+    assert.match(admSuspend, /decide_access_request\(uuid,uuid,uuid,text\)/);
+    assert.match(admSuspend, /restore_church_member\(uuid,uuid,uuid,text\)/);
+    assert.equal(/reactivate_church_member/i.test(admSuspend), false);
+    assert.equal(/reactivate_church_member/i.test(concGuide), false);
+    assert.equal(/decide_access_request\([^)]*text,\s*text\)/i.test(concGuide), false);
+    assert.match(admSuspend, /to_regprocedure\(v_sig\)/);
+    assert.match(admSuspend, /revoke all on table/i);
+    assert.match(admReopen, /to_regprocedure\(v_sig\)/);
     assert.match(rollbackSql, /begin isolation level read committed;/i);
     assert.match(rollbackSql, /transaction_isolation'\) <> 'read committed'/i);
     assert.match(rollbackSql, /BARREIRA DE ADMISSÃO/i);
+    assert.match(rollbackSql, /to_regprocedure\(v_sig\) is null/i);
     assert.match(rollbackSql, /revoke execute on function public\.update_church_member_admin/i);
     const lockPos = rollbackSql.search(/lock table app_private\.members in access exclusive mode/i);
     const auditLockPos = rollbackSql.search(/lock table app_private\.audit_entries in share row exclusive mode/i);
@@ -368,7 +379,7 @@ describe('Issue #147 — Editar dados de membro somente para administrador (pós
     assert.match(rollbackSql, /create or replace function public\.list_church_members_admin/i);
     assert.match(rollbackSql, /revoke all on function public\.list_church_members_admin\([^)]+\) from public, anon, service_role/i);
 
-    // Achado #4 (3ª/4ª rodada): fixtures canônicas + 2 admins + ensaio de múltiplas chamadas no mesmo comando com P0019
+    // Achado #4 (4ª/5ª rodada): fixtures canônicas + 2 admins + ensaio mesmo comando + pg_stat_clear_snapshot()
     assert.match(rehearsalSql, /insert into app_private\.churches \(id, name, timezone, default_duration_policy, status\)/i);
     assert.match(concA, /insert into app_private\.churches \(id, name, timezone, default_duration_policy, status\)/i);
     assert.match(rbWriter, /insert into app_private\.churches \(id, name, timezone, default_duration_policy, status\)/i);
@@ -379,7 +390,9 @@ describe('Issue #147 — Editar dados de membro somente para administrador (pós
     assert.match(rehearsalSql, /Replay após revogação/i);
     assert.match(rehearsalSql, /divergente/i);
 
-    // Achado #5 (3ª/4ª rodada): concorrência + rollback concorrente preparados (Parte D pendente)
+    // Achado #5 (5ª rodada): concorrência + rollback concorrente com pg_stat_clear_snapshot()
+    assert.match(concA, /perform pg_stat_clear_snapshot\(\);/);
+    assert.match(rbWriter, /perform pg_stat_clear_snapshot\(\);/);
     assert.match(concA, /escala_conc_031_session_b/);
     assert.match(concA, /p_church_id =>/);
     assert.match(concA, /p_expected_updated_at =>/);
@@ -394,10 +407,9 @@ describe('Issue #147 — Editar dados de membro somente para administrador (pós
     assert.match(concGuide, /Cenário R3a/i);
     assert.match(concGuide, /Cenário R3b/i);
     assert.match(concGuide, /40P01/);
-    assert.match(concGuide, /PENDENTE DE AUTORIZAÇÃO EXPRESSA/i);
     assert.match(concGuide, /PostgREST/i);
 
-    // Achado #6 (3ª/4ª rodada): verify cobre 35/35 constraints (incl. redemption_time/revocation_time), trigger monotônico e allowlist estrita postgres
+    // Achado #6 (4ª/5ª rodada): verify cobre 35/35 constraints, trigger BEFORE UPDATE FOR EACH ROW ligado a tgfoid canônico e allowlist estrita postgres
     assert.match(verifySql, /raise exception 'VERIFY 031 FALHOU/i);
     assert.match(verifySql, /DELIMITAÇÃO EXPLÍCITA DE ESCOPO/i);
     assert.match(verifySql, /pg_get_constraintdef/i);
@@ -405,6 +417,8 @@ describe('Issue #147 — Editar dados de membro somente para administrador (pós
     assert.match(verifySql, /access_invitations_revocation_time/);
     assert.match(verifySql, /church_access_revocation_time/);
     assert.match(verifySql, /members_touch_updated_at/);
+    assert.match(verifySql, /v_actual_tgtype <> 19/);
+    assert.match(verifySql, /v_actual_tgfoid <> v_expected_tgfoid/);
     assert.match(verifySql, /a\.grantee::regrole::text <> 'postgres'/i);
     assert.match(verifySql, /v_overload_count <> 1/i);
     assert.match(verifySql, /aclexplode\(v_proacl\)/i);

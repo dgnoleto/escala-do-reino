@@ -98,6 +98,7 @@ begin
   raise notice 'RB_WRITER_READY pid=% hold_sec=%', v_my_pid, v_hold_sec;
 
   loop
+    perform pg_stat_clear_snapshot();
     select a.pid
       into v_rb_pid
     from pg_stat_activity as a

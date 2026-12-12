@@ -1,31 +1,52 @@
 -- ============================================================================
 -- 031_rollback_update_church_member_admin.sql
 -- Reversão transacional segura da migração 031 (Issue #147).
--- Revisão corretiva 4 — pós-3ª rodada do Codex (12/12/2026)
+-- Revisão corretiva 5 — pós-4ª rodada do Codex (12/12/2026)
 --
 -- PROCEDIMENTO OPERACIONAL DE BARREIRA DE ADMISSÃO E QUIESCÊNCIA (OBRIGATÓRIO):
 --   Consultar `pg_stat_activity` isoladamente NÃO fecha a janela contra novos
 --   escritores; ela funciona apenas como verificação adicional de drenagem.
---   Em ambiente compartilhado, executar estritamente nesta ordem (detalhes em
---   docs/sql/concurrency/031_concurrency_rehearsal_guide.md):
---     Passo 1 (Suspender admissão): em transação preparatória curta, revogar
---       EXECUTE de `authenticated` nas RPCs escritoras de membros/convites
---       (`update_church_member_admin`, `issue_church_invitation`,
---       `redeem_invitation_confirm_name`, `redeem_invitation_propose_name`,
---       `decide_access_request`, `deactivate_church_member`,
---       `reactivate_church_member`), impedindo a entrada de novos escritores.
+--   Em ambiente compartilhado, executar estritamente nesta ordem (scripts
+--   dedicados em docs/sql/concurrency/031_rollback_admission_suspend.sql e
+--   031_rollback_admission_reopen.sql; detalhes no guia):
+--     Passo 1 (Suspender admissão — escopo completo):
+--       (a) Conferir TODAS as assinaturas com `to_regprocedure` e abortar com
+--           erro claro se alguma não existir no catálogo, ANTES de qualquer REVOKE;
+--       (b) Revogar EXECUTE de `authenticated` nas RPCs escritoras canônicas:
+--           `update_church_member_admin(uuid,uuid,uuid,text,text,text)`,
+--           `create_church_member(uuid,uuid,text)`,
+--           `create_my_church(uuid,text,text,text,text,text,text)`,
+--           `deactivate_church_member(uuid,uuid,uuid,text)`,
+--           `restore_church_member(uuid,uuid,uuid,text)` (assinatura SQL 016),
+--           `issue_church_invitation(uuid,uuid,uuid,text)`,
+--           `redeem_invitation_confirm_name(uuid,text,text)`,
+--           `redeem_invitation_propose_name(uuid,text,text)`,
+--           `decide_access_request(uuid,uuid,uuid,text)` (4 args, SQL 028),
+--           `manage_church_admin(uuid,uuid,text,uuid)`;
+--       (c) Revogar acessos diretos de `authenticated` nas tabelas envolvidas
+--           (`app_private.members`, `app_private.access_invitations`,
+--            `app_private.church_access`, `app_private.audit_entries`,
+--            `app_private.command_receipts`);
+--       (d) Pausar jobs/caminhos externos de escrita (no baseline atual não há
+--           `pg_cron`/`pgmq`; pausar quaisquer Edge Functions/scripts de
+--           manutenção que escrevam em `app_private.*`).
+--       (e) Verificar em OUTRA sessão a ACL efetiva (`has_function_privilege` /
+--           `has_table_privilege` = false) e a recusa de chamadas durante a
+--           suspensão.
 --     Passo 2 (Drenar escritores já admitidos): aguardar conclusão das
 --       transações já em voo, usando `pg_stat_activity` apenas como
 --       verificação adicional de drenagem.
 --     Passo 3 (Executar este rollback): transação única sob `READ COMMITTED`
---       com `lock_timeout = '5s'`; reforça o `REVOKE EXECUTE` em
---       `update_church_member_admin`, adquire os locks na ordem canônica,
---       reconsulta `pg_stat_activity` apenas como diagnóstico adicional,
---       valida ausência de dados dependentes (`P0001`), restaura
---       `list_church_members_admin` (018) e dropa objetos da 031.
---     Passo 4 (Reabrir admissão no COMMIT): a suspensão vigora até o COMMIT
---       do rollback; só após o COMMIT (ou decisão de manter 031 após P0001)
---       restaurar `GRANT EXECUTE` das RPCs canônicas que permanecem ativas.
+--       com `lock_timeout = '5s'`; valida `to_regprocedure` antes do REVOKE
+--       interno, reforça REVOKE nas RPCs e tabelas envolvidas, adquire os locks
+--       internos na ordem canônica (`members` -> `access_invitations` ->
+--       `audit_entries` -> `command_receipts`), reconsulta `pg_stat_activity`
+--       apenas como diagnóstico adicional, bloqueia com `P0001` se houver dados
+--       dependentes, restaura `list_church_members_admin` (018) e dropa objetos
+--       da 031 mantendo a suspensão até o COMMIT.
+--     Passo 4 (Reabrir admissão após COMMIT): executar
+--       `031_rollback_admission_reopen.sql` e verificar em outra sessão que as
+--       chamadas canônicas voltam a funcionar.
 --
 -- ISOLAMENTO EXPLÍCITO (`BEGIN ISOLATION LEVEL READ COMMITTED`):
 --   Fixado explicitamente porque sob REPEATABLE READ/SERIALIZABLE o snapshot
@@ -54,14 +75,25 @@ set local statement_timeout = '30s';
 
 -- Reforço da barreira de admissão dentro da própria transação (mantida até o COMMIT)
 do $$
+declare
+  v_sig text := 'public.update_church_member_admin(uuid,uuid,uuid,text,text,text)';
 begin
   if current_setting('transaction_isolation') <> 'read committed' then
     raise exception 'ROLLBACK 031 exige isolamento READ COMMITTED para enxergar commits concorrentes após espera.' using errcode = '42501';
   end if;
 
-  if to_regprocedure('public.update_church_member_admin(uuid,uuid,uuid,text,text,text)') is not null then
-    revoke execute on function public.update_church_member_admin(uuid, uuid, uuid, text, text, text) from authenticated;
+  if to_regprocedure(v_sig) is null then
+    raise exception 'ROLLBACK 031 ABORTADO: assinatura canônica esperada ausente no catálogo: %', v_sig using errcode = 'P0001';
   end if;
+
+  revoke execute on function public.update_church_member_admin(uuid, uuid, uuid, text, text, text) from authenticated;
+  revoke all on table
+    app_private.members,
+    app_private.access_invitations,
+    app_private.church_access,
+    app_private.audit_entries,
+    app_private.command_receipts
+  from authenticated;
 end;
 $$;
 

@@ -47,6 +47,10 @@ declare
   v_actual_def text;
   v_actual_count integer;
   v_expected_count integer;
+  v_expected_tgfoid oid;
+  v_actual_tgtype smallint;
+  v_actual_tgfoid oid;
+  v_actual_tgdef text;
   v_trigger_fn_def text;
   v_fn_name text;
   v_fn_sig text;
@@ -190,19 +194,41 @@ begin
     end if;
   end loop;
 
-  -- 4. Trigger monotônico members_touch_updated_at (evita regressão para statement_timestamp())
-  if not exists (
-    select 1
-    from pg_trigger tg
-    where tg.tgrelid = 'app_private.members'::regclass
-      and tg.tgname = 'members_touch_updated_at'
-      and tg.tgenabled = 'O'
-      and not tg.tgisinternal
-  ) then
+  -- 4. Trigger monotônico members_touch_updated_at:
+  --    Confere BEFORE UPDATE FOR EACH ROW (tgtype = 19), tgenabled = 'O',
+  --    ligação exata de tgfoid à função canônica app_private.touch_member_updated_at() (SQL 013),
+  --    definição exata de pg_get_triggerdef e corpo monotônico com clock_timestamp().
+  v_expected_tgfoid := to_regprocedure('app_private.touch_member_updated_at()');
+  if v_expected_tgfoid is null then
+    raise exception 'VERIFY 031 FALHOU: função canônica app_private.touch_member_updated_at() ausente no catálogo.';
+  end if;
+
+  select tg.tgtype, tg.tgfoid, pg_get_triggerdef(tg.oid)
+  into v_actual_tgtype, v_actual_tgfoid, v_actual_tgdef
+  from pg_trigger tg
+  where tg.tgrelid = 'app_private.members'::regclass
+    and tg.tgname = 'members_touch_updated_at'
+    and tg.tgenabled = 'O'
+    and not tg.tgisinternal;
+
+  if not found then
     raise exception 'VERIFY 031 FALHOU: trigger members_touch_updated_at ausente ou desabilitado em app_private.members.';
   end if;
 
-  select pg_get_functiondef('app_private.touch_member_updated_at()'::regprocedure) into v_trigger_fn_def;
+  if v_actual_tgtype <> 19 then
+    raise exception 'VERIFY 031 FALHOU: trigger members_touch_updated_at não é BEFORE UPDATE FOR EACH ROW (tgtype esperado=19, obtido=%).', v_actual_tgtype;
+  end if;
+
+  if v_actual_tgfoid <> v_expected_tgfoid then
+    raise exception 'VERIFY 031 FALHOU: trigger members_touch_updated_at ligado a função divergente (tgfoid esperado=% [%], obtido=% [%]).',
+      v_expected_tgfoid, v_expected_tgfoid::regprocedure, v_actual_tgfoid, v_actual_tgfoid::regprocedure;
+  end if;
+
+  if v_actual_tgdef <> 'CREATE TRIGGER members_touch_updated_at BEFORE UPDATE ON app_private.members FOR EACH ROW EXECUTE FUNCTION app_private.touch_member_updated_at()' then
+    raise exception 'VERIFY 031 FALHOU: definição divergente do trigger members_touch_updated_at: %', v_actual_tgdef;
+  end if;
+
+  select pg_get_functiondef(v_expected_tgfoid) into v_trigger_fn_def;
   if v_trigger_fn_def !~* 'greatest\(clock_timestamp\(\),\s*old\.updated_at\s*\+\s*interval\s*''1 microsecond''\)' then
     raise exception 'VERIFY 031 FALHOU: app_private.touch_member_updated_at() não aplica avanço monotônico estrito com clock_timestamp().';
   end if;

@@ -2,10 +2,16 @@
 
 Este roteiro define a montagem da **base descartável a partir do baseline canônico**, as provas concorrentes em **duas sessões independentes**, o **procedimento operacional de barreira de admissão e isolamento `READ COMMITTED` do rollback** e a matriz de **testes HTTP/PostgREST** exigida antes do merge do PR #155.
 
-> **STATUS DE EXECUÇÃO (transparência obrigatória — Parte D):**
-> - **EXECUTADO EM ENSAIO REVERSÍVEL (`BEGIN ... ROLLBACK`) NO LABORATÓRIO LOCAL:** preflight pré-031 e pós-031, instalação `031`, `031_verify`, `031_rehearsal` (incluindo múltiplas chamadas no mesmo comando SQL com `P0019`), rollback R1 (vazio) e rollback R2 (bloqueio imediato `P0001` com dados).
-> - **PENDENTE DE AUTORIZAÇÃO EXPRESSA DO RESPONSÁVEL PARA CRIAR BASE DESCARTÁVEL (NÃO EXECUTADO COM `COMMIT`):** provas físicas de duas sessões independentes (`031_concurrency_session_a/b.sql`) e provas concorrentes de rollback R3a (espera → `P0001`), R3b (timeout `55P03`) e observação de `40P01` (`031_rollback_concurrency_writer.sql`). Nenhum desses resultados concorrentes é declarado como demonstrado até a execução autorizada.
-> - **PENDENTE DE REVISÃO DO CODEX E APLICAÇÃO AUTORIZADA NO BANCO DE TESTE:** testes HTTP/PostgREST em `yshmtmjqwwsjrclhaqaf`.
+> **STATUS DE EXECUÇÃO (transparência obrigatória — 12/12/2026):**
+> - **EXECUTADO E COMPROVADO NO LABORATÓRIO LOCAL (PostgreSQL 17, base descartável `escala_conc_086d`, descartada ao final):**
+>   - Preflight pré-031 (`PRE_031_SEM_CONTACT_EMAIL`) e pós-031 (`POS_031_COM_CONTACT_EMAIL`), instalação `031`, `031_verify` (35/35 constraints + `tgfoid`/`tgtype=19` do trigger monotônico + allowlist estrita), `031_rehearsal` (incluindo múltiplas chamadas no mesmo `DO` com `P0019`), rollback R1 (vazio) e R2 (`P0001`).
+>   - Barreira de admissão (`031_rollback_admission_suspend.sql` / `reopen.sql`): 10/10 assinaturas conferidas via `to_regprocedure`; em outra sessão, ACL `authenticated = false` em 10 RPCs e 5 tabelas com recusa `42501` (`permission denied`), voltando a admitir após reabertura.
+>   - **Parte D — Sessões A e B com `COMMIT`:** `pid=19527` bloqueou `pid=19541` (`WAIT_OBSERVED`, `lock_type=advisory`, `ExclusiveLock`); `PASS_SESSION_A` + `PASS_SESSION_B_P0019` (`P0019`) preservando `'Alvo Editado Sessao A'`.
+>   - **Parte D — Rollback R3a (`hold=2s`):** `pid=19659` bloqueou `pid=19673` (`AccessExclusiveLock` em `app_private.members`), commitou e Sessão B retornou **`P0001`** (`contact_email=1, receipts=1, audit=1`). **`40P01`: não ocorreu.**
+>   - **Parte D — Rollback R3b (`hold=7s`):** `pid=19721` bloqueou `pid=19735` (`AccessExclusiveLock` em `app_private.members`); Sessão B retornou **`55P03`** (`lock timeout`), dados preservados após commit de A. **`40P01`: não ocorreu.**
+> - **AINDA PENDENTE (NÃO EXECUTADO):**
+>   - Prova física concorrente específica de edição × emissão/reemissão/resgate em 2 sessões;
+>   - Testes HTTP/PostgREST no banco de teste (`yshmtmjqwwsjrclhaqaf`), pendentes de aprovação do Codex e aplicação autorizada da migração 031.
 > - **Nenhuma migração foi aplicada** no banco de teste (`yshmtmjqwwsjrclhaqaf`) ou no piloto (`jvpctgqudvjealzileib`).
 
 ---
@@ -60,19 +66,22 @@ A ordem física global de locks em `031_update_church_member_admin.sql` segue a 
 
 Executar estritamente nesta ordem em ambiente compartilhado:
 
-1. **Passo 1 — Suspender a entrada de escritores (transação preparatória curta):**
-   ```sql
-   begin;
-   revoke execute on function public.update_church_member_admin(uuid, uuid, uuid, text, text, text) from authenticated;
-   revoke execute on function public.issue_church_invitation(uuid, uuid, uuid, text) from authenticated;
-   revoke execute on function public.redeem_invitation_confirm_name(uuid, text, text) from authenticated;
-   revoke execute on function public.redeem_invitation_propose_name(uuid, text, text) from authenticated;
-   revoke execute on function public.decide_access_request(uuid, uuid, uuid, text, text) from authenticated;
-   revoke execute on function public.deactivate_church_member(uuid, uuid, uuid, text) from authenticated;
-   revoke execute on function public.reactivate_church_member(uuid, uuid, uuid, text) from authenticated;
-   commit;
-   ```
-   A partir desse `COMMIT`, nenhuma nova chamada `authenticated` entra nas RPCs escritoras de membros/convites.
+1. **Passo 1 — Suspender a entrada de escritores (escopo completo, via [`031_rollback_admission_suspend.sql`](031_rollback_admission_suspend.sql)):**
+   - **Conferência obrigatória pré-REVOKE:** valida todas as 10 assinaturas canônicas com `to_regprocedure()` e aborta com erro claro se alguma não existir no catálogo (sem executar `REVOKE` parcial).
+   - **RPCs suspensas (`REVOKE EXECUTE ... FROM authenticated`):**
+     - `public.update_church_member_admin(uuid,uuid,uuid,text,text,text)`
+     - `public.create_church_member(uuid,uuid,text)`
+     - `public.create_my_church(uuid,text,text,text,text,text,text)`
+     - `public.deactivate_church_member(uuid,uuid,uuid,text)`
+     - `public.restore_church_member(uuid,uuid,uuid,text)` *(assinatura canônica SQL 016)*
+     - `public.issue_church_invitation(uuid,uuid,uuid,text)`
+     - `public.redeem_invitation_confirm_name(uuid,text,text)`
+     - `public.redeem_invitation_propose_name(uuid,text,text)`
+     - `public.decide_access_request(uuid,uuid,uuid,text)` *(4 parâmetros, assinatura canônica SQL 028)*
+     - `public.manage_church_admin(uuid,uuid,text,uuid)`
+   - **Acessos diretos às tabelas envolvidos (`REVOKE ALL ON TABLE ... FROM authenticated`):** `app_private.members`, `app_private.access_invitations`, `app_private.church_access`, `app_private.audit_entries` e `app_private.command_receipts`.
+   - **Jobs e caminhos de escrita externos:** no baseline atual `pg_cron` e `pgmq` não estão instalados; qualquer job externo, script de manutenção ou Edge Function que escreva em `app_private.*` deve ser pausado antes do Passo 2.
+   - **Verificação obrigatória em OUTRA sessão após o `COMMIT` preparatório:** confirmar `has_function_privilege('authenticated', sig::regprocedure, 'EXECUTE') = false` nas 10 RPCs, `has_table_privilege('authenticated', tbl, 'INSERT,UPDATE,DELETE') = false` nas 5 tabelas, e testar uma chamada real como `authenticated` confirmando recusa `42501` (`permission denied`).
 
 2. **Passo 2 — Drenar os escritores já admitidos (verificação adicional via `pg_stat_activity`):**
    ```sql
@@ -86,11 +95,11 @@ Executar estritamente nesta ordem em ambiente compartilhado:
 
 3. **Passo 3 — Executar o rollback sob `READ COMMITTED` (`031_rollback_update_church_member_admin.sql`):**
    - Fixa explicitamente `BEGIN ISOLATION LEVEL READ COMMITTED` (impede snapshot congelado antes da espera de lock, que esconderia um commit concorrente no cenário R3a).
-   - Reforça o `REVOKE EXECUTE` dentro da própria transação, trava `members` → `access_invitations` → `audit_entries` → `command_receipts` (`lock_timeout = '5s'`), executa `pg_stat_activity` apenas como diagnóstico adicional, bloqueia com `P0001` se houver dados dependentes, restaura `list_church_members_admin` (018) e dropa os objetos da 031 mantendo a suspensão até o `COMMIT`.
+   - Valida `to_regprocedure` antes do `REVOKE` interno, reforça o `REVOKE` na RPC e nas 5 tabelas envolvidas, mantém os locks internos (`members` → `access_invitations` → `audit_entries` → `command_receipts`, `lock_timeout = '5s'`) protegendo a contagem e a remoção, executa `pg_stat_activity` apenas como diagnóstico adicional, bloqueia com `P0001` se houver dados dependentes, restaura `list_church_members_admin` (018) e dropa os objetos da 031 mantendo a suspensão até o `COMMIT`.
 
-4. **Passo 4 — Reabrir admissão das RPCs canônicas somente após o `COMMIT`:**
-   - Após o `COMMIT` bem-sucedido do rollback, restaurar `GRANT EXECUTE ... TO authenticated` nas RPCs canônicas anteriores (excluindo `update_church_member_admin`, já removida).
-   - Se o rollback falhar com `P0001` e a decisão for manter a 031, restaurar `GRANT EXECUTE ... TO authenticated` incluindo `update_church_member_admin`.
+4. **Passo 4 — Reabrir admissão das RPCs canônicas após o `COMMIT` (via [`031_rollback_admission_reopen.sql`](031_rollback_admission_reopen.sql)):**
+   - Reabre `GRANT EXECUTE ... TO authenticated` nas 9 RPCs canônicas do baseline (e em `update_church_member_admin` somente se o rollback tiver sido bloqueado por `P0001` e a 031 mantida). Acessos diretos às tabelas `app_private.*` permanecem revogados.
+   - **Verificação obrigatória em OUTRA sessão após a reabertura:** confirmar `has_function_privilege('authenticated', sig::regprocedure, 'EXECUTE') = true` e que uma chamada autorizada volta a ser admitida (não falha com `permission denied for function`).
 
 ### 4.2 Cenários de ensaio do rollback (Parte D — R3a/R3b/40P01 PENDENTES de autorização de base descartável)
 
