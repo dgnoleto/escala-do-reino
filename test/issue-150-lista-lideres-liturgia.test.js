@@ -1,0 +1,393 @@
+import { describe, test } from 'node:test';
+import assert from 'node:assert/strict';
+import { build } from 'esbuild';
+import React from 'react';
+import TestRenderer, { act } from 'react-test-renderer';
+import { pathToFileURL } from 'node:url';
+import path from 'node:path';
+import fs from 'node:fs';
+import {
+  extractChurchLiturgyLeadersFromRpc,
+  validateChurchLiturgyLeaderReceipt,
+  filterSelectableLiturgyLeaders,
+  getEligibleMembersForLiturgyLeaderList,
+  addChurchLiturgyLeaderRemote,
+  removeChurchLiturgyLeaderRemote,
+} from '../src/utils/liturgyLeaderService.js';
+
+const CHURCH_ID = '00000000-0000-4000-8000-000000000150';
+const EVENT_ID = '00000000-0000-4000-8000-000000000151';
+
+const cacheDir = path.resolve('node_modules/.cache');
+fs.mkdirSync(cacheDir, { recursive: true });
+const bundlePath = path.join(cacheDir, `issue-150-liturgy-leaders-${Date.now()}.bundle.mjs`);
+
+await build({
+  stdin: {
+    contents: `
+      export { AppProvider, useApp } from './src/context/AppContext.jsx';
+      export { default as AdminView } from './src/components/AdminView.jsx';
+      export { default as PlanningView } from './src/components/PlanningView.jsx';
+    `,
+    resolveDir: process.cwd(),
+    loader: 'jsx',
+  },
+  bundle: true,
+  format: 'esm',
+  platform: 'node',
+  outfile: bundlePath,
+  external: ['react', 'react-dom', 'lucide-react', '@supabase/supabase-js'],
+  jsx: 'automatic',
+});
+
+const { AppProvider, useApp, AdminView, PlanningView } = await import(pathToFileURL(bundlePath).href);
+
+function makeCanonicalReceipt(action, params, entryId = 'cll-entry-1') {
+  return {
+    data: [{
+      command_id: params.p_command_id,
+      action,
+      church_id: params.p_church_id,
+      result_entity_id: entryId,
+      result_payload: {
+        liturgy_leader_entry_id: entryId,
+        member_id: params.p_member_id,
+        status: action === 'add_church_liturgy_leader' ? 'active' : 'inactive',
+      },
+      created_at: '2026-12-12T20:00:00Z',
+    }],
+    error: null,
+  };
+}
+
+function makeCreateEventReceipt(params, eventId = 'evt-lit-1') {
+  return {
+    data: [{
+      command_id: params.p_command_id,
+      action: 'create_church_event_edition',
+      church_id: params.p_church_id,
+      result_entity_id: eventId,
+      result_payload: { event_id: eventId },
+      created_at: '2026-12-12T20:10:00Z',
+    }],
+    error: null,
+  };
+}
+
+describe('Issue #150 — Lista simples de líderes de liturgia da igreja e filtro de seletores', () => {
+  test('Serviço pure helpers: filtra estritamente pela lista da igreja e não exige liderança de equipe (CA2, CA4)', () => {
+    const members = [
+      { id: 'm-admin', name: 'Admin', roles: ['admin'], active: true },
+      { id: 'm-dom', name: 'Líder Domingo', roles: ['membro'], active: true },
+      { id: 'm-qua', name: 'Líder Quarta', roles: ['membro'], active: true },
+      { id: 'm-sab1', name: 'Líder Sábado 1', roles: ['membro'], active: true },
+      { id: 'm-sab2', name: 'Líder Sábado 2', roles: ['membro'], active: true },
+      { id: 'm-sab3', name: 'Líder Sábado 3', roles: ['membro'], active: true },
+      { id: 'm-comum', name: 'Membro Fora', roles: ['membro'], active: true },
+      { id: 'm-inativo', name: 'Membro Inativo', roles: ['membro'], active: false },
+    ];
+    const leaders = [
+      { memberId: 'm-dom', name: 'Líder Domingo' },
+      { memberId: 'm-qua', name: 'Líder Quarta' },
+      { memberId: 'm-sab1', name: 'Líder Sábado 1' },
+      { memberId: 'm-sab2', name: 'Líder Sábado 2' },
+      { memberId: 'm-sab3', name: 'Líder Sábado 3' },
+    ];
+
+    const selectable = filterSelectableLiturgyLeaders(leaders, members);
+    assert.equal(selectable.length, 5);
+    assert.deepEqual(selectable.map(s => s.id), ['m-dom', 'm-qua', 'm-sab1', 'm-sab2', 'm-sab3']);
+
+    // Lista vazia nunca faz fallback para todos os membros
+    assert.deepEqual(filterSelectableLiturgyLeaders([], members), []);
+
+    // Membros elegíveis para adição incluem membros comuns ativos (não exige líder de equipe) e excluem inativos e já listados
+    const eligible = getEligibleMembersForLiturgyLeaderList(members, leaders);
+    assert.deepEqual(eligible.map(m => m.id), ['m-admin', 'm-comum']);
+  });
+
+  test('Validação de recibo e classificação de erro 42501 para líder da lista não-admin (CA3)', async () => {
+    const mockForbiddenClient = {
+      rpc: async () => ({
+        data: null,
+        error: { code: '42501', message: 'Apenas administradores ativos podem adicionar líderes de liturgia.' },
+      }),
+    };
+
+    const addRes = await addChurchLiturgyLeaderRemote(mockForbiddenClient, CHURCH_ID, 'm-1', 'cmd-1');
+    assert.equal(addRes.success, false);
+    assert.equal(addRes.uncertain, false);
+    assert.equal(addRes.code, '42501');
+    assert.match(addRes.error, /administradores/i);
+
+    const remRes = await removeChurchLiturgyLeaderRemote(mockForbiddenClient, CHURCH_ID, 'm-1', 'cmd-2');
+    assert.equal(remRes.success, false);
+    assert.equal(remRes.uncertain, false);
+    assert.equal(remRes.code, '42501');
+
+    assert.equal(validateChurchLiturgyLeaderReceipt([], 'cmd-1', CHURCH_ID, 'add_church_liturgy_leader'), null);
+    assert.equal(extractChurchLiturgyLeadersFromRpc(null), null);
+  });
+
+  test('AdminView (CA1, CA2, CA4, CA7): gerencia 5 líderes na lista simples e filtra seletor de designação por evento', async () => {
+    const rpcCalls = [];
+    const leadersState = [
+      { member_id: 'm-dom', display_name: 'Líder Domingo', created_at: '2026-12-12T10:00:00Z', updated_at: '2026-12-12T10:00:00Z' },
+      { member_id: 'm-qua', display_name: 'Líder Quarta', created_at: '2026-12-12T10:00:00Z', updated_at: '2026-12-12T10:00:00Z' },
+      { member_id: 'm-sab1', display_name: 'Líder Sábado 1', created_at: '2026-12-12T10:00:00Z', updated_at: '2026-12-12T10:00:00Z' },
+      { member_id: 'm-sab2', display_name: 'Líder Sábado 2', created_at: '2026-12-12T10:00:00Z', updated_at: '2026-12-12T10:00:00Z' },
+    ];
+
+    const allMembers = [
+      { member_id: 'marcos', display_name: 'Marcos Admin', status: 'active' },
+      { member_id: 'm-dom', display_name: 'Líder Domingo', status: 'active' },
+      { member_id: 'm-qua', display_name: 'Líder Quarta', status: 'active' },
+      { member_id: 'm-sab1', display_name: 'Líder Sábado 1', status: 'active' },
+      { member_id: 'm-sab2', display_name: 'Líder Sábado 2', status: 'active' },
+      { member_id: 'm-sab3', display_name: 'Líder Sábado 3', status: 'active' },
+      { member_id: 'm-comum', display_name: 'Membro Fora da Lista', status: 'active' },
+    ];
+
+    const mockClient = {
+      rpc: async (fn, params) => {
+        rpcCalls.push({ fn, params });
+        if (fn === 'list_church_members') return { data: allMembers, error: null };
+        if (fn === 'list_church_liturgy_leaders') return { data: [...leadersState], error: null };
+        if (fn === 'list_church_events') {
+          return {
+            data: [{
+              events: [{
+                id: EVENT_ID,
+                church_id: CHURCH_ID,
+                title: 'Culto de Domingo',
+                event_type: 'Culto',
+                timezone: 'America/Sao_Paulo',
+                status: 'scheduled',
+                liturgy_leader_member_id: 'm-dom',
+                liturgy_leader_name: 'Líder Domingo',
+                version: 1,
+                planned_start_at: '2026-12-20T22:00:00Z',
+                planned_end_at: '2026-12-21T00:00:00Z',
+              }],
+              total_count: 1,
+            }],
+            error: null,
+          };
+        }
+        if (fn === 'add_church_liturgy_leader') {
+          const found = allMembers.find(m => m.member_id === params.p_member_id);
+          leadersState.push({
+            member_id: params.p_member_id,
+            display_name: found?.display_name || 'Membro',
+            created_at: '2026-12-12T20:00:00Z',
+            updated_at: '2026-12-12T20:00:00Z',
+          });
+          return makeCanonicalReceipt('add_church_liturgy_leader', params, 'cll-5');
+        }
+        if (fn === 'remove_church_liturgy_leader') {
+          const idx = leadersState.findIndex(l => l.member_id === params.p_member_id);
+          if (idx >= 0) leadersState.splice(idx, 1);
+          return makeCanonicalReceipt('remove_church_liturgy_leader', params, 'cll-5');
+        }
+        return { data: [], error: null };
+      },
+    };
+
+    let renderer;
+    await act(async () => {
+      renderer = TestRenderer.create(
+        React.createElement(AppProvider, {
+          initialUserId: 'marcos',
+          churchId: CHURCH_ID,
+          supabaseClient: mockClient,
+          allowMemoryFallback: false,
+          authContextOverride: {
+            churchAccess: {
+              church_id: CHURCH_ID,
+              church_name: 'Teste A',
+              member_id: 'marcos',
+              display_name: 'Marcos Admin',
+              is_admin: true,
+              timezone: 'America/Sao_Paulo',
+            },
+          },
+        }, React.createElement(AdminView, { initialTab: 'liturgy' }))
+      );
+    });
+
+    // Adiciona o 5º líder (m-sab3, membro comum — não precisa ser líder de equipe)
+    const addSelect = renderer.root.findByProps({ id: 'select-add-church-liturgy-leader' });
+    await act(async () => {
+      addSelect.props.onChange({ target: { value: 'm-sab3' } });
+    });
+    const addForm = renderer.root.find(n => n.type === 'form' && n.props?.className === 'designation-form-row');
+    await act(async () => {
+      await addForm.props.onSubmit({ preventDefault: () => {} });
+    });
+
+    assert.ok(rpcCalls.some(c => c.fn === 'add_church_liturgy_leader' && c.params.p_member_id === 'm-sab3'));
+
+    // Verifica que o seletor de designação por evento lista APENAS os 5 líderes da lista (nunca m-comum)
+    const eventLeaderSelect = renderer.root.findByProps({ id: 'select-admin-liturgy-leader' });
+    const optionValues = eventLeaderSelect.findAllByType('option').map(o => o.props.value).filter(Boolean);
+    assert.equal(optionValues.length, 5);
+    assert.equal(optionValues.includes('m-comum'), false, 'Membro fora da lista não pode aparecer no seletor');
+    assert.equal(optionValues.includes('m-sab3'), true);
+
+    // Remove o 5º líder
+    const removeBtn = renderer.root.findByProps({ id: 'btn-remove-liturgy-leader-m-sab3' });
+    await act(async () => {
+      await removeBtn.props.onClick();
+    });
+    assert.ok(rpcCalls.some(c => c.fn === 'remove_church_liturgy_leader' && c.params.p_member_id === 'm-sab3'));
+    const optionValuesAfter = renderer.root.findByProps({ id: 'select-admin-liturgy-leader' })
+      .findAllByType('option').map(o => o.props.value).filter(Boolean);
+    assert.equal(optionValuesAfter.length, 4);
+    assert.equal(optionValuesAfter.includes('m-sab3'), false);
+  });
+
+  test('PlanningView (CA4, CA5): membro da lista cria evento; líder de equipe fora da lista NÃO vê botão nem cria; seletor filtra pela lista', async () => {
+    const liturgyList = [
+      { member_id: 'carlos', display_name: 'Carlos Oliveira', created_at: '2026-12-12T10:00:00Z', updated_at: '2026-12-12T10:00:00Z' },
+      { member_id: 'm-lit-2', display_name: 'Líder Liturgia 2', created_at: '2026-12-12T10:00:00Z', updated_at: '2026-12-12T10:00:00Z' },
+    ];
+
+    function makeClient(rpcCalls) {
+      return {
+        rpc: async (fn, params) => {
+          rpcCalls.push({ fn, params });
+          if (fn === 'list_church_liturgy_leaders') return { data: liturgyList, error: null };
+          if (fn === 'list_event_types') return { data: [{ id: 't1', name: 'Culto', active: true }], error: null };
+          if (fn === 'list_church_teams') return { data: [{ teams: [{ id: 'team-1', name: 'Louvor', leader_member_id: 'mariana' }] }], error: null };
+          if (fn === 'list_church_events') return { data: [{ events: [], total_count: 0 }], error: null };
+          if (fn === 'create_church_event_edition') return makeCreateEventReceipt(params, 'evt-created-by-lit');
+          return { data: [], error: null };
+        },
+      };
+    }
+
+    // 1. Líder de equipe FORA da lista ('mariana'): NÃO vê botão Nova Edição de Culto e contexto recusa criação
+    const teamLeaderCalls = [];
+    let teamLeaderApp = null;
+    function TeamLeaderHarness() {
+      teamLeaderApp = useApp();
+      return React.createElement(PlanningView);
+    }
+    let teamLeaderTree;
+    await act(async () => {
+      teamLeaderTree = TestRenderer.create(
+        React.createElement(AppProvider, {
+          initialUserId: 'mariana',
+          churchId: CHURCH_ID,
+          supabaseClient: makeClient(teamLeaderCalls),
+          allowMemoryFallback: false,
+        }, React.createElement(TeamLeaderHarness))
+      );
+    });
+    assert.equal(teamLeaderTree.root.findAll(n => n.type === 'button' && n.props?.id === 'btn-open-create-event-modal').length, 0);
+    let teamLeaderCreateRes;
+    await act(async () => {
+      teamLeaderCreateRes = await teamLeaderApp.createEventEdition({
+        title: 'Culto Indevido',
+        type: 'Culto',
+        plannedStartAt: '2026-12-20T19:00',
+        plannedEndAt: '2026-12-20T21:00',
+        liturgyLeaderId: null,
+      });
+    });
+    assert.equal(teamLeaderCreateRes.success, false);
+    assert.match(teamLeaderCreateRes.error, /líderes de liturgia/i);
+    assert.equal(teamLeaderCalls.filter(c => c.fn === 'create_church_event_edition').length, 0);
+
+    // 2. Membro NA lista ('carlos', NÃO admin e NÃO líder de equipe): vê botão, seletor mostra só os 2 líderes da lista, e cria evento!
+    const litLeaderCalls = [];
+    let litLeaderApp = null;
+    function LitLeaderHarness() {
+      litLeaderApp = useApp();
+      return React.createElement(PlanningView);
+    }
+    let litLeaderTree;
+    await act(async () => {
+      litLeaderTree = TestRenderer.create(
+        React.createElement(AppProvider, {
+          initialUserId: 'carlos',
+          churchId: CHURCH_ID,
+          supabaseClient: makeClient(litLeaderCalls),
+          allowMemoryFallback: false,
+        }, React.createElement(LitLeaderHarness))
+      );
+    });
+
+    assert.equal(litLeaderApp.isAdmin, false);
+    assert.equal(litLeaderApp.isChurchLiturgyLeader, true);
+
+    const openBtn = litLeaderTree.root.findByProps({ id: 'btn-open-create-event-modal' });
+    assert.ok(openBtn);
+    await act(async () => {
+      openBtn.props.onClick();
+    });
+
+    const modalSelect = litLeaderTree.root.findByProps({ id: 'event-liturgy-leader' });
+    assert.equal(modalSelect.props.disabled, false);
+    const modalOptions = modalSelect.findAllByType('option').map(o => o.props.value).filter(Boolean);
+    assert.deepEqual(modalOptions, ['carlos', 'm-lit-2']);
+
+    let createRes;
+    await act(async () => {
+      createRes = await litLeaderApp.createEventEdition({
+        title: 'Culto Criado por Líder de Liturgia',
+        type: 'Culto',
+        plannedStartAt: '2026-12-20T19:00',
+        plannedEndAt: '2026-12-20T21:00',
+        liturgyLeaderId: 'carlos',
+      });
+    });
+    assert.equal(createRes.success, true);
+    const createCall = litLeaderCalls.find(c => c.fn === 'create_church_event_edition');
+    assert.ok(createCall);
+    assert.equal(createCall.params.p_liturgy_leader_member_id, 'carlos');
+
+    // Líder da lista (não admin) tentando adicionar/remover na lista via contexto é recusado
+    let addDenied;
+    await act(async () => {
+      addDenied = await litLeaderApp.addChurchLiturgyLeader('mariana');
+    });
+    assert.equal(addDenied.success, false);
+    assert.equal(litLeaderCalls.filter(c => c.fn === 'add_church_liturgy_leader').length, 0);
+
+    let removeDenied;
+    await act(async () => {
+      removeDenied = await litLeaderApp.removeChurchLiturgyLeader('carlos');
+    });
+    assert.equal(removeDenied.success, false);
+    assert.equal(litLeaderCalls.filter(c => c.fn === 'remove_church_liturgy_leader').length, 0);
+  });
+
+  test('Contrato SQL 030 (#150): verifica RLS, FORCE RLS, SECURITY DEFINER, search_path, grants e auditoria', () => {
+    const sqlPath = path.resolve('docs/sql/030_church_liturgy_leaders.sql');
+    const sql = fs.readFileSync(sqlPath, 'utf8');
+
+    assert.match(sql, /create table if not exists app_private\.church_liturgy_leaders/i);
+    assert.match(sql, /alter table app_private\.church_liturgy_leaders enable row level security/i);
+    assert.match(sql, /alter table app_private\.church_liturgy_leaders force row level security/i);
+    assert.match(sql, /revoke all on table app_private\.church_liturgy_leaders from public, anon, authenticated/i);
+
+    for (const fn of [
+      'list_church_liturgy_leaders',
+      'add_church_liturgy_leader',
+      'remove_church_liturgy_leader',
+      'create_church_event_edition',
+      'create_church_event',
+      'assign_event_liturgy_leader',
+    ]) {
+      assert.match(sql, new RegExp(`create or replace function public\\.${fn}`, 'i'), `Função ${fn} ausente`);
+      assert.match(sql, new RegExp(`revoke all on function public\\.${fn}\\([^)]+\\) from public, anon, service_role`, 'i'), `Revoke ausente em ${fn}`);
+      assert.match(sql, new RegExp(`grant execute on function public\\.${fn}\\([^)]+\\) to authenticated`, 'i'), `Grant ausente em ${fn}`);
+    }
+
+    assert.match(sql, /set search_path = ''/i);
+    assert.match(sql, /insert into app_private\.audit_entries/i);
+    assert.match(sql, /'add_church_liturgy_leader'/);
+    assert.match(sql, /'remove_church_liturgy_leader'/);
+  });
+});

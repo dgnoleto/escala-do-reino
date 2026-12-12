@@ -14,6 +14,11 @@ import {
   INITIAL_AUDIT_LOGS
 } from '../data/initialData';
 import {
+  fetchChurchLiturgyLeadersRemote,
+  addChurchLiturgyLeaderRemote,
+  removeChurchLiturgyLeaderRemote,
+} from '../utils/liturgyLeaderService';
+import {
   toReasonObject,
   validateCancellationReason,
   canDeleteCancellationReason,
@@ -221,12 +226,22 @@ export function AppProvider({
   );
   const [accessInvites, setAccessInvites] = useState(() => (isRealEnvironment ? [] : INITIAL_ACCESS_INVITES));
   const [auditLogs, setAuditLogs] = useState(() => (isRealEnvironment ? [] : INITIAL_AUDIT_LOGS));
+  // Lista simples de líderes de liturgia da igreja (Issue #150)
+  const [churchLiturgyLeaders, setChurchLiturgyLeaders] = useState(() => (
+    isRealEnvironment || (effectiveClient && effectiveChurchId)
+      ? []
+      : INITIAL_MEMBERS
+          .filter(m => m.roles?.includes('liturgia') || m.roles?.includes('admin'))
+          .map(m => ({ memberId: m.id, name: m.name, createdAt: null, updatedAt: null }))
+  ));
 
-  // Estados de Sincronização Remota com Supabase (Issues #25 a #30)
+  // Estados de Sincronização Remota com Supabase (Issues #25 a #30, #150)
   const [remoteLoading, setRemoteLoading] = useState(false);
   const [remoteError, setRemoteError] = useState(null);
   const [teamsLoadStatus, setTeamsLoadStatus] = useState(() => (effectiveClient && effectiveChurchId ? 'loading' : 'loaded'));
   const [membersLoadStatus, setMembersLoadStatus] = useState(() => (effectiveClient && effectiveChurchId ? 'loading' : 'loaded'));
+  const [churchLiturgyLeadersLoadStatus, setChurchLiturgyLeadersLoadStatus] = useState(() => (effectiveClient && effectiveChurchId ? 'loading' : 'loaded'));
+  const pendingLiturgyListCommandsRef = useRef(new Map());
 
   // Isolamento Multi-Tenant: Limpa estado e cancela requisições em voo na troca de igreja
   useEffect(() => {
@@ -236,13 +251,16 @@ export function AppProvider({
       setPendingCreateCommand(null);
       pendingEventItemCommandsRef.current.clear();
       pendingReorderCommandsRef.current.clear();
+      pendingLiturgyListCommandsRef.current.clear();
       setTeamsLoadStatus(effectiveClient && effectiveChurchId ? 'loading' : 'loaded');
       setMembersLoadStatus(effectiveClient && effectiveChurchId ? 'loading' : 'loaded');
+      setChurchLiturgyLeadersLoadStatus(effectiveClient && effectiveChurchId ? 'loading' : 'loaded');
       if (effectiveChurchId) {
         setCancelReasons([]);
         setEventTypes([]);
         setStandardActivities([]);
         setServiceTemplates([]);
+        setChurchLiturgyLeaders([]);
         setEvents([]);
       }
     }
@@ -255,6 +273,7 @@ export function AppProvider({
     setRemoteError(null);
     setTeamsLoadStatus('loading');
     setMembersLoadStatus('loading');
+    setChurchLiturgyLeadersLoadStatus('loading');
     try {
       const [reasonsRes, typesRes, actsRes, templatesRes] = await Promise.all([
         fetchCancellationReasonsRemote(effectiveClient, effectiveChurchId, true),
@@ -440,6 +459,23 @@ export function AppProvider({
         }
       }
 
+      // Consulta da lista simples de líderes de liturgia da igreja (Issue #150)
+      try {
+        const liturgyLeadersRes = await fetchChurchLiturgyLeadersRemote(effectiveClient, effectiveChurchId);
+        if (loadRequestSeqRef.current === currentSeq) {
+          if (liturgyLeadersRes.success) {
+            setChurchLiturgyLeaders(liturgyLeadersRes.data);
+            setChurchLiturgyLeadersLoadStatus('loaded');
+          } else {
+            setChurchLiturgyLeadersLoadStatus('failed');
+          }
+        }
+      } catch {
+        if (loadRequestSeqRef.current === currentSeq) {
+          setChurchLiturgyLeadersLoadStatus('failed');
+        }
+      }
+
       try {
         const { data: eventsData, error: eventsErr } = await effectiveClient.rpc('list_church_events', {
           p_church_id: effectiveChurchId,
@@ -483,6 +519,7 @@ export function AppProvider({
         setRemoteError(err.message || 'Falha ao sincronizar dados remotos.');
         setTeamsLoadStatus(prev => (prev === 'loading' ? 'failed' : prev));
         setMembersLoadStatus(prev => (prev === 'loading' ? 'failed' : prev));
+        setChurchLiturgyLeadersLoadStatus(prev => (prev === 'loading' ? 'failed' : prev));
       }
     } finally {
       if (loadRequestSeqRef.current === currentSeq) {
@@ -613,6 +650,9 @@ export function AppProvider({
     : (currentUser?.roles?.includes("admin") ?? false);
 
   const isLiturgyLeader = event ? event.liturgyLeaderId === currentUser.id : false;
+  const isChurchLiturgyLeader = Boolean(
+    currentUser?.id && churchLiturgyLeaders.some(l => l.memberId === currentUser.id)
+  );
   const isTeamLeader = currentUser.roles.includes("lider_equipe") || teams.some(t => t.leaderId === currentUser.id);
 
   // Função para adicionar registro no Histórico de 1 Ano (PRD 10.5)
@@ -2776,7 +2816,91 @@ export function AppProvider({
     return { success: true };
   };
 
-  // Criação de Nova Edição de Culto (Issue #28)
+  // Gestão da lista simples de líderes de liturgia da igreja (Issue #150 — exclusivo admin)
+  const addChurchLiturgyLeader = async (memberId) => {
+    if (!isAdmin) {
+      return { success: false, error: 'Permissão insuficiente. Apenas administradores ativos podem adicionar líderes de liturgia.' };
+    }
+    if (!memberId) {
+      return { success: false, error: 'Selecione um membro para adicionar à lista de líderes de liturgia.' };
+    }
+    const authCheck = ensureAuthorizedContext();
+    if (!authCheck.allowed) return { success: false, error: authCheck.error };
+
+    if (!authCheck.inMemory) {
+      const cmdKey = `add-liturgy-leader:${effectiveChurchId}:${memberId}`;
+      const cmdId = pendingLiturgyListCommandsRef.current.get(cmdKey) || generateCommandUuid();
+      const res = await addChurchLiturgyLeaderRemote(effectiveClient, effectiveChurchId, memberId, cmdId);
+      if (res.uncertain) {
+        pendingLiturgyListCommandsRef.current.set(cmdKey, cmdId);
+        return { success: false, uncertain: true, error: res.error };
+      }
+      pendingLiturgyListCommandsRef.current.delete(cmdKey);
+      if (!res.success) {
+        return { success: false, uncertain: false, code: res.code, error: res.error };
+      }
+      await reloadRemoteData();
+      return { success: true, receipt: res.receipt };
+    }
+
+    const memberObj = members.find(m => m.id === memberId);
+    if (!memberObj) {
+      return { success: false, error: 'Membro não encontrado nesta igreja.' };
+    }
+    if (churchLiturgyLeaders.some(l => l.memberId === memberId)) {
+      return { success: false, error: 'Membro já está ativo na lista de líderes de liturgia desta igreja.' };
+    }
+    const nowIso = new Date().toISOString();
+    setChurchLiturgyLeaders(prev => [
+      ...prev,
+      { memberId: memberObj.id, name: memberObj.name, createdAt: nowIso, updatedAt: nowIso },
+    ]);
+    addAuditLog(
+      'Adição à Lista de Líderes de Liturgia',
+      `${currentUser?.name || 'Administrador'} adicionou ${memberObj.name} à lista de líderes de liturgia da igreja.`
+    );
+    return { success: true };
+  };
+
+  const removeChurchLiturgyLeader = async (memberId) => {
+    if (!isAdmin) {
+      return { success: false, error: 'Permissão insuficiente. Apenas administradores ativos podem remover líderes de liturgia.' };
+    }
+    if (!memberId) {
+      return { success: false, error: 'Membro não informado para remoção da lista de líderes de liturgia.' };
+    }
+    const authCheck = ensureAuthorizedContext();
+    if (!authCheck.allowed) return { success: false, error: authCheck.error };
+
+    if (!authCheck.inMemory) {
+      const cmdKey = `remove-liturgy-leader:${effectiveChurchId}:${memberId}`;
+      const cmdId = pendingLiturgyListCommandsRef.current.get(cmdKey) || generateCommandUuid();
+      const res = await removeChurchLiturgyLeaderRemote(effectiveClient, effectiveChurchId, memberId, cmdId);
+      if (res.uncertain) {
+        pendingLiturgyListCommandsRef.current.set(cmdKey, cmdId);
+        return { success: false, uncertain: true, error: res.error };
+      }
+      pendingLiturgyListCommandsRef.current.delete(cmdKey);
+      if (!res.success) {
+        return { success: false, uncertain: false, code: res.code, error: res.error };
+      }
+      await reloadRemoteData();
+      return { success: true, receipt: res.receipt };
+    }
+
+    const existing = churchLiturgyLeaders.find(l => l.memberId === memberId);
+    if (!existing) {
+      return { success: false, error: 'Membro não está ativo na lista de líderes de liturgia desta igreja.' };
+    }
+    setChurchLiturgyLeaders(prev => prev.filter(l => l.memberId !== memberId));
+    addAuditLog(
+      'Remoção da Lista de Líderes de Liturgia',
+      `${currentUser?.name || 'Administrador'} removeu ${existing.name} da lista de líderes de liturgia da igreja.`
+    );
+    return { success: true };
+  };
+
+  // Criação de Nova Edição de Culto (Issue #28 e Issue #150)
   const createEventEdition = (eventData) => {
     try {
       const authCheck = ensureAuthorizedContext();
@@ -2785,7 +2909,7 @@ export function AppProvider({
       const newEvent = createEventEditionObject(
         eventData,
         church,
-        currentUser,
+        { ...currentUser, isAdmin, isChurchLiturgyLeader },
         eventData.activities || [],
         eventData.parallelServices || []
       );
@@ -2794,24 +2918,24 @@ export function AppProvider({
         return (async () => {
           try {
             if (!isAdmin) {
-              if (teamsLoadStatus === 'loading' || teamsLoadStatus === 'idle') {
+              if (churchLiturgyLeadersLoadStatus === 'loading' || churchLiturgyLeadersLoadStatus === 'idle') {
                 return {
                   success: false,
                   unavailable: true,
-                  error: 'As equipes da igreja ainda estão carregando para confirmar sua liderança. Aguarde ou recarregue os dados antes de criar a edição.',
+                  error: 'A lista de líderes de liturgia ainda está carregando para confirmar sua permissão. Aguarde ou recarregue os dados antes de criar a edição.',
                 };
               }
-              if (teamsLoadStatus === 'failed') {
+              if (churchLiturgyLeadersLoadStatus === 'failed') {
                 return {
                   success: false,
                   unavailable: true,
-                  error: 'Não foi possível carregar as equipes da igreja para confirmar sua liderança. Recarregue os dados antes de tentar criar a edição.',
+                  error: 'Não foi possível carregar a lista de líderes de liturgia para confirmar sua permissão. Recarregue os dados antes de tentar criar a edição.',
                 };
               }
-              if (!isTeamLeader) {
+              if (!isChurchLiturgyLeader) {
                 return {
                   success: false,
-                  error: 'Apenas administradores ou líderes de equipe podem criar edições de culto.',
+                  error: 'Apenas administradores ou líderes de liturgia cadastrados na lista da igreja podem criar edições de culto.',
                 };
               }
             }
@@ -2850,8 +2974,10 @@ export function AppProvider({
               }
             }
 
-            // Opção B (#28): somente administrador designa dirigente (validação acima já recusa valor preenchido por não-admin).
-            const effectiveLiturgyLeaderId = isAdmin ? (eventData.liturgyLeaderId || null) : null;
+            // Issue #150: administrador ou líder de liturgia da lista pode escolher um dirigente da lista (ou deixar nulo).
+            const effectiveLiturgyLeaderId = (isAdmin || isChurchLiturgyLeader)
+              ? (eventData.liturgyLeaderId || null)
+              : null;
             const creationFingerprint = JSON.stringify([
               effectiveChurchId,
               newEvent.title,
@@ -2922,9 +3048,9 @@ export function AppProvider({
             let outcome = { saved: [], failed: null, notAttempted: [] };
             let itemsWarning = null;
 
-            if (allDrafts.length > 0 && !isAdmin) {
+            if (allDrafts.length > 0 && !isAdmin && effectiveLiturgyLeaderId !== currentUser.id) {
               outcome = { saved: [], failed: null, notAttempted: allDrafts };
-              itemsWarning = 'A edição foi criada sem dirigente de liturgia designado. Os itens iniciais não foram enviados e poderão ser gravados depois que o administrador designar o dirigente.';
+              itemsWarning = 'A edição foi criada sem o operador designado como dirigente da liturgia. Os itens iniciais não foram enviados e poderão ser gravados depois da designação do dirigente.';
             } else if (allDrafts.length > 0 && !serverEventId) {
               outcome = { saved: [], failed: null, notAttempted: allDrafts };
               itemsWarning = "O servidor não devolveu o identificador do evento criado; os itens não foram enviados. " + describeEventItemsOutcome(outcome);
@@ -3980,6 +4106,9 @@ export function AppProvider({
         isAdmin,
         isRealEnvironment,
         isLiturgyLeader,
+        isChurchLiturgyLeader,
+        churchLiturgyLeaders,
+        churchLiturgyLeadersLoadStatus,
         isTeamLeader,
         event,
         setEvent,
@@ -4067,6 +4196,8 @@ export function AppProvider({
         removeParallelServiceFromCurrentEvent,
         sendAccessInvite,
         designateLiturgyLeader,
+        addChurchLiturgyLeader,
+        removeChurchLiturgyLeader,
         addAuditLog
       }}
     >

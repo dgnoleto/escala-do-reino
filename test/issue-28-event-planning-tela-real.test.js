@@ -898,22 +898,23 @@ describe('Issue #28 — Tela Real de Planejamento (Listagem, Fuso, Recibo, Opç�
   });
 
   describe('4.4 / 4.5 / 4.6 teamsLoadStatus, lista vazia limpa events e payload sanitizado', () => {
-    test('4.4 não-admin com falha de list_church_teams recebe unavailable: true, não vê texto de não autorizado e desbloqueia após recarregar', async () => {
+    test('4.4 não-admin com falha de list_church_liturgy_leaders recebe unavailable: true, não vê texto de não autorizado e desbloqueia após recarregar (#150)', async () => {
       let appCtx = null;
       function Consumer() {
         appCtx = useApp();
         return null;
       }
 
-      let teamsFail = true;
+      let liturgyListFail = true;
       let createCalls = 0;
       const mockClient = {
         rpc: async (fn) => {
           if (fn === 'list_church_events') return { data: [{ events: [], total_count: 0 }], error: null };
           if (fn === 'list_event_types') return { data: [{ id: 't1', name: 'Culto', active: true }], error: null };
-          if (fn === 'list_church_teams') {
-            if (teamsFail) return { data: null, error: { message: 'Falha ao carregar equipes' } };
-            return { data: [{ teams: [{ id: 't-louvor', name: 'Louvor', leader_member_id: 'mariana' }] }], error: null };
+          if (fn === 'list_church_teams') return { data: [{ teams: [{ id: 't-louvor', name: 'Louvor', leader_member_id: 'mariana' }] }], error: null };
+          if (fn === 'list_church_liturgy_leaders') {
+            if (liturgyListFail) return { data: null, error: { message: 'Falha ao carregar lista de líderes de liturgia' } };
+            return { data: [{ member_id: 'carlos', display_name: 'Carlos Oliveira', created_at: '2026-12-12T10:00:00Z', updated_at: '2026-12-12T10:00:00Z' }], error: null };
           }
           if (fn === 'create_church_event_edition') {
             createCalls += 1;
@@ -926,24 +927,24 @@ describe('Issue #28 — Tela Real de Planejamento (Listagem, Fuso, Recibo, Opç�
       let tree;
       await act(async () => {
         tree = TestRenderer.create(
-          React.createElement(AppProvider, { initialUserId: 'mariana', churchId: CHURCH_ID, supabaseClient: mockClient },
+          React.createElement(AppProvider, { initialUserId: 'carlos', churchId: CHURCH_ID, supabaseClient: mockClient },
             React.createElement(Consumer),
             React.createElement(PlanningView)
           )
         );
       });
 
-      assert.equal(appCtx.teamsLoadStatus, 'failed');
-      const notice = tree.root.find(n => n.props?.id === 'notice-teams-load-status');
-      assert.match(extractNodeText(notice), /Não foi possível carregar as equipes/i);
+      assert.equal(appCtx.churchLiturgyLeadersLoadStatus, 'failed');
+      const notice = tree.root.find(n => n.props?.id === 'notice-liturgy-leaders-load-status');
+      assert.match(extractNodeText(notice), /Não foi possível carregar a lista de líderes de liturgia/i);
       const textAll = JSON.stringify(tree.toJSON());
       assert.equal(/serão habilitadas assim que a liderança/i.test(textAll), false);
-      assert.equal(tree.root.find(n => n.type === 'button' && n.props?.id === 'btn-open-create-event-modal').props.disabled, true);
+      assert.equal(tree.root.findAll(n => n.type === 'button' && n.props?.id === 'btn-open-create-event-modal').length, 0);
 
       let resFail;
       await act(async () => {
         resFail = await appCtx.createEventEdition({
-          title: 'Culto Sem Equipes',
+          title: 'Culto Sem Lista',
           type: 'Culto',
           plannedStartAt: '2026-11-01T19:00',
           plannedEndAt: '2026-11-01T20:30',
@@ -953,13 +954,13 @@ describe('Issue #28 — Tela Real de Planejamento (Listagem, Fuso, Recibo, Opç�
       assert.equal(resFail.unavailable, true);
       assert.equal(createCalls, 0);
 
-      // Recarrega equipes com sucesso
-      teamsFail = false;
+      // Recarrega lista de líderes de liturgia com sucesso
+      liturgyListFail = false;
       await act(async () => {
-        await tree.root.find(n => n.type === 'button' && n.props?.id === 'btn-reload-teams-status').props.onClick();
+        await tree.root.find(n => n.type === 'button' && n.props?.id === 'btn-reload-liturgy-leaders-status').props.onClick();
       });
-      assert.equal(appCtx.teamsLoadStatus, 'loaded');
-      assert.equal(tree.root.findAll(n => n.props?.id === 'notice-teams-load-status').length, 0);
+      assert.equal(appCtx.churchLiturgyLeadersLoadStatus, 'loaded');
+      assert.equal(tree.root.findAll(n => n.props?.id === 'notice-liturgy-leaders-load-status').length, 0);
       assert.equal(tree.root.find(n => n.type === 'button' && n.props?.id === 'btn-open-create-event-modal').props.disabled, false);
     });
 
@@ -1114,20 +1115,21 @@ describe('Issue #28 — Tela Real de Planejamento (Listagem, Fuso, Recibo, Opç�
   });
 
   describe('4.6 Opção B na tela e no contexto + 4.7 Catálogo de tipos vazio', () => {
-    function makeRemoteClient({ eventTypes = [{ id: 't1', name: 'Culto', active: true }], rpcCalls = [] } = {}) {
+    function makeRemoteClient({ eventTypes = [{ id: 't1', name: 'Culto', active: true }], rpcCalls = [], liturgyLeaders = [{ member_id: 'carlos', display_name: 'Carlos Oliveira', created_at: '2026-12-12T10:00:00Z', updated_at: '2026-12-12T10:00:00Z' }] } = {}) {
       return {
         rpc: async (fn, params) => {
           rpcCalls.push({ fn, params });
           if (fn === 'list_church_events') return { data: [{ events: [], total_count: 0 }], error: null };
           if (fn === 'list_event_types') return { data: eventTypes, error: null };
           if (fn === 'list_church_teams') return { data: [{ teams: [{ id: 't-louvor', name: 'Louvor', leader_member_id: 'mariana' }] }], error: null };
+          if (fn === 'list_church_liturgy_leaders') return { data: liturgyLeaders, error: null };
           if (fn === 'create_church_event_edition') return canonicalCreateEventReceipt(params, 'ev-opt-b');
           return { data: [], error: null };
         },
       };
     }
 
-    test('4.6 líder de equipe vê botão de criar edição, envia p_liturgy_leader_member_id nulo e não chama create_event_item; membro comum não possui criação habilitada', async () => {
+    test('4.6 membro na lista de líderes de liturgia vê botão de criar edição e cria sem dirigente sem enviar create_event_item; líder de equipe fora da lista e membro comum não criam (#150)', async () => {
       // Membro comum ('beatriz'): não possui ação habilitada de criação de edição
       let memberTree;
       await act(async () => {
@@ -1138,9 +1140,9 @@ describe('Issue #28 — Tela Real de Planejamento (Listagem, Fuso, Recibo, Opç�
         );
       });
       const memberCreateBtns = memberTree.root.findAll(n => n.type === 'button' && n.props?.id === 'btn-open-create-event-modal');
-      assert.ok(memberCreateBtns.length === 0 || memberCreateBtns.every(b => b.props.disabled === true));
+      assert.equal(memberCreateBtns.length, 0);
 
-      // Líder de equipe ('mariana'): vê botão de criação e campo dirigente travado em vazio
+      // Membro da lista de líderes de liturgia ('carlos'): vê botão de criação e seletor filtrado pela lista
       let leaderApp = null;
       const rpcCalls = [];
       function LeaderHarness() {
@@ -1151,7 +1153,7 @@ describe('Issue #28 — Tela Real de Planejamento (Listagem, Fuso, Recibo, Opç�
       let leaderTree;
       await act(async () => {
         leaderTree = TestRenderer.create(
-          React.createElement(AppProvider, { initialUserId: 'mariana', churchId: CHURCH_ID, supabaseClient: makeRemoteClient({ rpcCalls }) },
+          React.createElement(AppProvider, { initialUserId: 'carlos', churchId: CHURCH_ID, supabaseClient: makeRemoteClient({ rpcCalls }) },
             React.createElement(LeaderHarness)
           )
         );
@@ -1165,14 +1167,14 @@ describe('Issue #28 — Tela Real de Planejamento (Listagem, Fuso, Recibo, Opç�
       });
 
       const leaderSelect = leaderTree.root.find(n => n.type === 'select' && n.props?.id === 'event-liturgy-leader');
-      assert.equal(leaderSelect.props.value, '');
-      assert.equal(leaderSelect.props.disabled, true);
+      assert.equal(leaderSelect.props.value, 'carlos');
+      assert.equal(leaderSelect.props.disabled, false);
 
-      // Criação via contexto pelo líder de equipe com etapas iniciais: dirigente nulo e 0 chamadas a create_event_item
+      // Criação via contexto pelo líder da lista sem dirigente designado: 0 chamadas a create_event_item
       let res;
       await act(async () => {
         res = await leaderApp.createEventEdition({
-          title: 'Culto Criado por Líder',
+          title: 'Culto Criado por Líder da Lista',
           type: 'Culto',
           plannedStartAt: '2026-11-01T19:00',
           plannedEndAt: '2026-11-01T20:30',
@@ -1189,8 +1191,8 @@ describe('Issue #28 — Tela Real de Planejamento (Listagem, Fuso, Recibo, Opç�
       assert.match(res.warning, /dirigente/i);
     });
 
-    test('4.3 e 4.4 contexto recusa dirigente preenchido por líder de equipe, e bloqueia criação por dirigente/membro no ambiente conectado', async () => {
-      // Líder de equipe ('mariana') passando dirigente preenchido: recusado antes de qualquer RPC
+    test('4.3 e 4.4 contexto recusa líder de equipe fora da lista e membro comum no ambiente conectado (#150)', async () => {
+      // Líder de equipe fora da lista ('mariana') passando dirigente preenchido: recusado antes de qualquer RPC
       const leaderCalls = [];
       let leaderApp = null;
       function LeaderHarness() {
@@ -1219,7 +1221,7 @@ describe('Issue #28 — Tela Real de Planejamento (Listagem, Fuso, Recibo, Opç�
       assert.match(leaderErrRes.error, /Somente o administrador pode designar/i);
       assert.equal(leaderCalls.filter(c => c.fn === 'create_church_event_edition').length, 0);
 
-      // Dirigente não-admin e não-líder de equipe ('carlos'): botão desabilitado/ausente e contexto recusa sem RPC
+      // Líder de equipe fora da lista ('mariana') tentando criar mesmo sem dirigente: botão ausente e contexto recusa sem RPC
       const dirCalls = [];
       let dirApp = null;
       function DirHarness() {
@@ -1229,18 +1231,18 @@ describe('Issue #28 — Tela Real de Planejamento (Listagem, Fuso, Recibo, Opç�
       let dirTree;
       await act(async () => {
         dirTree = TestRenderer.create(
-          React.createElement(AppProvider, { initialUserId: 'carlos', churchId: CHURCH_ID, supabaseClient: makeRemoteClient({ rpcCalls: dirCalls }) },
+          React.createElement(AppProvider, { initialUserId: 'mariana', churchId: CHURCH_ID, supabaseClient: makeRemoteClient({ rpcCalls: dirCalls }) },
             React.createElement(DirHarness)
           )
         );
       });
       const dirCreateBtns = dirTree.root.findAll(n => n.type === 'button' && n.props?.id === 'btn-open-create-event-modal');
-      assert.ok(dirCreateBtns.length === 0 || dirCreateBtns.every(b => b.props.disabled === true));
+      assert.equal(dirCreateBtns.length, 0);
 
       let dirRes;
       await act(async () => {
         dirRes = await dirApp.createEventEdition({
-          title: 'Culto por Dirigente',
+          title: 'Culto por Líder de Equipe Fora da Lista',
           type: 'Culto',
           plannedStartAt: '2026-11-01T19:00',
           plannedEndAt: '2026-11-01T20:30',
@@ -1248,7 +1250,7 @@ describe('Issue #28 — Tela Real de Planejamento (Listagem, Fuso, Recibo, Opç�
         });
       });
       assert.equal(dirRes.success, false);
-      assert.match(dirRes.error, /administradores ou líderes de equipe/i);
+      assert.match(dirRes.error, /administradores ou líderes de liturgia/i);
       assert.equal(dirCalls.filter(c => c.fn === 'create_church_event_edition').length, 0);
 
       // Administrador ('marcos') continua criando normalmente
@@ -1317,7 +1319,7 @@ describe('Issue #28 — Tela Real de Planejamento (Listagem, Fuso, Recibo, Opç�
       });
     }
 
-    test('líder de equipe não-admin e não-dirigente só tem criação habilitada; os 10 controles de edição/publicação ficam desabilitados', async () => {
+    test('líder de equipe não-admin e fora da lista de líderes de liturgia não vê criação e tem todos os 10 controles de edição/publicação desabilitados (#150)', async () => {
       let leaderTree;
       await act(async () => {
         leaderTree = TestRenderer.create(
@@ -1328,8 +1330,7 @@ describe('Issue #28 — Tela Real de Planejamento (Listagem, Fuso, Recibo, Opç�
       });
 
       const root = leaderTree.root;
-      const createBtn = root.find(n => n.type === 'button' && n.props?.id === 'btn-open-create-event-modal');
-      assert.equal(createBtn.props.disabled, false);
+      assert.equal(root.findAll(n => n.type === 'button' && n.props?.id === 'btn-open-create-event-modal').length, 0);
 
       // 6 controles restaurados na rodada 4
       assert.equal(root.find(n => n.type === 'select' && n.props?.id === 'select-duration-policy').props.disabled, true);
@@ -1363,7 +1364,7 @@ describe('Issue #28 — Tela Real de Planejamento (Listagem, Fuso, Recibo, Opç�
       assert.ok(moveDownBtns.every(b => b.props.disabled === true));
     });
 
-    test('contraponto: dirigente do evento selecionado (não-admin e não-líder de equipe) tem criação desabilitada e todos os 10 controles de edição habilitados', async () => {
+    test('contraponto: dirigente do evento selecionado (fora da lista da igreja) não vê criação e tem todos os 10 controles de edição habilitados (#150)', async () => {
       let appCtx = null;
       function Consumer() {
         appCtx = useApp();
@@ -1436,7 +1437,7 @@ describe('Issue #28 — Tela Real de Planejamento (Listagem, Fuso, Recibo, Opç�
       });
 
       const root = liturgyTree.root;
-      assert.equal(root.find(n => n.type === 'button' && n.props?.id === 'btn-open-create-event-modal').props.disabled, true);
+      assert.equal(root.findAll(n => n.type === 'button' && n.props?.id === 'btn-open-create-event-modal').length, 0);
       assert.equal(root.find(n => n.type === 'select' && n.props?.id === 'select-duration-policy').props.disabled, false);
       assert.equal(root.find(n => n.type === 'button' && n.props?.id === 'btn-save-program-draft').props.disabled, false);
       assert.equal(root.find(n => n.type === 'button' && n.props?.id === 'btn-publish-program').props.disabled, false);

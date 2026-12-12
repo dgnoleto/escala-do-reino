@@ -269,14 +269,15 @@ export function validateEventEdition(eventData, church = {}, caller = {}) {
     return { valid: false, error: "Política de duração inválida. Opções: 'warn' ou 'block'." };
   }
 
-  // Designação da liderança da liturgia (CA03 de #28 e PRD §3.2 / M05, M40)
-  // Somente administrador da igreja pode designar/trocar
+  // Designação da liderança da liturgia (CA03 de #28, PRD §3.2 e Issue #150)
+  // Administrador da igreja ou membro ativo na lista de líderes de liturgia pode indicar dirigente da lista
   const isCallerAdmin = Boolean(
     caller?.roles?.includes('admin') ||
     caller?.isAdmin === true
   );
+  const isCallerChurchLiturgyLeader = Boolean(caller?.isChurchLiturgyLeader === true);
 
-  if (eventData?.liturgyLeaderId && !isCallerAdmin && caller?.id) {
+  if (eventData?.liturgyLeaderId && !isCallerAdmin && !isCallerChurchLiturgyLeader && caller?.id) {
     return {
       valid: false,
       error: 'Somente o administrador pode designar ou alterar a liderança da liturgia para este evento.'
