@@ -6,6 +6,7 @@ import TestRenderer, { act } from 'react-test-renderer';
 import { pathToFileURL } from 'node:url';
 import path from 'node:path';
 import fs from 'node:fs';
+import crypto from 'node:crypto';
 import {
   extractChurchLiturgyLeadersFromRpc,
   validateChurchLiturgyLeaderReceipt,
@@ -589,76 +590,25 @@ describe('Issue #150 — Lista simples de líderes de liturgia da igreja e filtr
     );
   });
 
-  // Guardas globais no documento inteiro de DEPLOY_PROCEDURE_030.md (achado 4)
-  // Caso reprovado (a): "## 5. Risco residual\n- Aplicar `docs/sql/026_event_program_editing.sql`."
-  test('Guarda global (a): reprova instrução de aplicar 026 em qualquer parte de DEPLOY_PROCEDURE_030.md (#150)', () => {
-    const hasForbiddenApply026 = (docText) => docText.split(/\r?\n/).some((line) => {
-      const cleaned = line.replace(/(?:não|nao)\s+(?:executar|reaplicar|aplicar)[^)\r\n]*\)?/gi, '');
-      return /\baplicar\b/i.test(cleaned) && /(?:^|[\s`\/]|o\s+|a\s+)026(?!\d)/i.test(cleaned);
-    });
-    const proc = fs.readFileSync(path.resolve('docs/sql/DEPLOY_PROCEDURE_030.md'), 'utf8');
-    assert.equal(hasForbiddenApply026(proc), false, 'DEPLOY_PROCEDURE_030.md não pode conter instrução de aplicar 026');
-    assert.equal(
-      hasForbiddenApply026('## 5. Risco residual\n- Aplicar `docs/sql/026_event_program_editing.sql`.'),
-      true,
-      'Deve reprovar inserção de "Aplicar 026" fora dos blocos protegidos'
-    );
-  });
+  // Verificação integral por SHA-256 do procedimento aprovado:
+  // Qualquer alteração em docs/sql/DEPLOY_PROCEDURE_030.md exige nova aprovação e novo registro do hash SHA-256.
+  // Caso reprovado (alteração de 1 caractere): substituir o primeiro '#' por 'X' altera o SHA-256 e quebra a verificação.
+  test('Integridade SHA-256 do arquivo inteiro DEPLOY_PROCEDURE_030.md (#150)', () => {
+    const APPROVED_SHA256 = '57abb5af5437146682916765312e9efa6e600e92f9ef062bf77cee28c4d1e542';
+    const sha256 = (text) => crypto.createHash('sha256').update(text.replace(/\r\n/g, '\n'), 'utf8').digest('hex');
 
-  // Caso reprovado (b): "### Janela B — Deploy do front-end\nSe falhar, restaurar backup."
-  test('Guarda global (b): reprova "restaurar" ou "restauração" fora da Seção 4 em DEPLOY_PROCEDURE_030.md (#150)', () => {
-    const hasRestoreOutsideSec4 = (docText) => {
-      const normalized = docText.replace(/\r\n/g, '\n');
-      const withoutSec4 = normalized.replace(/## 4\. Caminho de volta[\s\S]*?(?=## 5\. Risco residual|$)/, '');
-      const withoutResidual = withoutSec4.replace(
-        '- Perdas possíveis: escritas realizadas entre a marca de tempo do backup/PITR e a restauração.',
-        ''
-      );
-      return /\brestaurar\b|\brestaura[cç][aã]o\b/i.test(withoutResidual);
-    };
     const proc = fs.readFileSync(path.resolve('docs/sql/DEPLOY_PROCEDURE_030.md'), 'utf8');
-    assert.equal(hasRestoreOutsideSec4(proc), false, 'Não pode haver "restaurar" ou "restauração" fora da Seção 4');
     assert.equal(
-      hasRestoreOutsideSec4('### Janela B — Deploy do front-end\nSe falhar, restaurar backup.'),
-      true,
-      'Deve reprovar "restaurar" fora da Seção 4'
+      sha256(proc),
+      APPROVED_SHA256,
+      'DEPLOY_PROCEDURE_030.md diverge do hash SHA-256 aprovado; qualquer alteração exige nova aprovação e atualização do hash'
     );
-  });
 
-  // Caso reprovado (c): pré-condições de Janela A ou Janela B sem "#156"
-  test('Guarda global (c): exige "#156" em todas as pré-condições de janela de DEPLOY_PROCEDURE_030.md (#150)', () => {
-    const allPreconditionsHave156 = (docText) => {
-      const normalized = docText.replace(/\r\n/g, '\n');
-      const sec2 = normalized.slice(normalized.indexOf('## 2. Pré-condições\n'), normalized.indexOf('## 3. Sequência\n'));
-      const preA = normalized.slice(normalized.indexOf('- **Pré-condições da Janela A:**'), normalized.indexOf('- **Sequência da Janela A:**'));
-      const preB = normalized.slice(normalized.indexOf('- **Pré-condições da Janela B:**'), normalized.indexOf('- **Sequência da Janela B:**'));
-      return [sec2, preA, preB].every((block) => block.length > 0 && block.includes('#156'));
-    };
-    const proc = fs.readFileSync(path.resolve('docs/sql/DEPLOY_PROCEDURE_030.md'), 'utf8');
-    assert.equal(allPreconditionsHave156(proc), true, 'Todas as pré-condições de janela devem exigir #156');
-    assert.equal(
-      allPreconditionsHave156(proc.replace('Modo de manutenção do front-end (issue `#156`) implementado e testado.', 'Manutenção manual.')),
-      false,
-      'Deve reprovar ausência de #156 em pré-condição de janela'
-    );
-  });
-
-  // Caso reprovado (d): "### Janela B — Deploy do front-end\n- Se reprovada, restaurar backup.\n## 4. Caminho de volta"
-  test('Guarda global (d): reprova "restaurar backup" associado à Janela B em DEPLOY_PROCEDURE_030.md (#150)', () => {
-    const hasRestoreBackupInJanelaB = (docText) => {
-      const normalized = docText.replace(/\r\n/g, '\n');
-      const idxB = normalized.indexOf('### Janela B');
-      const idxSec4 = normalized.indexOf('## 4. Caminho de volta');
-      if (idxB === -1 || idxSec4 === -1 || idxSec4 <= idxB) return false;
-      const janelaB = normalized.slice(idxB, idxSec4);
-      return /restaurar\s+(?:o\s+)?backup/i.test(janelaB);
-    };
-    const proc = fs.readFileSync(path.resolve('docs/sql/DEPLOY_PROCEDURE_030.md'), 'utf8');
-    assert.equal(hasRestoreBackupInJanelaB(proc), false, 'Janela B não pode mencionar restaurar backup');
-    assert.equal(
-      hasRestoreBackupInJanelaB('### Janela B — Deploy do front-end\n- Se reprovada, restaurar backup.\n## 4. Caminho de volta'),
-      true,
-      'Deve reprovar "restaurar backup" associado à Janela B'
+    const oneCharMutated = `X${proc.slice(1)}`;
+    assert.notEqual(
+      sha256(oneCharMutated),
+      APPROVED_SHA256,
+      'A alteração de um único caractere deve quebrar a verificação SHA-256'
     );
   });
 });
