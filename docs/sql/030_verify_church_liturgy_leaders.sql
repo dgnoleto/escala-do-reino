@@ -28,7 +28,7 @@
 --        se existir QUALQUER função SECURITY DEFINER em `public` (ou em
 --        `app_private` chamada por `public`) que escreva em tabelas de
 --        `app_private` e não esteja coberta pela expressão do inventário
---        automático de suspensão (`030_rollback_admission_suspend.sql`).
+--        automático do universo SECURITY DEFINER.
 --   Fora do escopo deste verify: tabelas e RPCs de outros módulos (cobertos pelos
 --   respectivos scripts de verify do baseline e pelo preflight de catálogo #58).
 -- ============================================================================
