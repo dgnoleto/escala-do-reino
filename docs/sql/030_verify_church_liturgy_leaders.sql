@@ -24,11 +24,10 @@
 --        `statement_timeout=5s` e `proacl` exato
 --        `{postgres=X/postgres,authenticated=X/postgres}` (allowlist `postgres` +
 --        `authenticated` EXECUTE sem GRANT OPTION).
---     4. Cobertura 100% do universo SECURITY DEFINER: falha
---        se existir QUALQUER função SECURITY DEFINER em `public` (ou em
---        `app_private` chamada por `public`) que escreva em tabelas de
---        `app_private` e não esteja coberta pela expressão de verificação
---        do universo SECURITY DEFINER.
+--     4. Cobertura 100% do universo SECURITY DEFINER em `public` e
+--        `app_private`: falha se existir qualquer função SECURITY DEFINER
+--        com `proacl` NULL ou com `EXECUTE` concedido a `PUBLIC`
+--        (`grantee = 0`).
 --   Fora do escopo deste verify: tabelas e RPCs de outros módulos (cobertos pelos
 --   respectivos scripts de verify do baseline e pelo preflight de catálogo #58).
 -- ============================================================================

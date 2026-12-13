@@ -19,24 +19,16 @@ Escopo aprovado pela product owner (opção 1): deploy em janela de manutenção
 ## 3. Sequência
 
 1. **Conferência da 026 e aplicação exclusiva da 030** *(evidência: `026 confirmado aplicado no piloto em 2026-12-13 por consulta de leitura`)*:
-   - a) Conferir no alvo que a `026` está presente com as assinaturas canônicas usando `pg_get_function_identity_arguments`:
+   - a) Conferir no alvo que a `026` está presente com resolução positiva das duas assinaturas usando `to_regprocedure`:
      ```sql
      select
-       p.proname,
-       pg_get_function_identity_arguments(p.oid) as identity_args
-     from pg_proc p
-     join pg_namespace n on n.oid = p.pronamespace
-     where n.nspname = 'public'
-       and p.proname in ('update_event_item', 'remove_event_item')
-     order by p.proname;
+       to_regprocedure('public.update_event_item(uuid,uuid,uuid,uuid,text,integer,integer,uuid,uuid,timestamptz)') as update_event_item,
+       to_regprocedure('public.remove_event_item(uuid,uuid,uuid,uuid,timestamptz)') as remove_event_item;
      ```
-     - Resultado esperado exato:
-       - `remove_event_item` → `uuid, uuid, uuid, uuid, timestamp with time zone`
-       - `update_event_item` → `uuid, uuid, uuid, uuid, text, integer, integer, uuid, uuid, timestamp with time zone`
-     - Se qualquer uma das duas assinaturas estiver ausente ou divergente: **parar** antes de qualquer alteração no banco (encerra a tentativa; a `026` deve ser tratada em janela separada, fora do escopo deste procedimento).
+     - Esperado: as duas colunas não nulas. Se qualquer uma for nula, parar sem alterar nada. Se a consulta falhar, parar sem alterar nada (a `026` deve ser tratada em janela separada, fora do escopo deste procedimento).
    - b) Conferir `show search_path` na mesma conexão que executará a migração, após qualquer troca de papel (`SET ROLE`), conforme a pré-condição 4 da Seção 2.
    - c) Aplicar somente `docs/sql/030_church_liturgy_leaders.sql` (não executar a `026` nem a `031`; uma execução bem-sucedida da `030` **não** libera a `031` na mesma janela).
-2. Rodar `docs/sql/030_verify_church_liturgy_leaders.sql` e exigir `exit 0` com `APROVADO` (`VERIFY 030 (#150) APROVADO`). Se falhar, **parar** e seguir a Seção 4 (falha após alteração efetiva).
+2. Rodar `docs/sql/030_verify_church_liturgy_leaders.sql` e exigir `exit 0` com `APROVADO` (`VERIFY 030 (#150) APROVADO`). Se falhar, **parar** e seguir a Seção 4 (falha após `COMMIT` ou resultado inconclusivo).
 3. Fazer o deploy do front-end correspondente.
 4. Executar a verificação funcional com papel real de `authenticated`, pela product owner, em ambiente autorizado. O agente **não** executa esse passo.
 5. Só então encerrar a manutenção no front-end e liberar o congelamento de DDL.
@@ -44,11 +36,10 @@ Escopo aprovado pela product owner (opção 1): deploy em janela de manutenção
 ## 4. Caminho de volta
 
 - **(a) Parada por pré-condição antes de qualquer alteração no banco** (por exemplo, `026` ausente ou divergente, ou `search_path` incompatível): encerra a tentativa e **não** restaura backup ou PITR.
-- **(b) Falha depois de alteração efetiva no banco** (após iniciar a execução de `030_church_liturgy_leaders.sql`, no `verify`, no deploy do front-end ou na verificação funcional):
-  - **Não** tentar reverter por SQL.
-  - Restaurar o backup ou PITR anterior ao deploy.
-  - Reverter o front-end para a versão anterior.
-  - Encerrar a manutenção somente depois de o operador confirmar que o aplicativo antigo funciona normalmente com o banco restaurado.
+- **(b) Falha depois de alteração efetiva no banco** (a restauração de backup/PITR só vale se a migração tiver feito `COMMIT`, ou se o resultado do `COMMIT` for inconclusivo):
+  - Se a migração falhar antes do `COMMIT`, a transação é desfeita e o banco não muda: encerrar a tentativa sem restaurar backup ou PITR.
+  - Quando o resultado do `COMMIT` for inconclusivo, fazer a conferência de estado antes de decidir.
+  - Confirmado o `COMMIT` (ou falha no `verify`, no deploy do front-end ou na verificação funcional após `COMMIT`), **não** tentar reverter por SQL: restaurar o backup ou PITR anterior ao deploy, reverter o front-end para a versão anterior e encerrar a manutenção somente depois de o operador confirmar que o aplicativo antigo funciona normalmente com o banco restaurado.
 
 ## 5. Risco residual
 

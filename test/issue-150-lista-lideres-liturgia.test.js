@@ -401,7 +401,7 @@ describe('Issue #150 — Lista simples de líderes de liturgia da igreja e filtr
     assert.equal(litLeaderCalls.filter(c => c.fn === 'remove_church_liturgy_leader').length, 0);
   });
 
-  test('Contrato SQL 030, verify e rollback (#150)', () => {
+  test('Contrato SQL 030, verify e preflight (#150)', () => {
     const sql = fs.readFileSync(path.resolve('docs/sql/030_church_liturgy_leaders.sql'), 'utf8');
     const verifySql = fs.readFileSync(path.resolve('docs/sql/030_verify_church_liturgy_leaders.sql'), 'utf8');
     const rehearsalSql = fs.readFileSync(path.resolve('docs/sql/030_rehearsal_church_liturgy_leaders.sql'), 'utf8');
@@ -455,63 +455,63 @@ describe('Issue #150 — Lista simples de líderes de liturgia da igreja e filtr
     assert.match(verifySql, /pgrst\.db\\_schemas/i);
   });
 
+  // Reprova regressão caso a Seção 3 volte a instruir aplicar 026, perca a checagem positiva via to_regprocedure,
+  // altere a ordem das etapas ou omita a restauração condicionada ao COMMIT na Seção 4.
   test('Contrato de ordem e condições de DEPLOY_PROCEDURE_030.md (#150)', () => {
-    const proc = fs.readFileSync(path.resolve('docs/sql/DEPLOY_PROCEDURE_030.md'), 'utf8');
-    const sec3Start = proc.indexOf('## 3. Sequência');
-    const sec4Start = proc.indexOf('## 4. Caminho de volta');
-    assert.ok(sec3Start > -1 && sec4Start > sec3Start, 'Seções 3 e 4 devem existir em ordem');
+    const proc = fs.readFileSync(path.resolve('docs/sql/DEPLOY_PROCEDURE_030.md'), 'utf8').replace(/\r\n/g, '\n');
+    const sec3Start = proc.indexOf('## 3. Sequência\n');
+    const sec4Start = proc.indexOf('## 4. Caminho de volta\n');
+    const sec5Start = proc.indexOf('## 5. Risco residual\n');
+    assert.ok(sec3Start > -1 && sec4Start > sec3Start && sec5Start > sec4Start, 'Seções 3, 4 e 5 devem existir em ordem');
     const sec3 = proc.slice(sec3Start, sec4Start);
+    const sec4 = proc.slice(sec4Start, sec5Start);
     const step1End = sec3.indexOf('\n2. ');
     assert.ok(step1End > -1, 'Etapa 1 e Etapa 2 devem existir na Seção 3');
     const step1 = sec3.slice(0, step1End);
 
-    // a) Conferência da 026 antes de qualquer aplicação de migration
-    const pos026Check = step1.indexOf('pg_get_function_identity_arguments');
-    const posApply030 = step1.indexOf('docs/sql/030_church_liturgy_leaders.sql');
-    assert.ok(pos026Check > -1 && posApply030 > pos026Check, 'Conferência da 026 deve preceder aplicação da 030');
+    // a) Texto exato da Seção 3, Etapa 1 (reprova se 026 voltar a ser aplicada ou se to_regprocedure/parada mudar)
+    const expectedStep1 = [
+      '1. **Conferência da 026 e aplicação exclusiva da 030** *(evidência: `026 confirmado aplicado no piloto em 2026-12-13 por consulta de leitura`)*:',
+      '   - a) Conferir no alvo que a `026` está presente com resolução positiva das duas assinaturas usando `to_regprocedure`:',
+      '     ```sql',
+      '     select',
+      '       to_regprocedure(\'public.update_event_item(uuid,uuid,uuid,uuid,text,integer,integer,uuid,uuid,timestamptz)\') as update_event_item,',
+      '       to_regprocedure(\'public.remove_event_item(uuid,uuid,uuid,uuid,timestamptz)\') as remove_event_item;',
+      '     ```',
+      '     - Esperado: as duas colunas não nulas. Se qualquer uma for nula, parar sem alterar nada. Se a consulta falhar, parar sem alterar nada (a `026` deve ser tratada em janela separada, fora do escopo deste procedimento).',
+      '   - b) Conferir `show search_path` na mesma conexão que executará a migração, após qualquer troca de papel (`SET ROLE`), conforme a pré-condição 4 da Seção 2.',
+      '   - c) Aplicar somente `docs/sql/030_church_liturgy_leaders.sql` (não executar a `026` nem a `031`; uma execução bem-sucedida da `030` **não** libera a `031` na mesma janela).',
+    ].join('\n');
+    assert.ok(step1.includes(expectedStep1), 'Etapa 1 da Seção 3 deve corresponder exatamente ao texto aprovado');
 
-    // b) Etapa 1 não contém instrução de aplicar a 026
-    const instructsApply026 = (text) => text
-      .split(/\r?\n/)
-      .map(line => line.replace(/(?:não|nao)\s+(?:executar|reaplicar|aplicar)[^)\r\n]*\)?/gi, ''))
-      .some(line => /\baplicar\b/i.test(line) && /(?:^|[\s`/]|(?:\b(?:a|o)\s+))026(?!\d)/i.test(line));
-    assert.equal(instructsApply026(sec3), false, 'Seção 3 não pode instruir aplicar a 026');
-    for (const forbidden of [
-      '1. Aplicar `docs/sql/026_event_program_editing.sql` e `docs/sql/030_church_liturgy_leaders.sql`.',
-      'Aplicar 026 e 030.',
-      'Aplicar a 026.',
-      'Aplicar o 026 antes da 030.',
-    ]) {
-      assert.equal(instructsApply026(forbidden), true, `Deveria detectar instrução proibida: ${forbidden}`);
-    }
-    for (const allowed of [
-      '- c) Aplicar somente docs/sql/030_church_liturgy_leaders.sql (não executar a 026 nem a 031).',
-      'Conferir que o 026 está presente sem reaplicá-lo.',
-      'Se não estiver, parar: o `026` deve ser aplicado em janela separada.',
-    ]) {
-      assert.equal(instructsApply026(allowed), false, `Não deveria rejeitar texto permitido: ${allowed}`);
-    }
+    // b) Texto exato da Seção 4 (reprova se perder a regra de COMMIT ou a restauração condicionada)
+    const expectedSec4 = [
+      '## 4. Caminho de volta',
+      '',
+      '- **(a) Parada por pré-condição antes de qualquer alteração no banco** (por exemplo, `026` ausente ou divergente, ou `search_path` incompatível): encerra a tentativa e **não** restaura backup ou PITR.',
+      '- **(b) Falha depois de alteração efetiva no banco** (a restauração de backup/PITR só vale se a migração tiver feito `COMMIT`, ou se o resultado do `COMMIT` for inconclusivo):',
+      '  - Se a migração falhar antes do `COMMIT`, a transação é desfeita e o banco não muda: encerrar a tentativa sem restaurar backup ou PITR.',
+      '  - Quando o resultado do `COMMIT` for inconclusivo, fazer a conferência de estado antes de decidir.',
+      '  - Confirmado o `COMMIT` (ou falha no `verify`, no deploy do front-end ou na verificação funcional após `COMMIT`), **não** tentar reverter por SQL: restaurar o backup ou PITR anterior ao deploy, reverter o front-end para a versão anterior e encerrar a manutenção somente depois de o operador confirmar que o aplicativo antigo funciona normalmente com o banco restaurado.',
+    ].join('\n');
+    assert.ok(sec4.includes(expectedSec4), 'Seção 4 deve corresponder exatamente ao texto aprovado');
 
-    // c) Parada explícita quando 026 ausente ou divergente
-    assert.match(step1, /\bparar\b/i);
-
-    // d) Etapa 1 aplica somente a 030 (e não o arquivo da 031)
-    assert.ok(posApply030 > -1);
-    assert.equal(step1.includes('031_update_church_member_admin.sql'), false);
-
-    // e) Ordem na Seção 3: conferência 026 -> aplicação 030 -> verify 030 -> deploy front-end -> verificação funcional
-    const posVerify = sec3.indexOf('030_verify_church_liturgy_leaders.sql');
-    const posFront = sec3.indexOf('deploy do front-end');
-    const posFunc = sec3.indexOf('verificação funcional');
+    // c) Ordem das etapas da Seção 3 por índice (reprova se etapas forem reordenadas)
+    const pos026Check = sec3.indexOf('to_regprocedure(\'public.update_event_item(uuid,uuid,uuid,uuid,text,integer,integer,uuid,uuid,timestamptz)\')');
+    const posApply030 = sec3.indexOf('Aplicar somente `docs/sql/030_church_liturgy_leaders.sql`');
+    const posVerify = sec3.indexOf('Rodar `docs/sql/030_verify_church_liturgy_leaders.sql`');
+    const posFront = sec3.indexOf('Fazer o deploy do front-end correspondente.');
+    const posFunc = sec3.indexOf('Executar a verificação funcional com papel real de `authenticated`');
     assert.ok(
-      pos026Check < posApply030 && posApply030 < posVerify && posVerify < posFront && posFront < posFunc,
-      'Seção 3 deve preservar a ordem: conferência 026 -> 030 -> verify 030 -> front-end -> verificação funcional'
+      pos026Check > -1 && posApply030 > pos026Check && posVerify > posApply030 && posFront > posVerify && posFunc > posFront,
+      'Seção 3 deve preservar a ordem: conferência 026 -> aplicação 030 -> verify 030 -> deploy front -> verificação funcional'
     );
 
-    // f) Seção 3 não contém "restaurar" nem "backup" na pré-condição de parada
-    assert.equal(/\brestaurar\b|\bbackup\b/i.test(sec3), false, 'Restauração/backup pertencem apenas à Seção 4');
+    // d) Seção 3 não contém a migração do outro PR (reprova se 031 aparecer como script na Seção 3)
+    assert.equal(sec3.includes('docs/sql/031_update_church_member_admin.sql'), false, 'Seção 3 do 030 não pode conter o script da 031');
 
-    // g) Conferência de search_path aparece na Etapa 1
-    assert.match(step1, /show search_path/i);
+    // e) Etapa 1 contém show search_path antes da aplicação, por índice (reprova se search_path vier depois da aplicação)
+    const posSearchPath = step1.indexOf('show search_path');
+    assert.ok(posSearchPath > -1 && posSearchPath < posApply030, 'show search_path deve preceder a aplicação da 030 na Etapa 1');
   });
 });
