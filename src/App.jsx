@@ -321,17 +321,34 @@ export function AuthGate({
     isPasswordRecovery,
   } = useAuth();
   const [showVerificationLogin, setShowVerificationLogin] = useState(false);
-  const [verifiedBypassEmail, setVerifiedBypassEmail] = useState(null);
+  const [verifiedBypass, setVerifiedBypass] = useState(null);
   const bypassVerifySeqRef = useRef(0);
 
   const sessionUserId = session?.user?.id ?? null;
 
-  // Confirma identidade via supabase.auth.getUser() antes de liberar bypass na manutenção
+  // Descarta bypass na renderização e na guarda imediatamente se a sessão mudar
+  const activeBypassEmail =
+    maintenanceEnabled &&
+    Boolean(sessionUserId) &&
+    verifiedBypass?.userId === sessionUserId
+      ? verifiedBypass.email
+      : null;
+
+  if (maintenanceEnabled && (!sessionUserId || verifiedBypass?.userId !== sessionUserId)) {
+    setMaintenanceState({
+      enabled: true,
+      initialized: true,
+      bypassEmail: null,
+      bypassAccountsRaw,
+    });
+  }
+
+  // Confirma identidade via supabase.auth.getUser() (id === sessionUserId e e-mail na lista) antes de liberar bypass
   useEffect(() => {
     const verifySeq = ++bypassVerifySeqRef.current;
 
     if (!maintenanceEnabled || !sessionUserId) {
-      setVerifiedBypassEmail(null);
+      setVerifiedBypass(null);
       setMaintenanceState({
         enabled: maintenanceEnabled,
         initialized: true,
@@ -342,7 +359,7 @@ export function AuthGate({
     }
 
     // Bloqueia imediatamente até confirmação autoritativa de getUser()
-    setVerifiedBypassEmail(null);
+    setVerifiedBypass(null);
     setMaintenanceState({
       enabled: true,
       initialized: true,
@@ -355,20 +372,26 @@ export function AuthGate({
       .then(() => getUserFn())
       .then((res) => {
         if (!active || verifySeq !== bypassVerifySeqRef.current) return;
+        const authUserId = !res?.error ? (res?.data?.user?.id ?? null) : null;
         const authEmail = !res?.error ? (res?.data?.user?.email ?? null) : null;
-        const allowed = Boolean(authEmail) && isEmailInBypassList(authEmail, bypassAccountsRaw);
-        const nextBypassEmail = allowed ? authEmail : null;
-        setVerifiedBypassEmail(nextBypassEmail);
+        const allowed =
+          Boolean(sessionUserId) &&
+          Boolean(authUserId) &&
+          authUserId === sessionUserId &&
+          Boolean(authEmail) &&
+          isEmailInBypassList(authEmail, bypassAccountsRaw);
+        const nextVerifiedBypass = allowed ? { userId: authUserId, email: authEmail } : null;
+        setVerifiedBypass(nextVerifiedBypass);
         setMaintenanceState({
           enabled: true,
           initialized: true,
-          bypassEmail: nextBypassEmail,
+          bypassEmail: nextVerifiedBypass ? nextVerifiedBypass.email : null,
           bypassAccountsRaw,
         });
       })
       .catch(() => {
         if (!active || verifySeq !== bypassVerifySeqRef.current) return;
-        setVerifiedBypassEmail(null);
+        setVerifiedBypass(null);
         setMaintenanceState({
           enabled: true,
           initialized: true,
@@ -382,7 +405,7 @@ export function AuthGate({
     };
   }, [maintenanceEnabled, sessionUserId, getUserFn, bypassAccountsRaw]);
 
-  const hasBypass = maintenanceEnabled && isEmailInBypassList(verifiedBypassEmail, bypassAccountsRaw);
+  const hasBypass = maintenanceEnabled && isEmailInBypassList(activeBypassEmail, bypassAccountsRaw);
 
   // Quando manutenção desativa ou bypass é confirmado, recarrega vínculo se ainda não carregado
   const prevMaintenanceRef = useRef(maintenanceEnabled);

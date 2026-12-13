@@ -1,4 +1,4 @@
-import { test, describe } from 'node:test';
+import { test, describe, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { build } from 'esbuild';
 import React from 'react';
@@ -75,6 +75,29 @@ function visibleText(tree) {
   return '';
 }
 
+let savedOriginalFetch;
+let hasSavedFetch = false;
+
+function installMaintenanceFetchMock() {
+  if (!hasSavedFetch) {
+    savedOriginalFetch = globalThis.fetch;
+    hasSavedFetch = true;
+  }
+  globalThis.fetch = async (url) => {
+    if (String(url).includes('/maintenance.json')) {
+      return { ok: true, text: async () => '{"enabled":false}' };
+    }
+    throw new Error(`Chamada fetch inesperada nos testes: ${url}`);
+  };
+}
+
+afterEach(() => {
+  if (hasSavedFetch) {
+    globalThis.fetch = savedOriginalFetch;
+    hasSavedFetch = false;
+  }
+});
+
 function setupTestEnvironment({
   initialUrl = 'http://localhost:3000/',
   session = null,
@@ -144,11 +167,7 @@ function setupTestEnvironment({
     removeEventListener: win.removeEventListener,
   };
   Object.defineProperty(globalThis, 'navigator', { configurable: true, value: { onLine: true } });
-  globalThis.fetch = async (url) => (
-    String(url).includes('/maintenance.json')
-      ? { ok: true, text: async () => '{"enabled":false}' }
-      : { ok: false, status: 404, text: async () => '' }
-  );
+  installMaintenanceFetchMock();
 
   const authCalls = [];
   const rpcCalls = [];

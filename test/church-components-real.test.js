@@ -1,4 +1,4 @@
-import { test, describe } from 'node:test';
+import { test, describe, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { build } from 'esbuild';
 import React from 'react';
@@ -60,6 +60,29 @@ function deferred() {
   return { promise, resolve, reject };
 }
 
+let savedOriginalFetch;
+let hasSavedFetch = false;
+
+function installMaintenanceFetchMock() {
+  if (!hasSavedFetch) {
+    savedOriginalFetch = globalThis.fetch;
+    hasSavedFetch = true;
+  }
+  globalThis.fetch = async (url) => {
+    if (String(url).includes('/maintenance.json')) {
+      return { ok: true, text: async () => '{"enabled":false}' };
+    }
+    throw new Error(`Chamada fetch inesperada nos testes: ${url}`);
+  };
+}
+
+afterEach(() => {
+  if (hasSavedFetch) {
+    globalThis.fetch = savedOriginalFetch;
+    hasSavedFetch = false;
+  }
+});
+
 function setup(options = {}) {
   const items = new Map();
   const storage = {
@@ -73,11 +96,7 @@ function setup(options = {}) {
   globalThis.window = { sessionStorage: storage, addEventListener() {}, removeEventListener() {} };
   globalThis.document = { visibilityState: 'visible', addEventListener() {}, removeEventListener() {} };
   Object.defineProperty(globalThis, 'navigator', { configurable: true, value: { onLine: true } });
-  globalThis.fetch = async (url) => (
-    String(url).includes('/maintenance.json')
-      ? { ok: true, text: async () => '{"enabled":false}' }
-      : { ok: false, status: 404, text: async () => '' }
-  );
+  installMaintenanceFetchMock();
 
   const creation = deferred();
   const accessAfterCreation = deferred();
@@ -306,11 +325,7 @@ describe('Testes com Componentes de Produção e React Test Renderer (Execução
     };
     globalThis.document = { visibilityState: 'visible', addEventListener() {}, removeEventListener() {} };
     Object.defineProperty(globalThis, 'navigator', { configurable: true, value: { onLine: true } });
-    globalThis.fetch = async (url) => (
-      String(url).includes('/maintenance.json')
-        ? { ok: true, text: async () => '{"enabled":false}' }
-        : { ok: false, status: 404, text: async () => '' }
-    );
+    installMaintenanceFetchMock();
     const a = { church_id: 'church-a', church_name: 'Igreja A', member_id: 'member-a', display_name: 'Teste', is_admin: true };
     const b = { church_id: 'church-b', church_name: 'Igreja B', member_id: 'member-b', display_name: 'Teste', is_admin: false };
     let finishBackground;
@@ -383,11 +398,7 @@ describe('Testes com Componentes de Produção e React Test Renderer (Execução
     };
     globalThis.document = { visibilityState: 'visible', addEventListener() {}, removeEventListener() {} };
     Object.defineProperty(globalThis, 'navigator', { configurable: true, value: { onLine: true } });
-    globalThis.fetch = async (url) => (
-      String(url).includes('/maintenance.json')
-        ? { ok: true, text: async () => '{"enabled":false}' }
-        : { ok: false, status: 404, text: async () => '' }
-    );
+    installMaintenanceFetchMock();
     const a = { church_id: 'church-a', church_name: 'Igreja A', member_id: 'member-a', display_name: 'Teste', is_admin: true };
     const b = { church_id: 'church-b', church_name: 'Igreja B', member_id: 'member-b', display_name: 'Teste', is_admin: false };
     let finishBackground;
@@ -460,11 +471,7 @@ describe('Testes com Componentes de Produção e React Test Renderer (Execução
     };
     globalThis.document = { visibilityState: 'visible', addEventListener() {}, removeEventListener() {} };
     Object.defineProperty(globalThis, 'navigator', { configurable: true, value: { onLine: true } });
-    globalThis.fetch = async (url) => (
-      String(url).includes('/maintenance.json')
-        ? { ok: true, text: async () => '{"enabled":false}' }
-        : { ok: false, status: 404, text: async () => '' }
-    );
+    installMaintenanceFetchMock();
     const a = { church_id: 'church-a', church_name: 'Igreja A', member_id: 'member-a', display_name: 'Teste', is_admin: true };
     const b = { church_id: 'church-b', church_name: 'Igreja B', member_id: 'member-b', display_name: 'Teste', is_admin: false };
     let finishBackground;

@@ -349,7 +349,7 @@ describe('Issue #156 — Modo de manutenção no front-end (sem banco)', () => {
     assert.equal(renderer.root.findAllByProps({ 'data-testid': 'church-home-page' }).length, 0);
     assert.equal(isBundledMaintenanceBlocked(), true);
 
-    // Caso B: getUser() retorna erro -> SEM bypass
+    // Caso C: getUser() retorna erro -> SEM bypass
     await act(async () => {
       renderer.update(
         React.createElement(AuthGate, {
@@ -367,7 +367,31 @@ describe('Issue #156 — Modo de manutenção no front-end (sem banco)', () => {
     assert.equal(renderer.root.findAllByProps({ 'data-testid': 'church-home-page' }).length, 0);
     assert.equal(isBundledMaintenanceBlocked(), true);
 
-    // Caso C: getUser() confirma e-mail da lista -> bypass liberado com banner
+    // Caso D: id diferente entre sessão e getUser(), mesmo com e-mail na lista -> SEM bypass
+    globalThis.__i156Auth = {
+      ...globalThis.__i156Auth,
+      session: { user: { id: 'uid-sessao-a', email: 'po@exemplo.org' } },
+    };
+    await act(async () => {
+      renderer.update(
+        React.createElement(AuthGate, {
+          maintenanceEnabled: true,
+          onRetryMaintenance: () => {},
+          bypassAccountsRaw: rawBypass,
+          getUserFn: async () => ({ data: { user: { id: 'uid-outro-b', email: 'po@exemplo.org' } }, error: null }),
+        })
+      );
+      await flushMicrotasks();
+    });
+    assert.ok(collectText(renderer.toJSON()).includes(MAINTENANCE_TITLE));
+    assert.equal(renderer.root.findAllByProps({ 'data-testid': 'church-home-page' }).length, 0);
+    assert.equal(isBundledMaintenanceBlocked(), true);
+
+    // Caso E (positivo): mesmo id na sessão e no getUser(), com e-mail na lista -> bypass liberado com banner
+    globalThis.__i156Auth = {
+      ...globalThis.__i156Auth,
+      session: { user: { id: 'uid-po', email: 'po@exemplo.org' } },
+    };
     await act(async () => {
       renderer.update(
         React.createElement(AuthGate, {
@@ -382,6 +406,29 @@ describe('Issue #156 — Modo de manutenção no front-end (sem banco)', () => {
     assert.equal(renderer.root.findAllByProps({ 'data-testid': 'church-home-page' }).length, 1);
     assert.ok(collectText(renderer.toJSON()).includes('Modo de manutenção ativo (acesso autorizado para verificação).'));
     assert.equal(isBundledMaintenanceBlocked(), false);
+
+    // Caso F (troca de sessão): bypass confirmado para uid-po, sessão trocada para uid-b sem nova confirmação -> bloqueio imediato
+    const pendingGetUser = createDeferred();
+    globalThis.__i156Auth = {
+      ...globalThis.__i156Auth,
+      session: { user: { id: 'uid-b', email: 'membro@exemplo.org' } },
+    };
+    await act(async () => {
+      renderer.update(
+        React.createElement(AuthGate, {
+          maintenanceEnabled: true,
+          onRetryMaintenance: () => {},
+          bypassAccountsRaw: rawBypass,
+          getUserFn: () => pendingGetUser.promise,
+        })
+      );
+    });
+    assert.equal(renderer.root.findAllByProps({ 'data-testid': 'church-home-page' }).length, 0);
+    assert.ok(collectText(renderer.toJSON()).includes(MAINTENANCE_TITLE));
+    assert.equal(isBundledMaintenanceBlocked(), true);
+    act(() => {
+      renderer.unmount();
+    });
   });
 
   test('6. Tela de verificação na manutenção exibe só login (esconde cadastro e recuperação); fora nada muda', () => {

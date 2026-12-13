@@ -1,4 +1,4 @@
-import { test, describe } from 'node:test';
+import { test, describe, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { build } from 'esbuild';
 import React from 'react';
@@ -88,6 +88,29 @@ const {
   removeAccessRequestMarker,
 } = await import(pathToFileURL(bundlePath).href);
 
+let savedOriginalFetch;
+let hasSavedFetch = false;
+
+function installMaintenanceFetchMock() {
+  if (!hasSavedFetch) {
+    savedOriginalFetch = globalThis.fetch;
+    hasSavedFetch = true;
+  }
+  globalThis.fetch = async (url) => {
+    if (String(url).includes('/maintenance.json')) {
+      return { ok: true, text: async () => '{"enabled":false}' };
+    }
+    throw new Error(`Chamada fetch inesperada nos testes: ${url}`);
+  };
+}
+
+afterEach(() => {
+  if (hasSavedFetch) {
+    globalThis.fetch = savedOriginalFetch;
+    hasSavedFetch = false;
+  }
+});
+
 function setupEnvironment(options = {}) {
   const items = new Map();
   const storage = {
@@ -147,11 +170,7 @@ function setupEnvironment(options = {}) {
     },
   };
 
-  globalThis.fetch = async (url) => (
-    String(url).includes('/maintenance.json')
-      ? { ok: true, text: async () => '{"enabled":false}' }
-      : { ok: false, status: 404, text: async () => '' }
-  );
+  installMaintenanceFetchMock();
 
   globalThis.document = {
     visibilityState: 'visible',
