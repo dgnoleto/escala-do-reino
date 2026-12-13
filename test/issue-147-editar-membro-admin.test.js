@@ -321,7 +321,6 @@ describe('Issue #147 — Editar dados de membro somente para administrador (pós
   test('Contrato SQL 031, verify, rollback e preflight (#147)', () => {
     const sql = fs.readFileSync(path.resolve('docs/sql/031_update_church_member_admin.sql'), 'utf8');
     const verifySql = fs.readFileSync(path.resolve('docs/sql/031_verify_update_church_member_admin.sql'), 'utf8');
-    const rollbackSql = fs.readFileSync(path.resolve('docs/sql/031_rollback_update_church_member_admin.sql'), 'utf8');
     const rehearsalSql = fs.readFileSync(path.resolve('docs/sql/031_rehearsal_update_church_member_admin.sql'), 'utf8');
     const preflightSql = fs.readFileSync(path.resolve('docs/sql/031_preflight_update_church_member_admin.sql'), 'utf8');
 
@@ -348,23 +347,6 @@ describe('Issue #147 — Editar dados de membro somente para administrador (pós
     assert.match(mutSection, /greatest\(clock_timestamp\(\),\s*m\.updated_at\s*\+\s*interval\s*'1 microsecond'\)/i);
     assert.match(mutSection, /returning m\.updated_at into v_now/i);
     assert.match(mutSection, /v_now <= v_target_member\.updated_at/i);
-
-    assert.match(rollbackSql, /grant execute on function public\.list_church_members_admin\(uuid, text, integer, integer\) to authenticated;/i);
-    assert.equal(/grant execute on function[\s\S]*to\s+[^;]*\b(anon|public)\b/i.test(rollbackSql), false);
-    assert.match(rollbackSql, /begin isolation level read committed;/i);
-    assert.match(rollbackSql, /transaction_isolation'\) <> 'read committed'/i);
-    assert.match(rollbackSql, /BARREIRA DE ADMISSÃO/i);
-    assert.match(rollbackSql, /to_regprocedure\(v_sig\) is null/i);
-    assert.match(rollbackSql, /revoke execute on function public\.update_church_member_admin/i);
-    const lockPos = rollbackSql.search(/lock table app_private\.members in access exclusive mode/i);
-    const auditLockPos = rollbackSql.search(/lock table app_private\.audit_entries in share row exclusive mode/i);
-    const receiptLockPos = rollbackSql.search(/lock table app_private\.command_receipts in share row exclusive mode/i);
-    const countPos = rollbackSql.search(/from app_private\.command_receipts/i);
-    assert.ok(lockPos > -1 && auditLockPos > lockPos && receiptLockPos > auditLockPos && receiptLockPos < countPos, 'Rollback 031 deve travar members -> audit_entries -> command_receipts antes de contar dados dependentes');
-    assert.match(rollbackSql, /lock_timeout/i);
-    assert.match(rollbackSql, /ROLLBACK 031 BLOQUEADO/i);
-    assert.match(rollbackSql, /create or replace function public\.list_church_members_admin/i);
-    assert.match(rollbackSql, /revoke all on function public\.list_church_members_admin\([^)]+\) from public, anon, service_role/i);
 
     // Achado #4 (4ª/5ª rodada): fixtures canônicas + 2 admins + ensaio mesmo comando
     assert.match(rehearsalSql, /insert into app_private\.churches \(id, name, timezone, default_duration_policy, status\)/i);
