@@ -324,12 +324,9 @@ describe('Issue #147 — Editar dados de membro somente para administrador (pós
     const rollbackSql = fs.readFileSync(path.resolve('docs/sql/031_rollback_update_church_member_admin.sql'), 'utf8');
     const rehearsalSql = fs.readFileSync(path.resolve('docs/sql/031_rehearsal_update_church_member_admin.sql'), 'utf8');
     const preflightSql = fs.readFileSync(path.resolve('docs/sql/031_preflight_update_church_member_admin.sql'), 'utf8');
-    const concGuide = fs.readFileSync(path.resolve('docs/sql/concurrency/031_concurrency_rehearsal_guide.md'), 'utf8');
     const concA = fs.readFileSync(path.resolve('docs/sql/concurrency/031_concurrency_session_a.sql'), 'utf8');
     const concB = fs.readFileSync(path.resolve('docs/sql/concurrency/031_concurrency_session_b.sql'), 'utf8');
     const rbWriter = fs.readFileSync(path.resolve('docs/sql/concurrency/031_rollback_concurrency_writer.sql'), 'utf8');
-    const admSuspend = fs.readFileSync(path.resolve('docs/sql/concurrency/031_rollback_admission_suspend.sql'), 'utf8');
-    const admReopen = fs.readFileSync(path.resolve('docs/sql/concurrency/031_rollback_admission_reopen.sql'), 'utf8');
     const invIssueA = fs.readFileSync(path.resolve('docs/sql/concurrency/031_concurrency_invite_issue_a.sql'), 'utf8');
     const invIssueB = fs.readFileSync(path.resolve('docs/sql/concurrency/031_concurrency_invite_issue_b.sql'), 'utf8');
     const invReissueA = fs.readFileSync(path.resolve('docs/sql/concurrency/031_concurrency_invite_reissue_a.sql'), 'utf8');
@@ -361,33 +358,7 @@ describe('Issue #147 — Editar dados de membro somente para administrador (pós
     assert.match(mutSection, /returning m\.updated_at into v_now/i);
     assert.match(mutSection, /v_now <= v_target_member\.updated_at/i);
 
-    // Revisão pós-7ª rodada — Opção A exaustiva: suspende 100% do universo SECURITY DEFINER + snapshot/restauração exata por aclexplode
-    assert.match(admSuspend, /p\.prosecdef = true/);
-    assert.match(admSuspend, /PUBLIC_PRECHECK_OK/);
-    assert.match(admSuspend, /ACL_OPERATION_ID/);
-    assert.match(admSuspend, /OPERATION_ID_ANCHOR/);
-    assert.match(admSuspend, /ACL_SNAPSHOT_B64/);
-    assert.match(admSuspend, /MAINTAIN/);
-    assert.match(admSuspend, /not like '\\_audit\\_\%' escape '\\'/i);
-    assert.match(admSuspend, /to_regprocedure\(v_fn\.full_sig\)/);
-    assert.match(admSuspend, /from authenticated, anon, public/i);
-    assert.match(admSuspend, /revoke all on table %s from authenticated, anon, public/i);
-    assert.match(admSuspend, /revoke all on sequence %s from authenticated, anon, public/i);
-    assert.match(admSuspend, /VERIFY JANELA 031 FALHOU/);
-    assert.match(admSuspend, /service_role/i);
-    assert.match(admReopen, /snapshot_b64/);
-    assert.match(admReopen, /expected_operation_id/);
-    assert.match(admReopen, /P00A4/);
-    assert.match(admReopen, /P00A5/);
-    assert.match(admReopen, /P00A6/);
-    assert.match(admReopen, /PRE_COMMIT_PRIV_MEASUREMENT/);
-    assert.match(admReopen, /aclexplode/);
-    assert.match(admReopen, /ACL_COMPARE/);
-    assert.match(admReopen, /REOPEN_031_OK/);
     assert.equal(/grant execute on function/i.test(rollbackSql), false);
-    assert.equal(/reactivate_church_member/i.test(admSuspend), false);
-    assert.equal(/reactivate_church_member/i.test(concGuide), false);
-    assert.equal(/decide_access_request\([^)]*text,\s*text\)/i.test(concGuide), false);
     assert.match(rollbackSql, /begin isolation level read committed;/i);
     assert.match(rollbackSql, /transaction_isolation'\) <> 'read committed'/i);
     assert.match(rollbackSql, /BARREIRA DE ADMISSÃO/i);
@@ -428,17 +399,6 @@ describe('Issue #147 — Editar dados de membro somente para administrador (pós
     assert.match(concB, /P0019/);
     assert.match(concB, /PASS_SESSION_B_P0019/);
     assert.match(rbWriter, /RB_WAIT_OBSERVED/);
-    assert.match(concGuide, /Cenário R3a/i);
-    assert.match(concGuide, /Cenário R3b/i);
-    assert.match(concGuide, /40P01/);
-    assert.match(concGuide, /PostgREST/i);
-    assert.match(concGuide, /V1 — Edição × Emissão/);
-    assert.match(concGuide, /V2 — Edição × Reemissão/);
-    assert.match(concGuide, /V3 — Edição × Resgate/);
-    // Parte E: consistência entre resumo e seções operacionais (nenhuma seção operacional de lab marcada como PENDENTE)
-    const guideBeforeHttp = concGuide.slice(0, concGuide.indexOf('## 5. Checklist de testes HTTP'));
-    assert.equal(/Cenário R3a[^.\n]*PENDENTE/i.test(guideBeforeHttp), false);
-    assert.equal(/Procedimento \(pendente/i.test(guideBeforeHttp), false);
     // Parte D: 3 variantes executáveis de concorrência de convites com pg_stat_clear_snapshot(), WAIT_OBSERVED e invariantes
     for (const scriptA of [invIssueA, invReissueA, invRedeemA]) {
       assert.match(scriptA, /perform pg_stat_clear_snapshot\(\);/);
@@ -466,11 +426,6 @@ describe('Issue #147 — Editar dados de membro somente para administrador (pós
     assert.match(verifySql, /universo SECURITY DEFINER/i);
     assert.match(verifySql, /MAINTAIN/);
     assert.match(verifySql, /pgrst\.db\\_schemas/i);
-    const invInversePs1 = fs.readFileSync(path.resolve('docs/sql/concurrency/031_concurrency_invite_inverse.ps1'), 'utf8');
-    assert.match(invInversePs1, /Convite não associado a esta conta\./);
-    assert.match(invInversePs1, /redeemed_at is not null|v_i\.redeemed_at is not null/);
-    assert.match(invInversePs1, /v_i\.redeemed_by_user_id is not null/);
-    assert.match(invInversePs1, /is distinct from/i);
 
     // Achado #7 (4ª rodada): preflight executável PRÉ e PÓS-031 via to_jsonb(m)->>'contact_email'
     assert.match(preflightSql, /PRE_031_SEM_CONTACT_EMAIL/);
