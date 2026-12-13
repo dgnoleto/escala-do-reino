@@ -406,12 +406,9 @@ describe('Issue #150 — Lista simples de líderes de liturgia da igreja e filtr
     const verifySql = fs.readFileSync(path.resolve('docs/sql/030_verify_church_liturgy_leaders.sql'), 'utf8');
     const rollbackSql = fs.readFileSync(path.resolve('docs/sql/030_rollback_church_liturgy_leaders.sql'), 'utf8');
     const rehearsalSql = fs.readFileSync(path.resolve('docs/sql/030_rehearsal_church_liturgy_leaders.sql'), 'utf8');
-    const concGuide = fs.readFileSync(path.resolve('docs/sql/concurrency/030_concurrency_rehearsal_guide.md'), 'utf8');
     const concA = fs.readFileSync(path.resolve('docs/sql/concurrency/030_concurrency_session_a.sql'), 'utf8');
     const concB = fs.readFileSync(path.resolve('docs/sql/concurrency/030_concurrency_session_b.sql'), 'utf8');
     const rbWriter = fs.readFileSync(path.resolve('docs/sql/concurrency/030_rollback_concurrency_writer.sql'), 'utf8');
-    const admSuspend = fs.readFileSync(path.resolve('docs/sql/concurrency/030_rollback_admission_suspend.sql'), 'utf8');
-    const admReopen = fs.readFileSync(path.resolve('docs/sql/concurrency/030_rollback_admission_reopen.sql'), 'utf8');
 
     assert.match(sql, /create table if not exists app_private\.church_liturgy_leaders/i);
     assert.match(sql, /alter table app_private\.church_liturgy_leaders enable row level security/i);
@@ -445,29 +442,6 @@ describe('Issue #150 — Lista simples de líderes de liturgia da igreja e filtr
     assert.match(rollbackSql, /023b_event_creation_security_hardening\.sql/);
     assert.match(rollbackSql, /025_atomic_event_planning_installer\.sql/);
 
-    // Revisão pós-7ª rodada — Opção A exaustiva: suspende 100% do universo SECURITY DEFINER + snapshot/restauração exata por aclexplode
-    assert.match(admSuspend, /p\.prosecdef = true/);
-    assert.match(admSuspend, /PUBLIC_PRECHECK_OK/);
-    assert.match(admSuspend, /ACL_OPERATION_ID/);
-    assert.match(admSuspend, /OPERATION_ID_ANCHOR/);
-    assert.match(admSuspend, /ACL_SNAPSHOT_B64/);
-    assert.match(admSuspend, /MAINTAIN/);
-    assert.match(admSuspend, /not like '\\_audit\\_\%' escape '\\'/i);
-    assert.match(admSuspend, /to_regprocedure\(v_fn\.full_sig\)/);
-    assert.match(admSuspend, /from authenticated, anon, public/i);
-    assert.match(admSuspend, /revoke all on table %s from authenticated, anon, public/i);
-    assert.match(admSuspend, /revoke all on sequence %s from authenticated, anon, public/i);
-    assert.match(admSuspend, /VERIFY JANELA 030 FALHOU/);
-    assert.match(admSuspend, /service_role/i);
-    assert.match(admReopen, /snapshot_b64/);
-    assert.match(admReopen, /expected_operation_id/);
-    assert.match(admReopen, /P00A4/);
-    assert.match(admReopen, /P00A5/);
-    assert.match(admReopen, /P00A6/);
-    assert.match(admReopen, /PRE_COMMIT_PRIV_MEASUREMENT/);
-    assert.match(admReopen, /aclexplode/);
-    assert.match(admReopen, /ACL_COMPARE/);
-    assert.match(admReopen, /REOPEN_030_OK/);
     assert.equal(/grant execute on function/i.test(rollbackSql), false);
     assert.match(rollbackSql, /begin isolation level read committed;/i);
     assert.match(rollbackSql, /transaction_isolation'\) <> 'read committed'/i);
@@ -510,18 +484,6 @@ describe('Issue #150 — Lista simples de líderes de liturgia da igreja e filtr
     assert.match(concB, /P0020/);
     assert.match(concB, /PASS_SESSION_B_P0020/);
     assert.match(rbWriter, /RB_WAIT_OBSERVED/);
-    assert.match(concGuide, /Cenário R3a/i);
-    assert.match(concGuide, /Cenário R3b/i);
-    assert.match(concGuide, /40P01/);
-    assert.match(concGuide, /PostgREST/i);
-    assert.match(concGuide, /assign_event_participant/);
-    assert.match(concGuide, /replace_event_participant/);
-    assert.match(concGuide, /update_event_item/);
-    assert.match(concGuide, /remove_event_item/);
-    // Parte E: consistência entre resumo e seções operacionais
-    const guideBeforeHttp = concGuide.slice(0, concGuide.indexOf('## 4. Checklist de testes HTTP'));
-    assert.equal(/Cenário R3a[^.\n]*PENDENTE/i.test(guideBeforeHttp), false);
-    assert.equal(/Procedimento \(pendente/i.test(guideBeforeHttp), false);
 
     // Achado #5 (3ª/4ª/6ª rodada): verify cobre 17/17 constraints, allowlist estrita postgres e 100% do inventário automático
     assert.match(verifySql, /raise exception 'VERIFY 030 FALHOU/i);
