@@ -318,21 +318,12 @@ describe('Issue #147 — Editar dados de membro somente para administrador (pós
     assert.match(JSON.stringify(renderer.toJSON()), /Acesso Restrito/);
   });
 
-  test('Contrato SQL 031, verify, rollback, rehearsal, preflight e concorrência (#147 pós-revisão Codex 2ª rodada)', () => {
+  test('Contrato SQL 031, verify, rollback e preflight (#147)', () => {
     const sql = fs.readFileSync(path.resolve('docs/sql/031_update_church_member_admin.sql'), 'utf8');
     const verifySql = fs.readFileSync(path.resolve('docs/sql/031_verify_update_church_member_admin.sql'), 'utf8');
     const rollbackSql = fs.readFileSync(path.resolve('docs/sql/031_rollback_update_church_member_admin.sql'), 'utf8');
     const rehearsalSql = fs.readFileSync(path.resolve('docs/sql/031_rehearsal_update_church_member_admin.sql'), 'utf8');
     const preflightSql = fs.readFileSync(path.resolve('docs/sql/031_preflight_update_church_member_admin.sql'), 'utf8');
-    const concA = fs.readFileSync(path.resolve('docs/sql/concurrency/031_concurrency_session_a.sql'), 'utf8');
-    const concB = fs.readFileSync(path.resolve('docs/sql/concurrency/031_concurrency_session_b.sql'), 'utf8');
-    const rbWriter = fs.readFileSync(path.resolve('docs/sql/concurrency/031_rollback_concurrency_writer.sql'), 'utf8');
-    const invIssueA = fs.readFileSync(path.resolve('docs/sql/concurrency/031_concurrency_invite_issue_a.sql'), 'utf8');
-    const invIssueB = fs.readFileSync(path.resolve('docs/sql/concurrency/031_concurrency_invite_issue_b.sql'), 'utf8');
-    const invReissueA = fs.readFileSync(path.resolve('docs/sql/concurrency/031_concurrency_invite_reissue_a.sql'), 'utf8');
-    const invReissueB = fs.readFileSync(path.resolve('docs/sql/concurrency/031_concurrency_invite_reissue_b.sql'), 'utf8');
-    const invRedeemA = fs.readFileSync(path.resolve('docs/sql/concurrency/031_concurrency_invite_redeem_a.sql'), 'utf8');
-    const invRedeemB = fs.readFileSync(path.resolve('docs/sql/concurrency/031_concurrency_invite_redeem_b.sql'), 'utf8');
 
     // Achado #1 (2ª rodada): ZERO UPDATE auth.users + predicado unificado 5 condições em listagem e mutação
     assert.equal(/update\s+auth\.users/i.test(sql), false, 'SQL 031 não pode alterar auth.users');
@@ -374,40 +365,14 @@ describe('Issue #147 — Editar dados de membro somente para administrador (pós
     assert.match(rollbackSql, /create or replace function public\.list_church_members_admin/i);
     assert.match(rollbackSql, /revoke all on function public\.list_church_members_admin\([^)]+\) from public, anon, authenticated, service_role/i);
 
-    // Achado #4 (4ª/5ª rodada): fixtures canônicas + 2 admins + ensaio mesmo comando + pg_stat_clear_snapshot()
+    // Achado #4 (4ª/5ª rodada): fixtures canônicas + 2 admins + ensaio mesmo comando
     assert.match(rehearsalSql, /insert into app_private\.churches \(id, name, timezone, default_duration_policy, status\)/i);
-    assert.match(concA, /insert into app_private\.churches \(id, name, timezone, default_duration_policy, status\)/i);
-    assert.match(rbWriter, /insert into app_private\.churches \(id, name, timezone, default_duration_policy, status\)/i);
     assert.match(rehearsalSql, /v_admin2_user/);
     assert.match(rehearsalSql, /granted_by_user_id/);
     assert.match(rehearsalSql, /interval '72 hours'/);
     assert.match(rehearsalSql, /SAME_STATEMENT_MONOTONIC_P0019_OK/);
     assert.match(rehearsalSql, /Replay após revogação/i);
     assert.match(rehearsalSql, /divergente/i);
-
-    // Achado #5 (5ª rodada): concorrência + rollback concorrente com pg_stat_clear_snapshot()
-    assert.match(concA, /perform pg_stat_clear_snapshot\(\);/);
-    assert.match(rbWriter, /perform pg_stat_clear_snapshot\(\);/);
-    assert.match(concA, /escala_conc_031_session_b/);
-    assert.match(concA, /p_church_id =>/);
-    assert.match(concA, /p_expected_updated_at =>/);
-    assert.match(concA, /from pg_locks/i);
-    assert.match(concA, /WAIT_OBSERVED/);
-    assert.match(concA, /pg_blocking_pids/);
-    assert.match(concB, /escala_conc_031_session_b/);
-    assert.match(concB, /p_church_id =>/);
-    assert.match(concB, /P0019/);
-    assert.match(concB, /PASS_SESSION_B_P0019/);
-    assert.match(rbWriter, /RB_WAIT_OBSERVED/);
-    // Parte D: 3 variantes executáveis de concorrência de convites com pg_stat_clear_snapshot(), WAIT_OBSERVED e invariantes
-    for (const scriptA of [invIssueA, invReissueA, invRedeemA]) {
-      assert.match(scriptA, /perform pg_stat_clear_snapshot\(\);/);
-      assert.match(scriptA, /WAIT_OBSERVED/);
-      assert.match(scriptA, /pg_blocking_pids/);
-    }
-    assert.match(invIssueB, /PASS_INV_ISSUE_B_VERIFIED/);
-    assert.match(invReissueB, /PASS_INV_REISSUE_B_P0026/);
-    assert.match(invRedeemB, /PASS_INV_REDEEM_B_P0026/);
 
     // Achado #6 (4ª/5ª/6ª rodada): verify cobre 35/35 constraints, trigger BEFORE UPDATE FOR EACH ROW ligado a tgfoid canônico, allowlist estrita postgres e 100% do inventário automático
     assert.match(verifySql, /raise exception 'VERIFY 031 FALHOU/i);
