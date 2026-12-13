@@ -61,7 +61,9 @@ Escopo aprovado pela product owner (opção 1): deploy em janela de manutenção
   1. Ativar o modo de manutenção no front-end (`#156`).
   2. Fazer o deploy do front-end novo correspondente.
   3. Executar a verificação funcional com papel real de `authenticated`, pela product owner, em ambiente autorizado. O agente **não** executa esse passo.
-  4. Desativar o modo de manutenção no front-end.
+  4. Decisão registrada pela product owner:
+     - **Aprovada:** desativar o modo de manutenção e liberar a aplicação.
+     - **Reprovada:** manter o modo de manutenção ativo, reimplantar o front-end anterior (conforme a Seção 4(c)), confirmar que ele funciona, e só então desativar o modo de manutenção.
 - **Critério de encerramento da Janela B:** verificação funcional aprovada pela product owner. Se reprovada, reimplantar o front-end anterior com manutenção ativa durante a reimplantação (conforme a Seção 4(c), sem alteração nem volta de banco).
 
 ## 4. Caminho de volta
