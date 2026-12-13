@@ -455,34 +455,52 @@ describe('Issue #150 — Lista simples de líderes de liturgia da igreja e filtr
     assert.match(verifySql, /pgrst\.db\\_schemas/i);
   });
 
-  // Reprova regressão caso a Seção 3 volte a instruir aplicar 026, perca a checagem positiva via to_regprocedure,
-  // altere a ordem das etapas ou omita a restauração condicionada ao COMMIT na Seção 4.
+  // Reprova regressão caso Seções 1, 3 ou 4 sejam alteradas (ex.: aplicar 026, omitir to_regprocedure,
+  // reordenar Janela A/B ou etapas, juntar 030 e 031 na mesma janela ou omitir restauração condicionada ao COMMIT).
   test('Contrato de ordem e condições de DEPLOY_PROCEDURE_030.md (#150)', () => {
     const proc = fs.readFileSync(path.resolve('docs/sql/DEPLOY_PROCEDURE_030.md'), 'utf8').replace(/\r\n/g, '\n');
+    const sec1Start = proc.indexOf('## 1. Janelas e regras fixas\n');
+    const sec2Start = proc.indexOf('## 2. Pré-condições\n');
     const sec3Start = proc.indexOf('## 3. Sequência\n');
     const sec4Start = proc.indexOf('## 4. Caminho de volta\n');
     const sec5Start = proc.indexOf('## 5. Risco residual\n');
-    assert.ok(sec3Start > -1 && sec4Start > sec3Start && sec5Start > sec4Start, 'Seções 3, 4 e 5 devem existir em ordem');
+    assert.ok(
+      sec1Start > -1 && sec2Start > sec1Start && sec3Start > sec2Start && sec4Start > sec3Start && sec5Start > sec4Start,
+      'Seções 1 a 5 devem existir em ordem'
+    );
+    const sec1 = proc.slice(sec1Start, sec2Start);
     const sec3 = proc.slice(sec3Start, sec4Start);
     const sec4 = proc.slice(sec4Start, sec5Start);
-    const step1End = sec3.indexOf('\n2. ');
-    assert.ok(step1End > -1, 'Etapa 1 e Etapa 2 devem existir na Seção 3');
-    const step1 = sec3.slice(0, step1End);
 
-    // a) Texto exato da Seção 3, Etapa 1 (reprova se 026 voltar a ser aplicada ou se to_regprocedure/parada mudar)
-    const expectedStep1 = [
-      '1. **Conferência da 026 e aplicação exclusiva da 030** *(evidência: `026 confirmado aplicado no piloto em 2026-12-13 por consulta de leitura`)*:',
-      '   - a) Conferir no alvo que a `026` está presente com resolução positiva das duas assinaturas usando `to_regprocedure`:',
-      '     ```sql',
-      '     select',
-      '       to_regprocedure(\'public.update_event_item(uuid,uuid,uuid,uuid,text,integer,integer,uuid,uuid,timestamptz)\') as update_event_item,',
-      '       to_regprocedure(\'public.remove_event_item(uuid,uuid,uuid,uuid,timestamptz)\') as remove_event_item;',
-      '     ```',
-      '     - Esperado: as duas colunas não nulas. Se qualquer uma for nula, parar sem alterar nada. Se a consulta falhar, parar sem alterar nada (a `026` deve ser tratada em janela separada, fora do escopo deste procedimento).',
-      '   - b) Conferir `show search_path` na mesma conexão que executará a migração, após qualquer troca de papel (`SET ROLE`), conforme a pré-condição 4 da Seção 2.',
-      '   - c) Aplicar somente `docs/sql/030_church_liturgy_leaders.sql` (não executar a `026` nem a `031`; uma execução bem-sucedida da `030` **não** libera a `031` na mesma janela).',
+    // Texto exato da Seção 1 (reprova se janelas ou regras fixas forem alteradas)
+    const expectedSec1 = [
+      '## 1. Janelas e regras fixas',
+      '',
+      '- **Janela A (equalização do banco, sem front):** sábado, sem movimentação de usuários declarada pelo responsável.',
+      '  - Janela A escolhida: `[janela A escolhida pelo operador]`.',
+      '- **Janela B (deploy do front, banco já na versão nova):** dentro da mesma semana, em janela de manutenção.',
+      '  - Janela B agendada (obrigatória antes de iniciar a Janela A): `[janela B agendada pelo operador]`.',
+      '- **Regras fixas:**',
+      '  - A `030` e a `031` **nunca** entram na mesma janela. Se uma das duas falhar, a outra não entra.',
+      '  - A Janela B **não** pode ocorrer sem a Janela A aprovada.',
+      '  - Restauração de backup/PITR só ocorre depois de alteração efetiva (`COMMIT` confirmado ou inconclusivo), conforme a Seção 4.',
     ].join('\n');
-    assert.ok(step1.includes(expectedStep1), 'Etapa 1 da Seção 3 deve corresponder exatamente ao texto aprovado');
+    assert.ok(sec1.includes(expectedSec1), 'Seção 1 deve corresponder exatamente ao texto aprovado');
+
+    // a) Texto exato da Seção 3, Etapa 1 da Janela A (reprova se 026 voltar a ser aplicada ou to_regprocedure mudar)
+    const expectedStep1 = [
+      '  1. **Conferência da 026 e aplicação exclusiva da 030** *(evidência: `026 confirmado aplicado no piloto em 2026-12-13 por consulta de leitura`)*:',
+      '     - a) Conferir no alvo que a `026` está presente com resolução positiva das duas assinaturas usando `to_regprocedure`:',
+      '       ```sql',
+      '       select',
+      '         to_regprocedure(\'public.update_event_item(uuid,uuid,uuid,uuid,text,integer,integer,uuid,uuid,timestamptz)\') as update_event_item,',
+      '         to_regprocedure(\'public.remove_event_item(uuid,uuid,uuid,uuid,timestamptz)\') as remove_event_item;',
+      '       ```',
+      '       - Esperado: as duas colunas não nulas. Se qualquer uma for nula, parar sem alterar nada. Se a consulta falhar, parar sem alterar nada (a `026` deve ser tratada em janela separada, fora do escopo deste procedimento).',
+      '     - b) Conferir `show search_path` na mesma conexão que executará a migração, após qualquer troca de papel (`SET ROLE`), conforme a pré-condição 4 da Seção 2.',
+      '     - c) Aplicar somente `docs/sql/030_church_liturgy_leaders.sql` (não executar a `026` nem a `031`; uma execução bem-sucedida da `030` **não** libera a `031` na mesma janela).',
+    ].join('\n');
+    assert.ok(sec3.includes(expectedStep1), 'Etapa 1 da Janela A deve corresponder exatamente ao texto aprovado');
 
     // b) Texto exato da Seção 4 (reprova se perder a regra de COMMIT ou a restauração condicionada)
     const expectedSec4 = [
@@ -496,22 +514,37 @@ describe('Issue #150 — Lista simples de líderes de liturgia da igreja e filtr
     ].join('\n');
     assert.ok(sec4.includes(expectedSec4), 'Seção 4 deve corresponder exatamente ao texto aprovado');
 
-    // c) Ordem das etapas da Seção 3 por índice (reprova se etapas forem reordenadas)
+    // c) Ordem das etapas da Seção 3 por índice: Janela A -> 026 -> 030 -> verify -> Janela B -> deploy front -> verificação funcional
+    const posJanelaA = sec3.indexOf('### Janela A — Equalização do banco (sem deploy de front)');
     const pos026Check = sec3.indexOf('to_regprocedure(\'public.update_event_item(uuid,uuid,uuid,uuid,text,integer,integer,uuid,uuid,timestamptz)\')');
     const posApply030 = sec3.indexOf('Aplicar somente `docs/sql/030_church_liturgy_leaders.sql`');
     const posVerify = sec3.indexOf('Rodar `docs/sql/030_verify_church_liturgy_leaders.sql`');
-    const posFront = sec3.indexOf('Fazer o deploy do front-end correspondente.');
+    const posJanelaB = sec3.indexOf('### Janela B — Deploy do front-end (banco já na versão nova)');
+    const posFront = sec3.indexOf('Fazer o deploy do front-end novo correspondente.');
     const posFunc = sec3.indexOf('Executar a verificação funcional com papel real de `authenticated`');
     assert.ok(
-      pos026Check > -1 && posApply030 > pos026Check && posVerify > posApply030 && posFront > posVerify && posFunc > posFront,
-      'Seção 3 deve preservar a ordem: conferência 026 -> aplicação 030 -> verify 030 -> deploy front -> verificação funcional'
+      posJanelaA > -1 && pos026Check > posJanelaA && posApply030 > pos026Check && posVerify > posApply030 && posJanelaB > posVerify && posFront > posJanelaB && posFunc > posFront,
+      'Seção 3 deve preservar a ordem: Janela A -> conferência 026 -> aplicação 030 -> verify 030 -> Janela B -> deploy front -> verificação funcional'
     );
 
     // d) Seção 3 não contém a migração do outro PR (reprova se 031 aparecer como script na Seção 3)
     assert.equal(sec3.includes('docs/sql/031_update_church_member_admin.sql'), false, 'Seção 3 do 030 não pode conter o script da 031');
 
     // e) Etapa 1 contém show search_path antes da aplicação, por índice (reprova se search_path vier depois da aplicação)
-    const posSearchPath = step1.indexOf('show search_path');
+    const posSearchPath = sec3.indexOf('show search_path');
     assert.ok(posSearchPath > -1 && posSearchPath < posApply030, 'show search_path deve preceder a aplicação da 030 na Etapa 1');
+  });
+
+  // Reprova se a Janela B aparecer antes da Janela A no documento DEPLOY_PROCEDURE_030.md
+  // (caso reprovado: texto com "### Janela B" antes de "### Janela A").
+  test('Ordem estrita Janela A antes da Janela B em DEPLOY_PROCEDURE_030.md (#150)', () => {
+    const hasJanelaABeforeB = (text) => {
+      const idxA = text.indexOf('### Janela A');
+      const idxB = text.indexOf('### Janela B');
+      return idxA > -1 && idxB > -1 && idxA < idxB;
+    };
+    const proc = fs.readFileSync(path.resolve('docs/sql/DEPLOY_PROCEDURE_030.md'), 'utf8');
+    assert.equal(hasJanelaABeforeB(proc), true, 'Janela A deve preceder Janela B em DEPLOY_PROCEDURE_030.md');
+    assert.equal(hasJanelaABeforeB('### Janela B\n...\n### Janela A\n'), false, 'Deve reprovar quando Janela B aparece antes de Janela A');
   });
 });

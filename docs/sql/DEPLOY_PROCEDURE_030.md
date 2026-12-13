@@ -2,11 +2,16 @@
 
 Escopo aprovado pela product owner (opção 1): deploy em janela de manutenção controlada, tendo backup ou PITR do Supabase como caminho de volta (sem reversão por script SQL).
 
-## 1. Janela
+## 1. Janelas e regras fixas
 
-- Executar **segunda-feira antes do primeiro acesso do dia** ou **terça-feira à noite**.
-- **Não** executar no domingo entre 18h e 21h, nem em qualquer horário de uso contínuo.
-- Registrar a janela escolhida no momento do deploy: `[janela escolhida pelo operador]`.
+- **Janela A (equalização do banco, sem front):** sábado, sem movimentação de usuários declarada pelo responsável.
+  - Janela A escolhida: `[janela A escolhida pelo operador]`.
+- **Janela B (deploy do front, banco já na versão nova):** dentro da mesma semana, em janela de manutenção.
+  - Janela B agendada (obrigatória antes de iniciar a Janela A): `[janela B agendada pelo operador]`.
+- **Regras fixas:**
+  - A `030` e a `031` **nunca** entram na mesma janela. Se uma das duas falhar, a outra não entra.
+  - A Janela B **não** pode ocorrer sem a Janela A aprovada.
+  - Restauração de backup/PITR só ocorre depois de alteração efetiva (`COMMIT` confirmado ou inconclusivo), conforme a Seção 4.
 
 ## 2. Pré-condições
 
@@ -18,20 +23,40 @@ Escopo aprovado pela product owner (opção 1): deploy em janela de manutenção
 
 ## 3. Sequência
 
-1. **Conferência da 026 e aplicação exclusiva da 030** *(evidência: `026 confirmado aplicado no piloto em 2026-12-13 por consulta de leitura`)*:
-   - a) Conferir no alvo que a `026` está presente com resolução positiva das duas assinaturas usando `to_regprocedure`:
-     ```sql
-     select
-       to_regprocedure('public.update_event_item(uuid,uuid,uuid,uuid,text,integer,integer,uuid,uuid,timestamptz)') as update_event_item,
-       to_regprocedure('public.remove_event_item(uuid,uuid,uuid,uuid,timestamptz)') as remove_event_item;
-     ```
-     - Esperado: as duas colunas não nulas. Se qualquer uma for nula, parar sem alterar nada. Se a consulta falhar, parar sem alterar nada (a `026` deve ser tratada em janela separada, fora do escopo deste procedimento).
-   - b) Conferir `show search_path` na mesma conexão que executará a migração, após qualquer troca de papel (`SET ROLE`), conforme a pré-condição 4 da Seção 2.
-   - c) Aplicar somente `docs/sql/030_church_liturgy_leaders.sql` (não executar a `026` nem a `031`; uma execução bem-sucedida da `030` **não** libera a `031` na mesma janela).
-2. Rodar `docs/sql/030_verify_church_liturgy_leaders.sql` e exigir `exit 0` com `APROVADO` (`VERIFY 030 (#150) APROVADO`). Se falhar, **parar** e seguir a Seção 4 (falha após `COMMIT` ou resultado inconclusivo).
-3. Fazer o deploy do front-end correspondente.
-4. Executar a verificação funcional com papel real de `authenticated`, pela product owner, em ambiente autorizado. O agente **não** executa esse passo.
-5. Só então encerrar a manutenção no front-end e liberar o congelamento de DDL.
+### Janela A — Equalização do banco (sem deploy de front)
+
+- **Pré-condições da Janela A:**
+  - Backup ou PITR marcado antes de qualquer escrita, com retenção a confirmar pelo responsável em `[retenção confirmada pela product owner]`. A retenção deve cobrir do backup até o fim da Janela B mais uma margem.
+  - DDL congelado durante toda a janela.
+  - Janela B agendada na mesma semana (`[janela B agendada pelo operador]`). Sem essa data, a Janela A não começa.
+  - Conferir `show search_path` na mesma conexão que executará a migração, após qualquer troca de papel (`SET ROLE`), conforme a pré-condição 4 da Seção 2.
+- **Sequência da Janela A:**
+  1. **Conferência da 026 e aplicação exclusiva da 030** *(evidência: `026 confirmado aplicado no piloto em 2026-12-13 por consulta de leitura`)*:
+     - a) Conferir no alvo que a `026` está presente com resolução positiva das duas assinaturas usando `to_regprocedure`:
+       ```sql
+       select
+         to_regprocedure('public.update_event_item(uuid,uuid,uuid,uuid,text,integer,integer,uuid,uuid,timestamptz)') as update_event_item,
+         to_regprocedure('public.remove_event_item(uuid,uuid,uuid,uuid,timestamptz)') as remove_event_item;
+       ```
+       - Esperado: as duas colunas não nulas. Se qualquer uma for nula, parar sem alterar nada. Se a consulta falhar, parar sem alterar nada (a `026` deve ser tratada em janela separada, fora do escopo deste procedimento).
+     - b) Conferir `show search_path` na mesma conexão que executará a migração, após qualquer troca de papel (`SET ROLE`), conforme a pré-condição 4 da Seção 2.
+     - c) Aplicar somente `docs/sql/030_church_liturgy_leaders.sql` (não executar a `026` nem a `031`; uma execução bem-sucedida da `030` **não** libera a `031` na mesma janela).
+  2. Rodar `docs/sql/030_verify_church_liturgy_leaders.sql` e exigir `exit 0` com `APROVADO` (`VERIFY 030 (#150) APROVADO`). Se falhar, **parar** e seguir a Seção 4 (restauração condicionada ao `COMMIT`).
+  3. Registrar a checagem de catálogo pós-migração. **Não** fazer deploy de front-end nesta janela.
+- **Critério de encerramento da Janela A:** `verify` aprovado (`APROVADO`). Se não aprovado, seguir a Seção 4 (restauração condicionada ao `COMMIT`).
+- **Estado autorizado entre as janelas:** banco na versão nova e front antigo no ar. Enquanto a lista de líderes da `030` estiver vazia, criar evento com líder falha com `P0020` no front antigo. Nesse intervalo, o operador deve comunicar a equipe e **não** cadastrar nem alterar evento com líder até a Janela B (ou seguir o texto que o responsável definir).
+
+### Janela B — Deploy do front-end (banco já na versão nova)
+
+- **Pré-condições da Janela B:**
+  - Modo de manutenção do front-end (issue `#156`) implementado e testado.
+  - Janela A aprovada.
+- **Sequência da Janela B:**
+  1. Ativar o modo de manutenção no front-end.
+  2. Fazer o deploy do front-end novo correspondente.
+  3. Executar a verificação funcional com papel real de `authenticated`, pela product owner, em ambiente autorizado. O agente **não** executa esse passo.
+  4. Desativar o modo de manutenção no front-end.
+- **Critério de encerramento da Janela B:** verificação funcional aprovada pela product owner. Se reprovada, o caminho de volta é restaurar backup/PITR, com a mesma regra de `COMMIT` da Seção 4 e a perda de escritas posteriores ao ponto de recuperação registrada.
 
 ## 4. Caminho de volta
 
