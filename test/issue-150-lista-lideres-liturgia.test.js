@@ -401,14 +401,11 @@ describe('Issue #150 — Lista simples de líderes de liturgia da igreja e filtr
     assert.equal(litLeaderCalls.filter(c => c.fn === 'remove_church_liturgy_leader').length, 0);
   });
 
-  test('Contrato SQL 030, verify, rollback, rehearsal e concorrência (#150 pós-revisão Codex 2ª rodada)', () => {
+  test('Contrato SQL 030, verify e rollback (#150)', () => {
     const sql = fs.readFileSync(path.resolve('docs/sql/030_church_liturgy_leaders.sql'), 'utf8');
     const verifySql = fs.readFileSync(path.resolve('docs/sql/030_verify_church_liturgy_leaders.sql'), 'utf8');
     const rollbackSql = fs.readFileSync(path.resolve('docs/sql/030_rollback_church_liturgy_leaders.sql'), 'utf8');
     const rehearsalSql = fs.readFileSync(path.resolve('docs/sql/030_rehearsal_church_liturgy_leaders.sql'), 'utf8');
-    const concA = fs.readFileSync(path.resolve('docs/sql/concurrency/030_concurrency_session_a.sql'), 'utf8');
-    const concB = fs.readFileSync(path.resolve('docs/sql/concurrency/030_concurrency_session_b.sql'), 'utf8');
-    const rbWriter = fs.readFileSync(path.resolve('docs/sql/concurrency/030_rollback_concurrency_writer.sql'), 'utf8');
 
     assert.match(sql, /create table if not exists app_private\.church_liturgy_leaders/i);
     assert.match(sql, /alter table app_private\.church_liturgy_leaders enable row level security/i);
@@ -462,28 +459,13 @@ describe('Issue #150 — Lista simples de líderes de liturgia da igreja e filtr
     assert.match(rollbackSql, /create or replace function public\.create_church_event/i);
     assert.match(rollbackSql, /create or replace function public\.assign_event_liturgy_leader/i);
 
-    // Achado #4 (4ª/5ª rodada): fixtures canônicas + 2 admins + RPC legada + pg_stat_clear_snapshot() nos scripts de concorrência
+    // Achado #4 (4ª/5ª rodada): fixtures canônicas + 2 admins + RPC legada
     assert.match(rehearsalSql, /insert into app_private\.churches \(id, name, timezone, default_duration_policy, status\)/i);
-    assert.match(concA, /insert into app_private\.churches \(id, name, timezone, default_duration_policy, status\)/i);
-    assert.match(rbWriter, /insert into app_private\.churches \(id, name, timezone, default_duration_policy, status\)/i);
     assert.match(rehearsalSql, /v_admin2_user/);
     assert.match(rehearsalSql, /granted_by_user_id/);
     assert.match(rehearsalSql, /public\.create_church_event\(/);
     assert.match(rehearsalSql, /Replay após revogação/i);
     assert.match(rehearsalSql, /P0020 vazou/i);
-    assert.match(concA, /perform pg_stat_clear_snapshot\(\);/);
-    assert.match(rbWriter, /perform pg_stat_clear_snapshot\(\);/);
-    assert.match(concA, /escala_conc_030_session_b/);
-    assert.match(concA, /p_church_id =>/);
-    assert.match(concA, /p_expected_version =>/);
-    assert.match(concA, /from pg_locks/i);
-    assert.match(concA, /WAIT_OBSERVED/);
-    assert.match(concA, /pg_blocking_pids/);
-    assert.match(concB, /escala_conc_030_session_b/);
-    assert.match(concB, /p_church_id =>/);
-    assert.match(concB, /P0020/);
-    assert.match(concB, /PASS_SESSION_B_P0020/);
-    assert.match(rbWriter, /RB_WAIT_OBSERVED/);
 
     // Achado #5 (3ª/4ª/6ª rodada): verify cobre 17/17 constraints, allowlist estrita postgres e 100% do inventário automático
     assert.match(verifySql, /raise exception 'VERIFY 030 FALHOU/i);

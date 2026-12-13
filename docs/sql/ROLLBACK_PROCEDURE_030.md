@@ -10,6 +10,9 @@ Escopo aprovado pela product owner (opção 2): janela de manutenção com conge
 2. **DDL congelado durante toda a janela:**
    - É responsabilidade operacional de quem executa garantir que nenhuma alteração estrutural (`CREATE`, `ALTER`, `DROP`, `GRANT`, `REVOKE`) ocorra durante a janela.
    - **Como garantir no Supabase hospedado:** suspender qualquer deploy de banco, execução do Supabase CLI (`supabase db push`), edição via SQL Editor/Studio e pipelines de migração até o encerramento formal da janela.
+3. **Verificação de `search_path` antes de instalar o 026:**
+   - Antes de instalar o `026`, verifique `show search_path`. Se o valor incluir `auth`, use o papel `postgres` ou uma sessão com `search_path` sem `auth`.
+   - Se o preflight falhar com `Matriz de constraints ... diverge do baseline`, a causa provável é o `search_path`. Não altere o `026` nem o baseline. Registre a falha e pare.
 
 ## 2. Conferência antes da execução
 

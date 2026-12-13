@@ -1,0 +1,41 @@
+# Diagnóstico da divergência de preflight (026_event_program_editing.sql)
+Data: 2026-12-13
+Ambiente: Laboratório local PostgreSQL 17 (container supabase_db_escala-convites-http-lab)
+Base descartável: escala_conc_086d (clonada de escala_rehearsal_086c e descartada ao final)
+
+## 1. Saída literal do erro ao executar 026_event_program_editing.sql com supabase_admin
+Comando:
+Get-Content -Raw "D:/Github/escala-do-reino-issue-147/docs/sql/026_event_program_editing.sql" | docker exec -i supabase_db_escala-convites-http-lab psql -U supabase_admin -d escala_conc_086d -v ON_ERROR_STOP=1 -f -
+
+Saída literal (exit code 1):
+BEGIN
+SET
+SET
+psql:<stdin>:514: ERROR:  PREFLIGHT FALHOU: Matriz de constraints das tabelas do domínio diverge do baseline (1 divergências).
+CONTEXT:  PL/pgSQL function inline_code_block line 255 at RAISE
+
+## 2. Constraint divergente identificada
+- Tabela: app_private.event_planning_receipts
+- Nome da constraint: event_planning_receipts_user_id_fkey
+- Tipo: f (FOREIGN KEY), confupdtype = a, confdeltype = r, confmatchtype = s, convalidated = t, condeferrable = f, condeferred = f
+- Definição esperada pelo 026 (linha 271):
+  FOREIGN KEY (user_id) REFERENCES auth.users(id) ON DELETE RESTRICT
+- Definição retornada por pg_get_constraintdef(k.oid) na sessão supabase_admin:
+  FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE RESTRICT
+
+## 3. Comparação com escala_rehearsal_086c (baseline) e causa raiz
+- Na sessão supabase_admin em escala_conc_086d: 1 divergência (event_planning_receipts_user_id_fkey).
+- Na sessão postgres em escala_conc_086d: 0 divergências.
+- Na sessão supabase_admin em escala_rehearsal_086c: 1 divergência (exatamente a mesma: event_planning_receipts_user_id_fkey).
+- Na sessão postgres em escala_rehearsal_086c: 0 divergências.
+
+Causa raiz:
+- SHOW search_path em supabase_admin: "$user", public, auth, extensions
+- SHOW search_path em postgres: "$user", public, extensions
+- No PostgreSQL, pg_get_constraintdef(oid) omite o qualificador de schema (auth.) quando o schema referenciado (auth) está presente no search_path da sessão.
+- Como 026_event_program_editing.sql não fixa search_path antes do bloco $preflight$ (linhas 32-40) e compara pg_get_constraintdef(k.oid) literalmente com 'FOREIGN KEY (user_id) REFERENCES auth.users(id) ON DELETE RESTRICT', a comparação falha sempre que a sessão executora tem `auth` no `search_path`.
+- Portanto, não há divergência real de DDL/catálogo entre escala_rehearsal_086c e escala_conc_086d.
+
+## 4. Risco no piloto (jvpctgqudvjealzileib)
+- Pode ocorrer no piloto se 026_event_program_editing.sql for executado por uma role/conexão cujo search_path inclua `auth` (por exemplo, `supabase_admin` ou papel equivalente cuja configuração inclua `auth` no search_path), pois o script 026 não normaliza `search_path` no preflight.
+- O piloto não foi acessado para verificar o search_path efetivo da role lá utilizada.
