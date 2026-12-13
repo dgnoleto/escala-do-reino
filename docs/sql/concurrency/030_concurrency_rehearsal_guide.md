@@ -149,3 +149,38 @@ Registrar **Status HTTP** e **código/SQLSTATE do corpo da resposta** em colunas
 | H5 | Conta de outra igreja: todas as 6 RPCs recusadas uniformemente (sem vazar `P0020`) | Todas as 6 RPCs | `403` / `400` | `42501` | Pendente |
 | H6 | Replay autorizado (sem efeito duplicado) e replay pós-revogação/remoção da lista | Criação (2 RPCs), lista e designação | `200` / `403` ou `400` | `00000` / `42501` | Pendente |
 | H7 | Inspeção de catálogo pós-instalação (`030_verify_church_liturgy_leaders.sql`) | Catálogo | — | `00000` | Pendente |
+
+---
+
+## 5. Auditoria isolada automatizada do PR #154 (`run_isolated_pr_audit.ps1`) — CONCLUÍDA NO LAB (13/12/2026)
+
+Script versionado neste repositório: `docs/sql/concurrency/run_isolated_pr_audit.ps1` (SHA-256: `C1FDE8A12816CB27609F36704D2FC4ACA84C509736D9EC2CA259A348B942232B`).
+
+### 5.1 Comando de execução
+
+```powershell
+powershell -NoProfile -ExecutionPolicy Bypass -File "docs/sql/concurrency/run_isolated_pr_audit.ps1" -TargetPR 154 -OutLogPath "docs/sql/concurrency/2026-12-13-auditoria-log-bruto-030.txt"
+```
+
+Configuração isolada aplicada sobre `escala_rehearsal_086c` em base descartável (`escala_conc_086d`, descartada ao final):
+- `docs/sql/026_event_program_editing.sql`
+- `docs/sql/030_church_liturgy_leaders.sql`
+- **Sem** `031_update_church_member_admin.sql` (`has_031_update_member = f`).
+
+### 5.2 Controle positivo do instrumento de escrita e espera ativa de flush
+
+Antes e depois da janela de suspensão, o script executa escritas controladas como dono da base descartável (`UPDATE app_private.members` em campo de texto + `INSERT app_private.audit_entries`), substituindo qualquer `sleep` fixo por consulta ativa (polling) em `pg_stat_user_tables` até o delta esperado aparecer, com timeout explícito de `5000ms` (falha e invalida a prova se expirar):
+
+- **Antes da janela (`ANTES_DA_JANELA`):** `POS_CTRL_OK`, `flush_wait_ms=276ms` (`polls=1`, `timeout=5000ms`); `app_private.members`: `n_tup_upd 1->2 (+1)`, MD5 `446f862f... -> ac5d7ac9...` (`changed=True`); `app_private.audit_entries`: `n_tup_ins 18->19 (+1)`, MD5 `952ba907... -> 94aff5b4...` (`changed=True`).
+- **Depois da janela (`DEPOIS_DA_JANELA`):** `POS_CTRL_OK`, `flush_wait_ms=243ms` (`polls=1`, `timeout=5000ms`); `app_private.members`: `n_tup_upd 2->3 (+1)`, MD5 `ac5d7ac9... -> 02a9545e...` (`changed=True`); `app_private.audit_entries`: `n_tup_ins 19->20 (+1)`, MD5 `94aff5b4... -> 4acab301...` (`changed=True`).
+
+### 5.3 Transitividade por análise textual explícita (não prova de catálogo)
+
+- **Método rotulado explicitamente como análise textual** (não prova de catálogo): extração sobre `prosrc` (sem comentários nem literais de string) pela expressão regular `([a-z_][a-z0-9_]*\.)?([a-z_][a-z0-9_]*)\s*\(`, resolvida recursivamente contra o catálogo inteiro (`pg_proc` em `public`, `app_private`, `auth` e `pg_catalog`), com verificação de ausência de DML, de `EXECUTE` dinâmico (`format()` + `EXECUTE`) e de identificadores não resolvidos.
+- **`pg_depend`** é registrado apenas como **informação complementar (não suficiente para PL/pgSQL)**.
+- **Resultado (`026 + 030`, sem `031`):** universo sem filtro de **75** funções `SECURITY DEFINER` (`45` escritoras revogadas no inventário, `26` chamáveis não escritoras, `4` não chamáveis); **26/26** aprovadas na análise textual (lista candidata completa e folhas `pg_catalog`, `auth.uid()` e helpers `app_private.*` publicadas no log); **26/26** executadas como `authenticated` sob suspensão com `d_ins=0, d_upd=0, d_del=0, md5_diff=0` nas 24 tabelas de `app_private`; **9/9** escritas diretas sob `USAGE` temporário recusadas com `42501` (`permission denied for table ...`) e `USAGE` revogado (`f`) antes do descarte.
+
+### 5.4 Evidência bruta própria do PR #154
+
+- Arquivo UTF-8 (sem BOM): `docs/sql/concurrency/2026-12-13-auditoria-log-bruto-030.txt`
+- SHA-256: `102D2B3BF56FF7336580F8D91CB823A3CD645859E35EA60B8C5B820D7486E240`
