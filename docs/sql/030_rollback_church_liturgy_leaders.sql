@@ -1,50 +1,22 @@
 -- ============================================================================
 -- 030_rollback_church_liturgy_leaders.sql
 -- Reversão transacional segura da migração 030 (Issue #150).
--- Revisão corretiva 6 — pós-5ª rodada do Codex (Opção A, 12/12/2026)
+-- Escopo Opção 2: janela de manutenção com congelamento de DDL e front-end
+-- em modo de manutenção (sem barreira de admissão externa).
 --
--- PROCEDIMENTO OPERACIONAL DE BARREIRA DE ADMISSÃO E QUIESCÊNCIA (OBRIGATÓRIO):
---   Consultar `pg_stat_activity` isoladamente NÃO fecha a janela contra novos
---   escritores; ela funciona apenas como verificação adicional de drenagem.
---   Em ambiente compartilhado, executar estritamente nesta ordem (scripts
---   dedicados em docs/sql/concurrency/030_rollback_admission_suspend.sql e
---   030_rollback_admission_reopen.sql; detalhes no guia):
---     Passo 1 (Suspender admissão — Opção A: inventário automático, sem lista fixa):
---       (a) Executar `030_rollback_admission_suspend.sql`, que gera
---           dinamicamente no próprio script o inventário de TODAS as funções
---           SECURITY DEFINER de `public` (e de `app_private` chamadas por
---           `public`) que escrevem em tabelas do escopo (incluindo eventos,
---           participantes, itens de programação, auditoria e recibos), valida
---           via `to_regprocedure` e revoga `EXECUTE` de `authenticated` e
---           `anon`, além de revogar acessos diretos de `authenticated` e `anon`
---           em todas as tabelas de `app_private`;
---       (b) CAMINHOS FORA DE RPCs (Parte B): jobs externos, Edge Functions e
---           conexões com papel de serviço (`service_role`) ou de dono
---           (`postgres`/`supabase_admin`) NÃO são cobertos pela revogação de
---           `EXECUTE`; a regra operacional é pausar todas essas integrações
---           antes da drenagem, mesmo não havendo `pg_cron` nem `pgmq`
---           instalados no baseline canônico;
---       (c) Verificar em OUTRA sessão a ACL efetiva (`has_function_privilege` /
---           `has_table_privilege` = false) e a recusa (`42501`) durante a
---           suspensão.
---     Passo 2 (Drenar escritores já admitidos): aguardar conclusão das
---       transações já em voo, usando `pg_stat_activity` apenas como
---       verificação adicional de drenagem.
---     Passo 3 (Executar este rollback): transação única sob `READ COMMITTED`
---       com `lock_timeout = '5s'`; valida `to_regprocedure` antes do REVOKE
---       interno, reforça REVOKE nas RPCs e tabelas envolvidas para
---       `authenticated` e `anon`, mantém os locks internos na ordem canônica
---       (`church_liturgy_leaders` -> `events` -> `event_planning_receipts` ->
---       `audit_entries` -> `command_receipts`), reconsulta `pg_stat_activity`
---       apenas como diagnóstico adicional, bloqueia com `P0001` se houver dados
---       dependentes, restaura definições anteriores + ACLs e dropa objetos da
---       030 mantendo a suspensão até o COMMIT.
---     Passo 4 (Reabrir admissão após COMMIT): executar
---       `030_rollback_admission_reopen.sql` e comprovar em OUTRA sessão, com
---       chamada autenticada válida (não sonda `28000`) e papel efetivo
---       registrado, que a operação volta a produzir o efeito esperado e que
---       `has_function_privilege('authenticated', ...)` é true em todas as
---       assinaturas reabertas.
+-- PROCEDIMENTO OPERACIONAL (JANELA DE MANUTENÇÃO — SEM BARREIRA DE ADMISSÃO):
+--   1. Ativar modo de manutenção no front-end e congelar DDL antes da janela.
+--   2. Executar a pré-verificação (030_verify_church_liturgy_leaders.sql) e as
+--      consultas de existência da Seção 2 do procedimento.
+--   3. Executar este rollback: transação única sob `READ COMMITTED` com
+--      `lock_timeout = '5s'`; mantém os locks internos na ordem canônica
+--      (`church_liturgy_leaders` -> `events` -> `event_planning_receipts` ->
+--      `audit_entries` -> `command_receipts`), consulta `pg_stat_activity`
+--      apenas como diagnóstico adicional, bloqueia com `P0001` se houver dados
+--      dependentes, restaura definições anteriores + ACLs (`GRANT EXECUTE ...
+--      TO authenticated` nas três funções restauradas) e dropa objetos da 030.
+--   4. Executar a conferência pós-rollback (Seção 4 do procedimento) e a
+--      verificação funcional com papel `authenticated` antes de reabrir.
 --
 -- ISOLAMENTO EXPLÍCITO (`BEGIN ISOLATION LEVEL READ COMMITTED`):
 --   Fixado explicitamente porque sob REPEATABLE READ/SERIALIZABLE o snapshot
@@ -73,10 +45,7 @@
 --      na MESMA transação.
 -- ============================================================================
 
-\if :{?skip_tx_wrapper}
-\else
 begin isolation level read committed;
-\endif
 
 set local lock_timeout = '5s';
 set local statement_timeout = '30s';
@@ -139,7 +108,7 @@ begin
   lock table app_private.audit_entries in share row exclusive mode;
   lock table app_private.command_receipts in share row exclusive mode;
 
-  -- Verificação adicional de atividade (NÃO substitui a barreira de admissão prévia)
+  -- Verificação adicional de atividade em outras sessões
   select count(*)
   into v_active_other_sessions
   from pg_stat_activity
@@ -148,7 +117,7 @@ begin
     and state in ('active', 'idle in transaction', 'idle in transaction (aborted)');
 
   if v_active_other_sessions > 0 then
-    raise notice 'ROLLBACK 030 DIAGNÓSTICO: % outra(s) sessão(ões) ativa(s) em pg_stat_activity (verificação adicional; a proteção depende da barreira de admissão prévia + LOCK TABLE).',
+    raise notice 'ROLLBACK 030 DIAGNÓSTICO: % outra(s) sessão(ões) ativa(s) em pg_stat_activity (verificação adicional; a proteção depende da janela de manutenção + LOCK TABLE).',
       v_active_other_sessions;
   end if;
 
@@ -401,7 +370,7 @@ end;
 $function$;
 
 alter function public.create_church_event_edition(uuid, uuid, text, text, timestamptz, timestamptz, uuid, text) owner to postgres;
-revoke all on function public.create_church_event_edition(uuid, uuid, text, text, timestamptz, timestamptz, uuid, text) from public, anon, authenticated, service_role;
+revoke all on function public.create_church_event_edition(uuid, uuid, text, text, timestamptz, timestamptz, uuid, text) from public, anon, service_role;
 
 -- Restaura public.create_church_event (corpo verbatim de docs/sql/016_member_lifecycle_effective.sql, linhas 2210-2431)
 create or replace function public.create_church_event(
@@ -628,7 +597,7 @@ end;
 $function$;
 
 alter function public.create_church_event(uuid, uuid, text, text, timestamptz, timestamptz, uuid) owner to postgres;
-revoke all on function public.create_church_event(uuid, uuid, text, text, timestamptz, timestamptz, uuid) from public, anon, authenticated, service_role;
+revoke all on function public.create_church_event(uuid, uuid, text, text, timestamptz, timestamptz, uuid) from public, anon, service_role;
 
 -- Restaura public.assign_event_liturgy_leader (definição canônica pré-030)
 create or replace function public.assign_event_liturgy_leader(
@@ -770,14 +739,15 @@ end;
 $function$;
 
 alter function public.assign_event_liturgy_leader(uuid, uuid, uuid, uuid, integer) owner to postgres;
-revoke all on function public.assign_event_liturgy_leader(uuid, uuid, uuid, uuid, integer) from public, anon, authenticated, service_role;
+revoke all on function public.assign_event_liturgy_leader(uuid, uuid, uuid, uuid, integer) from public, anon, service_role;
+
+grant execute on function public.create_church_event_edition(uuid, uuid, text, text, timestamptz, timestamptz, uuid, text) to authenticated;
+grant execute on function public.create_church_event(uuid, uuid, text, text, timestamptz, timestamptz, uuid) to authenticated;
+grant execute on function public.assign_event_liturgy_leader(uuid, uuid, uuid, uuid, integer) to authenticated;
 
 drop function if exists public.remove_church_liturgy_leader(uuid, uuid, uuid);
 drop function if exists public.add_church_liturgy_leader(uuid, uuid, uuid);
 drop function if exists public.list_church_liturgy_leaders(uuid);
 drop table if exists app_private.church_liturgy_leaders;
 
-\if :{?skip_tx_wrapper}
-\else
 commit;
-\endif

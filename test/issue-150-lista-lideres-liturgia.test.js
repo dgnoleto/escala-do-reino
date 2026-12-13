@@ -439,7 +439,10 @@ describe('Issue #150 — Lista simples de líderes de liturgia da igreja e filtr
     assert.match(rollbackSql, /023b_event_creation_security_hardening\.sql/);
     assert.match(rollbackSql, /025_atomic_event_planning_installer\.sql/);
 
-    assert.equal(/grant execute on function/i.test(rollbackSql), false);
+    assert.match(rollbackSql, /grant execute on function public\.create_church_event_edition\(uuid, uuid, text, text, timestamptz, timestamptz, uuid, text\) to authenticated;/i);
+    assert.match(rollbackSql, /grant execute on function public\.create_church_event\(uuid, uuid, text, text, timestamptz, timestamptz, uuid\) to authenticated;/i);
+    assert.match(rollbackSql, /grant execute on function public\.assign_event_liturgy_leader\(uuid, uuid, uuid, uuid, integer\) to authenticated;/i);
+    assert.equal(/grant execute on function[\s\S]*to\s+[^;]*\b(anon|public)\b/i.test(rollbackSql), false);
     assert.match(rollbackSql, /begin isolation level read committed;/i);
     assert.match(rollbackSql, /transaction_isolation'\) <> 'read committed'/i);
     assert.match(rollbackSql, /BARREIRA DE ADMISSÃO/i);

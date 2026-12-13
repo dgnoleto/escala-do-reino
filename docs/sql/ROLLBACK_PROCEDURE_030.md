@@ -11,8 +11,8 @@ Escopo aprovado pela product owner (opção 2): janela de manutenção com conge
    - É responsabilidade operacional de quem executa garantir que nenhuma alteração estrutural (`CREATE`, `ALTER`, `DROP`, `GRANT`, `REVOKE`) ocorra durante a janela.
    - **Como garantir no Supabase hospedado:** suspender qualquer deploy de banco, execução do Supabase CLI (`supabase db push`), edição via SQL Editor/Studio e pipelines de migração até o encerramento formal da janela.
 3. **Verificação de `search_path` antes de instalar o 026:**
-   - Antes de instalar o `026`, verifique `show search_path`. Se o valor incluir `auth`, use o papel `postgres` ou uma sessão com `search_path` sem `auth`.
-   - Se o preflight falhar com `Matriz de constraints ... diverge do baseline`, a causa provável é o `search_path`. Não altere o `026` nem o baseline. Registre a falha e pare.
+   - Conferir `show search_path` na mesma conexão que executará o `026`, após qualquer troca de papel (`SET ROLE`).
+   - Atribuir a falha de preflight a `search_path` somente depois de identificar a constraint divergente e a diferença de representação (`REFERENCES users(id)` vs `REFERENCES auth.users(id)`), registrada no diagnóstico (`docs/sql/concurrency/2026-12-13-diagnostico-preflight-026.txt`). Não altere o `026` nem o baseline.
 
 ## 2. Conferência antes da execução
 
@@ -42,8 +42,9 @@ Esperado antes do rollback: todas as colunas retornam identificador não nulo.
 3. Executar o script transacional de reversão:
    - Arquivo: `docs/sql/030_rollback_church_liturgy_leaders.sql`
    - O script roda em transação única sob `READ COMMITTED`, trava as tabelas envolvidas, verifica ausência de dados dependentes em `app_private.church_liturgy_leaders`, `command_receipts` e `audit_entries` (abortando com `P0001` se houver dados), restaura `create_church_event_edition`, `create_church_event` e `assign_event_liturgy_leader` e remove os objetos da 030.
-4. Executar a conferência pós-rollback da Seção 4.
-5. Encerrar a janela de manutenção no front-end e liberar o congelamento de DDL somente após todas as conferências passarem.
+4. Executar a conferência pós-rollback da Seção 4 (incluindo `has_function_privilege('authenticated', ..., 'EXECUTE') = true`).
+5. **Verificação funcional antes de reabrir o front-end (executada exclusivamente por operador/PO):** o operador executa chamada funcional com papel real de `authenticated` em ambiente de teste autorizado pela product owner, ou no piloto pela própria product owner. O agente **não** executa este passo.
+6. Encerrar a janela de manutenção no front-end e liberar o congelamento de DDL somente após todas as conferências e a verificação funcional passarem.
 
 ## 4. Conferência depois da execução
 
@@ -55,15 +56,18 @@ select
   to_regprocedure('public.remove_church_liturgy_leader(uuid, uuid, uuid)') as fn_remove_must_be_null,
   to_regprocedure('public.create_church_event_edition(uuid, uuid, text, text, timestamptz, timestamptz, uuid, text)') as fn_create_edition_restored,
   to_regprocedure('public.create_church_event(uuid, uuid, text, text, timestamptz, timestamptz, uuid)') as fn_create_event_restored,
-  to_regprocedure('public.assign_event_liturgy_leader(uuid, uuid, uuid, uuid, integer)') as fn_assign_restored;
+  to_regprocedure('public.assign_event_liturgy_leader(uuid, uuid, uuid, uuid, integer)') as fn_assign_restored,
+  has_function_privilege('authenticated', 'public.create_church_event_edition(uuid, uuid, text, text, timestamptz, timestamptz, uuid, text)', 'EXECUTE') as priv_create_edition_auth,
+  has_function_privilege('authenticated', 'public.create_church_event(uuid, uuid, text, text, timestamptz, timestamptz, uuid)', 'EXECUTE') as priv_create_event_auth,
+  has_function_privilege('authenticated', 'public.assign_event_liturgy_leader(uuid, uuid, uuid, uuid, integer)', 'EXECUTE') as priv_assign_auth;
 ```
 
-Esperado após o rollback: os quatro primeiros campos são `NULL` e os três últimos são não nulos.
+Esperado após o rollback: os quatro primeiros campos são `NULL`, os três seguintes são não nulos e as três verificações de permissão (`priv_*_auth`) são `true`.
 
 ## 5. Critério de parada e de retorno
 
 - **Parada:** se houver dados dependentes (`P0001`), falha de lock (`55P03`) ou qualquer erro SQL no passo 3, a transação sofre `ROLLBACK` automático. **Não** reabrir o front-end nem prosseguir; escalar para conciliação explícita dos dados.
-- **Retorno:** se a conferência pós-rollback da Seção 4 falhar (objeto esperado ausente ou objeto da 030 remanescente), manter o front-end em manutenção, preservar os logs de execução e restaurar/reaplicar `docs/sql/030_church_liturgy_leaders.sql` somente após análise do responsável.
+- **Retorno:** se a conferência pós-rollback da Seção 4 ou a verificação funcional do passo 5 falhar (objeto esperado ausente, permissão `authenticated` ausente ou objeto da 030 remanescente), manter o front-end em manutenção, preservar os logs de execução e restaurar/reaplicar `docs/sql/030_church_liturgy_leaders.sql` somente após análise do responsável.
 
 ## 6. Risco residual aceito
 
