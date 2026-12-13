@@ -10,7 +10,10 @@ Escopo aprovado pela product owner (opção 1): deploy em janela de manutenção
   - Janela B agendada (obrigatória antes de iniciar a Janela A): `[janela B agendada pelo operador]`.
 - **Regras fixas:**
   - A `030` e a `031` **nunca** entram na mesma janela. Se uma das duas falhar, a outra não entra.
-  - A Janela B **não** pode ocorrer sem a Janela A aprovada.
+  - A Janela A da `030` acontece primeiro; a Janela A da `031` só começa depois que a da `030` estiver aprovada.
+  - As duas Janelas A ocorrem na mesma semana e antes da Janela B.
+  - Cada Janela A tem seu próprio backup ou PITR marcado antes de qualquer escrita, de modo que a restauração de uma não afete a outra.
+  - A Janela B só começa com as duas Janelas A aprovadas.
   - Restauração de backup/PITR só ocorre depois de alteração efetiva (`COMMIT` confirmado ou inconclusivo), conforme a Seção 4.
 
 ## 2. Pré-condições

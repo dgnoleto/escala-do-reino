@@ -482,7 +482,10 @@ describe('Issue #150 — Lista simples de líderes de liturgia da igreja e filtr
       '  - Janela B agendada (obrigatória antes de iniciar a Janela A): `[janela B agendada pelo operador]`.',
       '- **Regras fixas:**',
       '  - A `030` e a `031` **nunca** entram na mesma janela. Se uma das duas falhar, a outra não entra.',
-      '  - A Janela B **não** pode ocorrer sem a Janela A aprovada.',
+      '  - A Janela A da `030` acontece primeiro; a Janela A da `031` só começa depois que a da `030` estiver aprovada.',
+      '  - As duas Janelas A ocorrem na mesma semana e antes da Janela B.',
+      '  - Cada Janela A tem seu próprio backup ou PITR marcado antes de qualquer escrita, de modo que a restauração de uma não afete a outra.',
+      '  - A Janela B só começa com as duas Janelas A aprovadas.',
       '  - Restauração de backup/PITR só ocorre depois de alteração efetiva (`COMMIT` confirmado ou inconclusivo), conforme a Seção 4.',
     ].join('\n');
     assert.ok(sec1.includes(expectedSec1), 'Seção 1 deve corresponder exatamente ao texto aprovado');
@@ -546,5 +549,30 @@ describe('Issue #150 — Lista simples de líderes de liturgia da igreja e filtr
     const proc = fs.readFileSync(path.resolve('docs/sql/DEPLOY_PROCEDURE_030.md'), 'utf8');
     assert.equal(hasJanelaABeforeB(proc), true, 'Janela A deve preceder Janela B em DEPLOY_PROCEDURE_030.md');
     assert.equal(hasJanelaABeforeB('### Janela B\n...\n### Janela A\n'), false, 'Deve reprovar quando Janela B aparece antes de Janela A');
+  });
+
+  // Reprova se a Janela A da 031 aparecer antes da Janela A da 030 na Seção 1,
+  // ou se a Janela B aparecer antes de qualquer uma das duas
+  // (casos reprovados: "A Janela A da 031 ... A Janela A da 030" e "Janela B ... Janela A da 030 ... Janela A da 031").
+  test('Ordem das duas Janelas A (030 antes da 031) e Janela B depois na Seção 1 de DEPLOY_PROCEDURE_030.md (#150)', () => {
+    const hasValidWindowOrder = (sec1Text) => {
+      const idxA030 = sec1Text.indexOf('A Janela A da `030`');
+      const idxA031 = sec1Text.indexOf('a Janela A da `031`');
+      const idxB = sec1Text.indexOf('A Janela B só começa com as duas Janelas A aprovadas.');
+      return idxA030 > -1 && idxA031 > idxA030 && idxB > idxA031;
+    };
+    const proc = fs.readFileSync(path.resolve('docs/sql/DEPLOY_PROCEDURE_030.md'), 'utf8').replace(/\r\n/g, '\n');
+    const sec1 = proc.slice(proc.indexOf('## 1. Janelas e regras fixas\n'), proc.indexOf('## 2. Pré-condições\n'));
+    assert.equal(hasValidWindowOrder(sec1), true, 'Seção 1 deve ordenar Janela A da 030 -> Janela A da 031 -> Janela B');
+    assert.equal(
+      hasValidWindowOrder('a Janela A da `031` ... A Janela A da `030` ... A Janela B só começa com as duas Janelas A aprovadas.'),
+      false,
+      'Deve reprovar se Janela A da 031 aparecer antes da Janela A da 030'
+    );
+    assert.equal(
+      hasValidWindowOrder('A Janela B só começa com as duas Janelas A aprovadas. ... A Janela A da `030` ... a Janela A da `031`'),
+      false,
+      'Deve reprovar se Janela B aparecer antes de qualquer das duas Janelas A'
+    );
   });
 });
