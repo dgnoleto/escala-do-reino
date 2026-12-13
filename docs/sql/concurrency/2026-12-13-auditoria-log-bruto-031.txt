@@ -1,15 +1,20 @@
 ===============================================================================
 AUDITORIA ISOLADA: PR #155 (Issue #147 — Migration 031)
-Data: 13/12/2026 09:35:53 -03:00 | Commit HEAD na execucao: dfe947e048b8c3e76b57edec3c47d81aed7e1b37
+Data: 13/12/2026 10:18:36 -03:00 | Commit HEAD na execucao: eda9a58f63fc3968a0011004871d1b3ad8f117ba
 Contêiner: supabase_db_escala-convites-http-lab | Base descartável: escala_conc_086d (de escala_rehearsal_086c)
-Comando: powershell -NoProfile -ExecutionPolicy Bypass -File "docs/sql/concurrency/run_isolated_pr_audit.ps1" -TargetPR 155 -OutLogPath "D:\Github\escala-do-reino-issue-147\docs\sql\concurrency\2026-12-13-auditoria-log-bruto-031.txt"
+Comando: powershell -NoProfile -ExecutionPolicy Bypass -File "docs/sql/concurrency/run_isolated_pr_audit.ps1" -TargetPR 155 -OutLogPath "docs/sql/concurrency/2026-12-13-auditoria-log-bruto-031.txt"
 SQLs instaladas sobre baseline: docs/sql/026_event_program_editing.sql, docs/sql/031_update_church_member_admin.sql
 Confirmacao: Migration 030 NAO instalada nesta configuracao.
 ===============================================================================
 
 [SECAO A] INSTALACAO ISOLADA, VERIFY E CONFIGURACAO DE ESTATISTICAS
-INSTALL_026_CODE=0 INSTALL_MIGR_CODE=0 VERIFY_CODE=0
-psql:/tmp/iso_verify.sql:374: NOTICE:  VERIFY 031 (#147) APROVADO: 35/35 constraints conferidas por definição, trigger monotônico (tgfoid+tgtype=19), sobrecargas=1, allowlist ACL estrita, RLS e universo SECURITY DEFINER (73 funções, 0 com PUBLIC/NULL) conferidos.
+INSTALL_026_CODE=0 INSTALL_MIGR_CODE=0 VERIFY_CODE=0 PGRST_DB_SCHEMAS=public
+set_config 
+------------
+ public
+(1 row)
+
+psql:/tmp/iso_verify.sql:433: NOTICE:  VERIFY 031 (#147) APROVADO: 35/35 constraints conferidas por definição, trigger monotônico (tgfoid+tgtype=19), sobrecargas=1, allowlist ACL estrita, RLS, MAINTAIN/escape/PostgREST e universo SECURITY DEFINER (73 funções, 0 com PUBLIC/NULL) conferidos.
 DO
 TRACK_COUNTS=on
 
@@ -18,8 +23,8 @@ TRACK_COUNTS=on
 --- PR #155 (026+031, sem 030): 031 Sessions A & B (update_church_member_admin -> P0019) ---
 A_EXIT=0 B_EXIT=0
 A STDERR:
-psql:/tmp/iso_a.sql:154: NOTICE:  SESSION_A_READY_HOLDING_LOCK pid=32272 app=escala_conc_031_session_a version=2026-12-13T12:35:57.467898Z
-psql:/tmp/iso_a.sql:154: NOTICE:  WAIT_OBSERVED session_b_pid=32287 session_b_app=escala_conc_031_session_b blocked_by_pid=32272 lock_type=advisory lock_mode=ExclusiveLock lock_target=advisory(1254849172,3114946510,objsubid=2)
+psql:/tmp/iso_a.sql:154: NOTICE:  SESSION_A_READY_HOLDING_LOCK pid=41957 app=escala_conc_031_session_a version=2026-12-13T13:18:38.791624Z
+psql:/tmp/iso_a.sql:154: NOTICE:  WAIT_OBSERVED session_b_pid=41978 session_b_app=escala_conc_031_session_b blocked_by_pid=41957 lock_type=advisory lock_mode=ExclusiveLock lock_target=advisory(1254849172,3114946510,objsubid=2)
 psql:/tmp/iso_a.sql:171: NOTICE:  PASS_SESSION_A preserved_display_name=Alvo Editado Sessao A
 
 B STDERR:
@@ -29,20 +34,20 @@ psql:/tmp/iso_b.sql:72: NOTICE:  PASS_SESSION_B_P0019 sqlstate=P0019 final_name=
 --- PR #155 (sem 030): V1 DIRETA (Edicao x Emissao) ---
 A_EXIT=0 B_EXIT=0
 A STDERR:
-psql:/tmp/iso_a.sql:131: NOTICE:  INV_ISSUE_A_READY pid=32359 role=authenticated ver0=2026-12-13T12:36:07.339807Z
-psql:/tmp/iso_a.sql:131: NOTICE:  WAIT_OBSERVED variant=edit_x_issue session_b_pid=32374 blocked_by_pid=32359 lock_type=advisory lock_mode=ExclusiveLock lock_target=advisory(1254849172,2668845633,objsubid=2)
+psql:/tmp/iso_a.sql:131: NOTICE:  INV_ISSUE_A_READY pid=42040 role=authenticated ver0=2026-12-13T13:18:41.732468Z
+psql:/tmp/iso_a.sql:131: NOTICE:  WAIT_OBSERVED variant=edit_x_issue session_b_pid=42054 blocked_by_pid=42040 lock_type=advisory lock_mode=ExclusiveLock lock_target=advisory(1254849172,2668845633,objsubid=2)
 psql:/tmp/iso_a.sql:138: NOTICE:  PASS_INV_ISSUE_A_COMMITTED
 
 B STDERR:
-psql:/tmp/iso_b.sql:42: NOTICE:  INV_ISSUE_B_EXECUTED role=authenticated inv_id=93227e52-501a-48af-a21a-7c5d23f013fc recipient=emissao.b@exemplo.com
+psql:/tmp/iso_b.sql:42: NOTICE:  INV_ISSUE_B_EXECUTED role=authenticated inv_id=92d4e08f-b616-4481-8d62-791876db7e66 recipient=emissao.b@exemplo.com
 psql:/tmp/iso_b.sql:84: NOTICE:  PASS_INV_ISSUE_B_VERIFIED member_name=Alvo Emissao Editado A contact=editado.a@exemplo.com invite_recipient=emissao.b@exemplo.com redeemed=null access=0 receipts_edit=1 receipts_issue=1 auth_users_intact=2
 
 
 --- PR #155 (sem 030): V2 DIRETA (Edicao x Reemissao) ---
 A_EXIT=0 B_EXIT=0
 A STDERR:
-psql:/tmp/iso_a.sql:146: NOTICE:  INV_REISSUE_A_READY pid=32430 role=authenticated prev_revoked=t
-psql:/tmp/iso_a.sql:146: NOTICE:  WAIT_OBSERVED variant=edit_x_reissue session_b_pid=32451 blocked_by_pid=32430 lock_type=advisory lock_mode=ExclusiveLock lock_target=advisory(1254849172,3545553539,objsubid=2)
+psql:/tmp/iso_a.sql:146: NOTICE:  INV_REISSUE_A_READY pid=42124 role=authenticated prev_revoked=t
+psql:/tmp/iso_a.sql:146: NOTICE:  WAIT_OBSERVED variant=edit_x_reissue session_b_pid=42139 blocked_by_pid=42124 lock_type=advisory lock_mode=ExclusiveLock lock_target=advisory(1254849172,3545553539,objsubid=2)
 psql:/tmp/iso_a.sql:153: NOTICE:  PASS_INV_REISSUE_A_COMMITTED
 
 B STDERR:
@@ -52,8 +57,8 @@ psql:/tmp/iso_b.sql:87: NOTICE:  PASS_INV_REISSUE_B_P0026 role=authenticated sql
 --- PR #155 (sem 030): V3 DIRETA (Edicao x Resgate) ---
 A_EXIT=0 B_EXIT=0
 A STDERR:
-psql:/tmp/iso_a.sql:154: NOTICE:  INV_REDEEM_A_READY pid=32520 role=authenticated access_granted=t
-psql:/tmp/iso_a.sql:154: NOTICE:  WAIT_OBSERVED variant=edit_x_redeem session_b_pid=32534 blocked_by_pid=32520 lock_type=advisory lock_mode=ExclusiveLock lock_target=advisory(1254849172,385047830,objsubid=2)
+psql:/tmp/iso_a.sql:154: NOTICE:  INV_REDEEM_A_READY pid=42201 role=authenticated access_granted=t
+psql:/tmp/iso_a.sql:154: NOTICE:  WAIT_OBSERVED variant=edit_x_redeem session_b_pid=42216 blocked_by_pid=42201 lock_type=advisory lock_mode=ExclusiveLock lock_target=advisory(1254849172,385047830,objsubid=2)
 psql:/tmp/iso_a.sql:161: NOTICE:  PASS_INV_REDEEM_A_COMMITTED
 
 B STDERR:
@@ -65,37 +70,37 @@ psql:/tmp/iso_b.sql:98: NOTICE:  PASS_INV_REDEEM_B_P0026 role=authenticated sqls
 === V1 INVERSA: Emissão (B) confirma primeiro -> Edição (A) recebe P0026 ===
 FIRST_EXIT=0 SECOND_EXIT=0
 --- FIRST STDERR ---
-psql:/tmp/invrev_first.sql:70: NOTICE:  INV_REV_V1_B_READY pid=32588 role=authenticated
-psql:/tmp/invrev_first.sql:70: NOTICE:  WAIT_OBSERVED variant=inverse_issue waiter_pid=32610 blocker_pid=32588 lock_type=advisory lock_mode=ExclusiveLock lock_target=advisory(1254849172,2668845633,objsubid=2)
+psql:/tmp/invrev_first.sql:70: NOTICE:  INV_REV_V1_B_READY pid=42271 role=authenticated
+psql:/tmp/invrev_first.sql:70: NOTICE:  WAIT_OBSERVED variant=inverse_issue waiter_pid=42286 blocker_pid=42271 lock_type=advisory lock_mode=ExclusiveLock lock_target=advisory(1254849172,2668845633,objsubid=2)
 psql:/tmp/invrev_first.sql:72: NOTICE:  PASS_INV_REV_V1_B_COMMITTED_FIRST
 
 --- SECOND STDERR ---
-psql:/tmp/invrev_second.sql:47: NOTICE:  PASS_INV_REV_V1_A_P0026 role=authenticated sqlstate=P0026 member_name=Alvo Emissao 031 contact=orig.emissao@exemplo.com ver_preserved=t invite_recipient=emissao.b@exemplo.com redeemed=f access=0 receipts_edit=0 receipts_issue=1 auth_users_intact=2
+psql:/tmp/invrev_second.sql:53: NOTICE:  PASS_INV_REV_V1_A_P0026 role=authenticated sqlstate=P0026 member_name=Alvo Emissao 031 contact=orig.emissao@exemplo.com ver_preserved=t invite_recipient=emissao.b@exemplo.com redeemed=f access=0 receipts_edit=0 receipts_issue=1 auth_users_intact=2
 
 
 === V2 INVERSA: Edição (B) confirma primeiro -> Reemissão (A) revoga v1 editado e emite v2 ===
 FIRST_EXIT=0 SECOND_EXIT=0
 --- FIRST STDERR ---
-psql:/tmp/invrev_first.sql:73: NOTICE:  INV_REV_V2_B_READY pid=32664 role=authenticated
-psql:/tmp/invrev_first.sql:73: NOTICE:  WAIT_OBSERVED variant=inverse_reissue waiter_pid=32679 blocker_pid=32664 lock_type=advisory lock_mode=ExclusiveLock lock_target=advisory(1254849172,3545553539,objsubid=2)
+psql:/tmp/invrev_first.sql:73: NOTICE:  INV_REV_V2_B_READY pid=42347 role=authenticated
+psql:/tmp/invrev_first.sql:73: NOTICE:  WAIT_OBSERVED variant=inverse_reissue waiter_pid=42362 blocker_pid=42347 lock_type=advisory lock_mode=ExclusiveLock lock_target=advisory(1254849172,3545553539,objsubid=2)
 psql:/tmp/invrev_first.sql:75: NOTICE:  PASS_INV_REV_V2_B_COMMITTED_FIRST
 
 --- SECOND STDERR ---
 psql:/tmp/invrev_second.sql:21: NOTICE:  INV_REV_V2_A_EXECUTED role=authenticated prev_revoked=t
-psql:/tmp/invrev_second.sql:46: NOTICE:  PASS_INV_REV_V2_FINAL member_name=Alvo Reemissao Editado B contact=edicao.b@exemplo.com ver_advanced=t open_invite=reemissao.v2@exemplo.com revoked_v1_recipient=edicao.b@exemplo.com revoked_cnt=1 access=0 receipts_edit=1 receipts_issue=2 auth_users_intact=2
+psql:/tmp/invrev_second.sql:55: NOTICE:  PASS_INV_REV_V2_FINAL member_name=Alvo Reemissao Editado B contact=edicao.b@exemplo.com ver_advanced=t open_invite=reemissao.v2@exemplo.com revoked_v1_recipient=edicao.b@exemplo.com revoked_cnt=1 access=0 receipts_edit=1 receipts_issue=2 auth_users_intact=2
 
 
 === V3 INVERSA (precondição limpa): Edição (B) confirma primeiro -> Resgate (A) recebe 42501 ===
 FIRST_EXIT=0 SECOND_EXIT=0
 --- FIRST STDERR ---
 psql:/tmp/invrev_first.sql:50: NOTICE:  PRECONDITION_V3_CLEAN auth_users_for_recipient=0 recipient=convidado.limpo@exemplo.com
-psql:/tmp/invrev_first.sql:102: NOTICE:  INV_REV_V3_B_READY b_pid=32736 role=authenticated ver0=2026-12-13T12:36:36.448481Z sqlstate=00000
-psql:/tmp/invrev_first.sql:102: NOTICE:  WAIT_OBSERVED variant=inverse_redeem b_confirmed_first_pid=32736 a_waited_pid=32758 a_pg_blocking_pids_before_b_commit={32736} lock_type=advisory lock_mode=ExclusiveLock lock_target=advisory(1254849172,385047830,objsubid=2)
-psql:/tmp/invrev_first.sql:113: NOTICE:  PASS_INV_REV_V3_B_COMMITTED_FIRST b_pid=32736 b_pg_blocking_pids_after_commit={}
+psql:/tmp/invrev_first.sql:102: NOTICE:  INV_REV_V3_B_READY b_pid=42417 role=authenticated ver0=2026-12-13T13:18:56.159958Z sqlstate=00000
+psql:/tmp/invrev_first.sql:102: NOTICE:  WAIT_OBSERVED variant=inverse_redeem b_confirmed_first_pid=42417 a_waited_pid=42432 a_pg_blocking_pids_before_b_commit={42417} lock_type=advisory lock_mode=ExclusiveLock lock_target=advisory(1254849172,385047830,objsubid=2)
+psql:/tmp/invrev_first.sql:113: NOTICE:  PASS_INV_REV_V3_B_COMMITTED_FIRST b_pid=42417 b_pg_blocking_pids_after_commit={}
 
 --- SECOND STDERR ---
-psql:/tmp/invrev_second.sql:76: NOTICE:  A_POST_B_COMMIT_READ a_pid=32758 a_pg_blocking_pids_after_b_commit={} invitation_id=90f216e5-32e4-4a69-b2d7-c65089bd64cf recipient_seen_by_a=editado.antes.resgate@exemplo.com redeemed_at_is_null=t revoked_at_is_null=t a_auth_email=convidado.limpo@exemplo.com read_new_state=t
-psql:/tmp/invrev_second.sql:76: NOTICE:  PASS_INV_REV_V3_A_42501 a_pid=32758 role=authenticated sqlstate=42501 msg=Convite nÃ£o associado a esta conta. | member_name=Alvo Resgate Editado B contact=editado.antes.resgate@exemplo.com ver_advanced=t invite_recipient=editado.antes.resgate@exemplo.com redeemed=f access=0 receipts_edit=1 receipts_issue=1 receipts_redeem=0 auth_email_intact=convidado.limpo@exemplo.com
+psql:/tmp/invrev_second.sql:85: NOTICE:  A_POST_B_COMMIT_READ a_pid=42432 a_pg_blocking_pids_after_b_commit={} invitation_id=988e9820-0963-4430-93b8-c9aef373cc47 recipient_seen_by_a=editado.antes.resgate@exemplo.com redeemed_at_is_null=t revoked_at_is_null=t a_auth_email=convidado.limpo@exemplo.com read_new_state=t
+psql:/tmp/invrev_second.sql:85: NOTICE:  PASS_INV_REV_V3_A_42501 a_pid=42432 role=authenticated sqlstate=42501 msg=Convite nÃ£o associado a esta conta. | member_name=Alvo Resgate Editado B contact=editado.antes.resgate@exemplo.com ver_advanced=t invite_recipient=editado.antes.resgate@exemplo.com redeemed=f access=0 receipts_edit=1 receipts_issue=1 receipts_redeem=0 auth_email_intact=convidado.limpo@exemplo.com
 
 
 ALL_INVERSE_VARIANTS_OK
@@ -152,132 +157,132 @@ SELECT 24
 SEED_CODE=0
 
 --- CONTROLE POSITIVO POR TABELA (ANTES_DA_JANELA) ---
-POS_CTRL_TBL | app_private.access_invitations                   | op=INSERT(access_invitations pos) | d_ins=+1 d_upd=+0 | md5:c4865a62->2005ddb2(chg=True) | VALIDADA
-POS_CTRL_TBL | app_private.access_requests                      | op=UPDATE(updated_at)           | d_ins=+0 d_upd=+1 | md5:78128f16->19d15230(chg=True) | VALIDADA
-POS_CTRL_TBL | app_private.assignments                          | op=UPDATE(updated_at)           | d_ins=+0 d_upd=+1 | md5:777fab3f->370fd7e9(chg=True) | VALIDADA
-POS_CTRL_TBL | app_private.audit_entries                        | op=INSERT(audit_entries)        | d_ins=+1 d_upd=+0 | md5:e55ed23a->c10724f7(chg=True) | VALIDADA
-POS_CTRL_TBL | app_private.church_access                        | op=UPDATE(updated_at)           | d_ins=+0 d_upd=+1 | md5:bead1e8e->af8288ce(chg=True) | VALIDADA
-POS_CTRL_TBL | app_private.churches                             | op=UPDATE(updated_at)           | d_ins=+0 d_upd=+1 | md5:53135d1a->e232fc69(chg=True) | VALIDADA
-POS_CTRL_TBL | app_private.command_receipts                     | op=UPDATE(created_at)           | d_ins=+0 d_upd=+1 | md5:a255c894->fec0e5e4(chg=True) | VALIDADA
-POS_CTRL_TBL | app_private.event_items                          | op=UPDATE(updated_at)           | d_ins=+0 d_upd=+1 | md5:59ab760a->3f4fc7bf(chg=True) | VALIDADA
-POS_CTRL_TBL | app_private.event_planning_receipts              | op=UPDATE(created_at)           | d_ins=+0 d_upd=+1 | md5:0d30fe22->6845d4b1(chg=True) | VALIDADA
-POS_CTRL_TBL | app_private.event_type_activity_receipts         | op=UPDATE(created_at)           | d_ins=+0 d_upd=+1 | md5:c628762b->325f2d52(chg=True) | VALIDADA
-POS_CTRL_TBL | app_private.event_types                          | op=UPDATE(updated_at)           | d_ins=+0 d_upd=+1 | md5:26a39f40->ea8944c2(chg=True) | VALIDADA
-POS_CTRL_TBL | app_private.events                               | op=UPDATE(updated_at)           | d_ins=+0 d_upd=+1 | md5:1f6a6c8e->c98ee632(chg=True) | VALIDADA
-POS_CTRL_TBL | app_private.member_permission_receipts           | op=UPDATE(created_at)           | d_ins=+0 d_upd=+1 | md5:4a5d4694->430db34d(chg=True) | VALIDADA
-POS_CTRL_TBL | app_private.member_qualifications                | op=UPDATE(updated_at)           | d_ins=+0 d_upd=+1 | md5:1757c7e8->efa5cb34(chg=True) | VALIDADA
-POS_CTRL_TBL | app_private.members                              | op=UPDATE(updated_at)           | d_ins=+0 d_upd=+1 | md5:cef1e36c->9796df87(chg=True) | VALIDADA
-POS_CTRL_TBL | app_private.service_template_activities          | op=UPDATE(updated_at)           | d_ins=+0 d_upd=+1 | md5:8070edca->ccb24563(chg=True) | VALIDADA
-POS_CTRL_TBL | app_private.service_template_parallel_services   | op=UPDATE(updated_at)           | d_ins=+0 d_upd=+1 | md5:21b151fd->161e3164(chg=True) | VALIDADA
-POS_CTRL_TBL | app_private.service_template_receipts            | op=UPDATE(created_at)           | d_ins=+0 d_upd=+1 | md5:d164c67c->cbbf7545(chg=True) | VALIDADA
-POS_CTRL_TBL | app_private.service_templates                    | op=UPDATE(updated_at)           | d_ins=+0 d_upd=+1 | md5:ca3e8ed0->190edb9b(chg=True) | VALIDADA
-POS_CTRL_TBL | app_private.standard_activities                  | op=UPDATE(updated_at)           | d_ins=+0 d_upd=+1 | md5:0e82f9ab->955741cf(chg=True) | VALIDADA
-POS_CTRL_TBL | app_private.team_memberships                     | op=UPDATE(updated_at)           | d_ins=+0 d_upd=+1 | md5:dcf1d4ec->2f7f9d0b(chg=True) | VALIDADA
-POS_CTRL_TBL | app_private.team_roles                           | op=UPDATE(updated_at)           | d_ins=+0 d_upd=+1 | md5:50a0f6b7->0207082a(chg=True) | VALIDADA
-POS_CTRL_TBL | app_private.teams                                | op=UPDATE(updated_at)           | d_ins=+0 d_upd=+1 | md5:1a9f74c9->a9df1037(chg=True) | VALIDADA
-POS_CTRL_TBL | auth.users                                       | op=UPDATE(auth.users pos_uid)   | d_ins=+0 d_upd=+1 | md5:a9cf04de->dd25df8f(chg=True) | VALIDADA
-POS_CTRL_SUMMARY phase=ANTES_DA_JANELA tables=24 flush_wait_ms=334 timeout_ms=5000 polls=1 flushed=True all_valid=True
+POS_CTRL_TBL | app_private.access_invitations                   | op=INSERT(access_invitations pos) | d_ins=+1 d_upd=+0 | md5:5cf795f3->14a16eea(chg=True) | VALIDADA
+POS_CTRL_TBL | app_private.access_requests                      | op=UPDATE(updated_at)           | d_ins=+0 d_upd=+1 | md5:a138930c->8ee05a5e(chg=True) | VALIDADA
+POS_CTRL_TBL | app_private.assignments                          | op=UPDATE(updated_at)           | d_ins=+0 d_upd=+1 | md5:33bd9f76->264d6d6a(chg=True) | VALIDADA
+POS_CTRL_TBL | app_private.audit_entries                        | op=INSERT(audit_entries)        | d_ins=+1 d_upd=+0 | md5:a1a9b326->af3cab36(chg=True) | VALIDADA
+POS_CTRL_TBL | app_private.church_access                        | op=UPDATE(updated_at)           | d_ins=+0 d_upd=+1 | md5:27965e61->ce0c637e(chg=True) | VALIDADA
+POS_CTRL_TBL | app_private.churches                             | op=UPDATE(updated_at)           | d_ins=+0 d_upd=+1 | md5:2fe3eb73->6279708e(chg=True) | VALIDADA
+POS_CTRL_TBL | app_private.command_receipts                     | op=UPDATE(created_at)           | d_ins=+0 d_upd=+1 | md5:a51868d6->c7ec52a5(chg=True) | VALIDADA
+POS_CTRL_TBL | app_private.event_items                          | op=UPDATE(updated_at)           | d_ins=+0 d_upd=+1 | md5:217a05a0->daf2bac0(chg=True) | VALIDADA
+POS_CTRL_TBL | app_private.event_planning_receipts              | op=UPDATE(created_at)           | d_ins=+0 d_upd=+1 | md5:97d97116->11ddc0df(chg=True) | VALIDADA
+POS_CTRL_TBL | app_private.event_type_activity_receipts         | op=UPDATE(created_at)           | d_ins=+0 d_upd=+1 | md5:5084e5aa->9e59286d(chg=True) | VALIDADA
+POS_CTRL_TBL | app_private.event_types                          | op=UPDATE(updated_at)           | d_ins=+0 d_upd=+1 | md5:39610e8d->8b920955(chg=True) | VALIDADA
+POS_CTRL_TBL | app_private.events                               | op=UPDATE(updated_at)           | d_ins=+0 d_upd=+1 | md5:4e7e2aaa->ccea751f(chg=True) | VALIDADA
+POS_CTRL_TBL | app_private.member_permission_receipts           | op=UPDATE(created_at)           | d_ins=+0 d_upd=+1 | md5:05abe492->d53bc7de(chg=True) | VALIDADA
+POS_CTRL_TBL | app_private.member_qualifications                | op=UPDATE(updated_at)           | d_ins=+0 d_upd=+1 | md5:d7b4cd47->50ca849d(chg=True) | VALIDADA
+POS_CTRL_TBL | app_private.members                              | op=UPDATE(updated_at)           | d_ins=+0 d_upd=+1 | md5:73128f4c->9c123a43(chg=True) | VALIDADA
+POS_CTRL_TBL | app_private.service_template_activities          | op=UPDATE(updated_at)           | d_ins=+0 d_upd=+1 | md5:05e3adc0->1cb3a5b8(chg=True) | VALIDADA
+POS_CTRL_TBL | app_private.service_template_parallel_services   | op=UPDATE(updated_at)           | d_ins=+0 d_upd=+1 | md5:77f70ac0->3f3f0ad2(chg=True) | VALIDADA
+POS_CTRL_TBL | app_private.service_template_receipts            | op=UPDATE(created_at)           | d_ins=+0 d_upd=+1 | md5:f6d14c93->aa7f73c1(chg=True) | VALIDADA
+POS_CTRL_TBL | app_private.service_templates                    | op=UPDATE(updated_at)           | d_ins=+0 d_upd=+1 | md5:08297bb7->32462146(chg=True) | VALIDADA
+POS_CTRL_TBL | app_private.standard_activities                  | op=UPDATE(updated_at)           | d_ins=+0 d_upd=+1 | md5:f5b328f6->d6b43dca(chg=True) | VALIDADA
+POS_CTRL_TBL | app_private.team_memberships                     | op=UPDATE(updated_at)           | d_ins=+0 d_upd=+1 | md5:bb5b56b7->94d18f20(chg=True) | VALIDADA
+POS_CTRL_TBL | app_private.team_roles                           | op=UPDATE(updated_at)           | d_ins=+0 d_upd=+1 | md5:c1d2c0f3->7cbd639d(chg=True) | VALIDADA
+POS_CTRL_TBL | app_private.teams                                | op=UPDATE(updated_at)           | d_ins=+0 d_upd=+1 | md5:c83eca6a->7b3154a2(chg=True) | VALIDADA
+POS_CTRL_TBL | auth.users                                       | op=UPDATE(auth.users pos_uid)   | d_ins=+0 d_upd=+1 | md5:17be7e09->2a9fc253(chg=True) | VALIDADA
+POS_CTRL_SUMMARY phase=ANTES_DA_JANELA tables=24 flush_wait_ms=280 timeout_ms=5000 polls=1 flushed=True all_valid=True
 SUSPEND_CODE=0
-psql:/tmp/iso_sus.sql:381: NOTICE:  SUSPEND_031_SCHEMAS exposed=public scope_all=app_private,public
-psql:/tmp/iso_sus.sql:381: NOTICE:  PUBLIC_PRECHECK_OK public_fn_leaks=0 public_rel_leaks=0 public_col_leaks=0
-psql:/tmp/iso_sus.sql:381: NOTICE:  SUSPEND_031_FN_REVOKED idx=1 sig=app_private.has_church_settings_access(uuid, boolean)
-psql:/tmp/iso_sus.sql:381: NOTICE:  SUSPEND_031_FN_REVOKED idx=2 sig=app_private.is_event_type_used(uuid, uuid, text)
-psql:/tmp/iso_sus.sql:381: NOTICE:  SUSPEND_031_FN_REVOKED idx=3 sig=app_private.is_service_template_used(uuid, uuid, text)
-psql:/tmp/iso_sus.sql:381: NOTICE:  SUSPEND_031_FN_REVOKED idx=4 sig=app_private.is_standard_activity_used(uuid, uuid, text)
-psql:/tmp/iso_sus.sql:381: NOTICE:  SUSPEND_031_FN_REVOKED idx=5 sig=public.add_team_member(uuid, uuid, uuid, uuid)
-psql:/tmp/iso_sus.sql:381: NOTICE:  SUSPEND_031_FN_REVOKED idx=6 sig=public.assign_event_liturgy_leader(uuid, uuid, uuid, uuid, integer)
-psql:/tmp/iso_sus.sql:381: NOTICE:  SUSPEND_031_FN_REVOKED idx=7 sig=public.assign_event_participant(uuid, uuid, uuid, uuid, uuid, uuid, uuid, text)
-psql:/tmp/iso_sus.sql:381: NOTICE:  SUSPEND_031_FN_REVOKED idx=8 sig=public.assign_team_leader(uuid, uuid, uuid, uuid, integer)
-psql:/tmp/iso_sus.sql:381: NOTICE:  SUSPEND_031_FN_REVOKED idx=9 sig=public.cancel_church_event(uuid, uuid, uuid, text, integer)
-psql:/tmp/iso_sus.sql:381: NOTICE:  SUSPEND_031_FN_REVOKED idx=10 sig=public.check_church_creation_eligibility()
-psql:/tmp/iso_sus.sql:381: NOTICE:  SUSPEND_031_FN_REVOKED idx=11 sig=public.create_church_event(uuid, uuid, text, text, timestamp with time zone, timestamp with time zone, uuid)
-psql:/tmp/iso_sus.sql:381: NOTICE:  SUSPEND_031_FN_REVOKED idx=12 sig=public.create_church_event_edition(uuid, uuid, text, text, timestamp with time zone, timestamp with time zone, uuid, text)
-psql:/tmp/iso_sus.sql:381: NOTICE:  SUSPEND_031_FN_REVOKED idx=13 sig=public.create_church_member(uuid, uuid, text)
-psql:/tmp/iso_sus.sql:381: NOTICE:  SUSPEND_031_FN_REVOKED idx=14 sig=public.create_church_team(uuid, uuid, text, uuid)
-psql:/tmp/iso_sus.sql:381: NOTICE:  SUSPEND_031_FN_REVOKED idx=15 sig=public.create_event_item(uuid, uuid, uuid, text, text, integer, integer, uuid, uuid, integer)
-psql:/tmp/iso_sus.sql:381: NOTICE:  SUSPEND_031_FN_REVOKED idx=16 sig=public.create_event_type(uuid, uuid, text, text)
-psql:/tmp/iso_sus.sql:381: NOTICE:  SUSPEND_031_FN_REVOKED idx=17 sig=public.create_my_church(uuid, text, text, text, text, text, text)
-psql:/tmp/iso_sus.sql:381: NOTICE:  SUSPEND_031_FN_REVOKED idx=18 sig=public.create_service_template(uuid, uuid, uuid, text, text, jsonb, jsonb)
-psql:/tmp/iso_sus.sql:381: NOTICE:  SUSPEND_031_FN_REVOKED idx=19 sig=public.create_standard_activity(uuid, uuid, text, integer, text, text)
-psql:/tmp/iso_sus.sql:381: NOTICE:  SUSPEND_031_FN_REVOKED idx=20 sig=public.create_team_role(uuid, uuid, uuid, text, text)
-psql:/tmp/iso_sus.sql:381: NOTICE:  SUSPEND_031_FN_REVOKED idx=21 sig=public.deactivate_church_member(uuid, uuid, uuid, text)
-psql:/tmp/iso_sus.sql:381: NOTICE:  SUSPEND_031_FN_REVOKED idx=22 sig=public.decide_access_request(uuid, uuid, uuid, text)
-psql:/tmp/iso_sus.sql:381: NOTICE:  SUSPEND_031_FN_REVOKED idx=23 sig=public.delete_event_type(uuid, uuid, uuid)
-psql:/tmp/iso_sus.sql:381: NOTICE:  SUSPEND_031_FN_REVOKED idx=24 sig=public.delete_service_template(uuid, uuid)
-psql:/tmp/iso_sus.sql:381: NOTICE:  SUSPEND_031_FN_REVOKED idx=25 sig=public.delete_standard_activity(uuid, uuid, uuid)
-psql:/tmp/iso_sus.sql:381: NOTICE:  SUSPEND_031_FN_REVOKED idx=26 sig=public.finish_event_service(uuid, uuid, uuid, integer)
-psql:/tmp/iso_sus.sql:381: NOTICE:  SUSPEND_031_FN_REVOKED idx=27 sig=public.get_create_church_receipt(uuid)
-psql:/tmp/iso_sus.sql:381: NOTICE:  SUSPEND_031_FN_REVOKED idx=28 sig=public.get_create_member_receipt(uuid, uuid)
-psql:/tmp/iso_sus.sql:381: NOTICE:  SUSPEND_031_FN_REVOKED idx=29 sig=public.get_event_program(uuid, uuid)
-psql:/tmp/iso_sus.sql:381: NOTICE:  SUSPEND_031_FN_REVOKED idx=30 sig=public.get_invitation_command_receipt(uuid)
-psql:/tmp/iso_sus.sql:381: NOTICE:  SUSPEND_031_FN_REVOKED idx=31 sig=public.get_invitation_details(text)
-psql:/tmp/iso_sus.sql:381: NOTICE:  SUSPEND_031_FN_REVOKED idx=32 sig=public.get_member_lifecycle_receipt(uuid)
-psql:/tmp/iso_sus.sql:381: NOTICE:  SUSPEND_031_FN_REVOKED idx=33 sig=public.get_my_access_request(uuid)
-psql:/tmp/iso_sus.sql:381: NOTICE:  SUSPEND_031_FN_REVOKED idx=34 sig=public.get_my_church_access()
-psql:/tmp/iso_sus.sql:381: NOTICE:  SUSPEND_031_FN_REVOKED idx=35 sig=public.get_service_template(uuid)
-psql:/tmp/iso_sus.sql:381: NOTICE:  SUSPEND_031_FN_REVOKED idx=36 sig=public.grant_member_qualification(uuid, uuid, uuid, uuid, uuid)
-psql:/tmp/iso_sus.sql:381: NOTICE:  SUSPEND_031_FN_REVOKED idx=37 sig=public.instantiate_service_template(uuid, uuid, uuid)
-psql:/tmp/iso_sus.sql:381: NOTICE:  SUSPEND_031_FN_REVOKED idx=38 sig=public.issue_church_invitation(uuid, uuid, uuid, text)
-psql:/tmp/iso_sus.sql:381: NOTICE:  SUSPEND_031_FN_REVOKED idx=39 sig=public.list_church_access_requests(uuid, text, integer, integer)
-psql:/tmp/iso_sus.sql:381: NOTICE:  SUSPEND_031_FN_REVOKED idx=40 sig=public.list_church_events(uuid, text, integer, integer)
-psql:/tmp/iso_sus.sql:381: NOTICE:  SUSPEND_031_FN_REVOKED idx=41 sig=public.list_church_invitations(uuid, text, integer, integer)
-psql:/tmp/iso_sus.sql:381: NOTICE:  SUSPEND_031_FN_REVOKED idx=42 sig=public.list_church_members(uuid, integer, integer)
-psql:/tmp/iso_sus.sql:381: NOTICE:  SUSPEND_031_FN_REVOKED idx=43 sig=public.list_church_members_admin(uuid, text, integer, integer)
-psql:/tmp/iso_sus.sql:381: NOTICE:  SUSPEND_031_FN_REVOKED idx=44 sig=public.list_church_members_for_team(uuid)
-psql:/tmp/iso_sus.sql:381: NOTICE:  SUSPEND_031_FN_REVOKED idx=45 sig=public.list_church_team_roles(uuid, uuid)
-psql:/tmp/iso_sus.sql:381: NOTICE:  SUSPEND_031_FN_REVOKED idx=46 sig=public.list_church_teams(uuid)
-psql:/tmp/iso_sus.sql:381: NOTICE:  SUSPEND_031_FN_REVOKED idx=47 sig=public.list_event_assignments(uuid, uuid)
-psql:/tmp/iso_sus.sql:381: NOTICE:  SUSPEND_031_FN_REVOKED idx=48 sig=public.list_event_types(uuid, boolean)
-psql:/tmp/iso_sus.sql:381: NOTICE:  SUSPEND_031_FN_REVOKED idx=49 sig=public.list_member_qualifications(uuid, uuid)
-psql:/tmp/iso_sus.sql:381: NOTICE:  SUSPEND_031_FN_REVOKED idx=50 sig=public.list_service_templates(uuid, boolean, uuid)
-psql:/tmp/iso_sus.sql:381: NOTICE:  SUSPEND_031_FN_REVOKED idx=51 sig=public.list_standard_activities(uuid, boolean)
-psql:/tmp/iso_sus.sql:381: NOTICE:  SUSPEND_031_FN_REVOKED idx=52 sig=public.list_team_members(uuid, uuid)
-psql:/tmp/iso_sus.sql:381: NOTICE:  SUSPEND_031_FN_REVOKED idx=53 sig=public.manage_church_admin(uuid, uuid, text, uuid)
-psql:/tmp/iso_sus.sql:381: NOTICE:  SUSPEND_031_FN_REVOKED idx=54 sig=public.publish_event_program(uuid, uuid, uuid)
-psql:/tmp/iso_sus.sql:381: NOTICE:  SUSPEND_031_FN_REVOKED idx=55 sig=public.redeem_invitation_confirm_name(uuid, text, text)
-psql:/tmp/iso_sus.sql:381: NOTICE:  SUSPEND_031_FN_REVOKED idx=56 sig=public.redeem_invitation_propose_name(uuid, text, text)
-psql:/tmp/iso_sus.sql:381: NOTICE:  SUSPEND_031_FN_REVOKED idx=57 sig=public.remove_event_item(uuid, uuid, uuid, uuid, timestamp with time zone)
-psql:/tmp/iso_sus.sql:381: NOTICE:  SUSPEND_031_FN_REVOKED idx=58 sig=public.remove_team_member(uuid, uuid, uuid, uuid)
-psql:/tmp/iso_sus.sql:381: NOTICE:  SUSPEND_031_FN_REVOKED idx=59 sig=public.reorder_event_items(uuid, uuid, uuid, uuid[])
-psql:/tmp/iso_sus.sql:381: NOTICE:  SUSPEND_031_FN_REVOKED idx=60 sig=public.replace_event_participant(uuid, uuid, uuid, uuid, text, text)
-psql:/tmp/iso_sus.sql:381: NOTICE:  SUSPEND_031_FN_REVOKED idx=61 sig=public.restore_church_member(uuid, uuid, uuid, text)
-psql:/tmp/iso_sus.sql:381: NOTICE:  SUSPEND_031_FN_REVOKED idx=62 sig=public.revoke_member_qualification(uuid, uuid, uuid, uuid, uuid)
-psql:/tmp/iso_sus.sql:381: NOTICE:  SUSPEND_031_FN_REVOKED idx=63 sig=public.save_event_program_draft(uuid, uuid, uuid)
-psql:/tmp/iso_sus.sql:381: NOTICE:  SUSPEND_031_FN_REVOKED idx=64 sig=public.set_event_duration_policy(uuid, uuid, uuid, text)
-psql:/tmp/iso_sus.sql:381: NOTICE:  SUSPEND_031_FN_REVOKED idx=65 sig=public.start_event_service(uuid, uuid, uuid, integer)
-psql:/tmp/iso_sus.sql:381: NOTICE:  SUSPEND_031_FN_REVOKED idx=66 sig=public.toggle_event_type_status(uuid, uuid, uuid)
-psql:/tmp/iso_sus.sql:381: NOTICE:  SUSPEND_031_FN_REVOKED idx=67 sig=public.toggle_service_template_status(uuid, uuid, boolean)
-psql:/tmp/iso_sus.sql:381: NOTICE:  SUSPEND_031_FN_REVOKED idx=68 sig=public.toggle_standard_activity_status(uuid, uuid, uuid)
-psql:/tmp/iso_sus.sql:381: NOTICE:  SUSPEND_031_FN_REVOKED idx=69 sig=public.update_church_member_admin(uuid, uuid, uuid, text, text, text)
-psql:/tmp/iso_sus.sql:381: NOTICE:  SUSPEND_031_FN_REVOKED idx=70 sig=public.update_event_item(uuid, uuid, uuid, uuid, text, integer, integer, uuid, uuid, timestamp with time zone)
-psql:/tmp/iso_sus.sql:381: NOTICE:  SUSPEND_031_FN_REVOKED idx=71 sig=public.update_event_type(uuid, uuid, uuid, text, text)
-psql:/tmp/iso_sus.sql:381: NOTICE:  SUSPEND_031_FN_REVOKED idx=72 sig=public.update_service_template(uuid, uuid, uuid, text, text, jsonb, jsonb)
-psql:/tmp/iso_sus.sql:381: NOTICE:  SUSPEND_031_FN_REVOKED idx=73 sig=public.update_standard_activity(uuid, uuid, uuid, text, integer, text, text)
-psql:/tmp/iso_sus.sql:381: NOTICE:  SUSPEND_031_REL_REVOKED idx=1 rel=app_private.access_invitations kind=r
-psql:/tmp/iso_sus.sql:381: NOTICE:  SUSPEND_031_REL_REVOKED idx=2 rel=app_private.access_requests kind=r
-psql:/tmp/iso_sus.sql:381: NOTICE:  SUSPEND_031_REL_REVOKED idx=3 rel=app_private.assignments kind=r
-psql:/tmp/iso_sus.sql:381: NOTICE:  SUSPEND_031_REL_REVOKED idx=4 rel=app_private.audit_entries kind=r
-psql:/tmp/iso_sus.sql:381: NOTICE:  SUSPEND_031_REL_REVOKED idx=5 rel=app_private.church_access kind=r
-psql:/tmp/iso_sus.sql:381: NOTICE:  SUSPEND_031_REL_REVOKED idx=6 rel=app_private.churches kind=r
-psql:/tmp/iso_sus.sql:381: NOTICE:  SUSPEND_031_REL_REVOKED idx=7 rel=app_private.command_receipts kind=r
-psql:/tmp/iso_sus.sql:381: NOTICE:  SUSPEND_031_REL_REVOKED idx=8 rel=app_private.event_items kind=r
-psql:/tmp/iso_sus.sql:381: NOTICE:  SUSPEND_031_REL_REVOKED idx=9 rel=app_private.event_planning_receipts kind=r
-psql:/tmp/iso_sus.sql:381: NOTICE:  SUSPEND_031_REL_REVOKED idx=10 rel=app_private.event_type_activity_receipts kind=r
-psql:/tmp/iso_sus.sql:381: NOTICE:  SUSPEND_031_REL_REVOKED idx=11 rel=app_private.event_types kind=r
-psql:/tmp/iso_sus.sql:381: NOTICE:  SUSPEND_031_REL_REVOKED idx=12 rel=app_private.events kind=r
-psql:/tmp/iso_sus.sql:381: NOTICE:  SUSPEND_031_REL_REVOKED idx=13 rel=app_private.member_permission_receipts kind=r
-psql:/tmp/iso_sus.sql:381: NOTICE:  SUSPEND_031_REL_REVOKED idx=14 rel=app_private.member_qualifications kind=r
-psql:/tmp/iso_sus.sql:381: NOTICE:  SUSPEND_031_REL_REVOKED idx=15 rel=app_private.members kind=r
-psql:/tmp/iso_sus.sql:381: NOTICE:  SUSPEND_031_REL_REVOKED idx=16 rel=app_private.service_template_activities kind=r
-psql:/tmp/iso_sus.sql:381: NOTICE:  SUSPEND_031_REL_REVOKED idx=17 rel=app_private.service_template_parallel_services kind=r
-psql:/tmp/iso_sus.sql:381: NOTICE:  SUSPEND_031_REL_REVOKED idx=18 rel=app_private.service_template_receipts kind=r
-psql:/tmp/iso_sus.sql:381: NOTICE:  SUSPEND_031_REL_REVOKED idx=19 rel=app_private.service_templates kind=r
-psql:/tmp/iso_sus.sql:381: NOTICE:  SUSPEND_031_REL_REVOKED idx=20 rel=app_private.standard_activities kind=r
-psql:/tmp/iso_sus.sql:381: NOTICE:  SUSPEND_031_REL_REVOKED idx=21 rel=app_private.team_memberships kind=r
-psql:/tmp/iso_sus.sql:381: NOTICE:  SUSPEND_031_REL_REVOKED idx=22 rel=app_private.team_roles kind=r
-psql:/tmp/iso_sus.sql:381: NOTICE:  SUSPEND_031_REL_REVOKED idx=23 rel=app_private.teams kind=r
-psql:/tmp/iso_sus.sql:381: NOTICE:  SUSPEND_031_COMMIT_READY rpcs_revoked=73 relations_revoked=23 cols_revoked=0 roles=authenticated,anon,PUBLIC window_verify=PASS
-ACL_SNAPSHOT_CAPTURED b64_len=82672 sha256=c7f2cfdcaa9faa1aa4caffece0918a8394e5634a5fc838fb97a144107fa92592
+psql:/tmp/iso_sus.sql:402: NOTICE:  SUSPEND_031_SCHEMAS exposed=public scope_all=app_private,public
+psql:/tmp/iso_sus.sql:402: NOTICE:  PUBLIC_PRECHECK_OK public_fn_leaks=0 public_rel_leaks=0 public_col_leaks=0
+psql:/tmp/iso_sus.sql:402: NOTICE:  SUSPEND_031_FN_REVOKED idx=1 sig=app_private.has_church_settings_access(uuid, boolean)
+psql:/tmp/iso_sus.sql:402: NOTICE:  SUSPEND_031_FN_REVOKED idx=2 sig=app_private.is_event_type_used(uuid, uuid, text)
+psql:/tmp/iso_sus.sql:402: NOTICE:  SUSPEND_031_FN_REVOKED idx=3 sig=app_private.is_service_template_used(uuid, uuid, text)
+psql:/tmp/iso_sus.sql:402: NOTICE:  SUSPEND_031_FN_REVOKED idx=4 sig=app_private.is_standard_activity_used(uuid, uuid, text)
+psql:/tmp/iso_sus.sql:402: NOTICE:  SUSPEND_031_FN_REVOKED idx=5 sig=public.add_team_member(uuid, uuid, uuid, uuid)
+psql:/tmp/iso_sus.sql:402: NOTICE:  SUSPEND_031_FN_REVOKED idx=6 sig=public.assign_event_liturgy_leader(uuid, uuid, uuid, uuid, integer)
+psql:/tmp/iso_sus.sql:402: NOTICE:  SUSPEND_031_FN_REVOKED idx=7 sig=public.assign_event_participant(uuid, uuid, uuid, uuid, uuid, uuid, uuid, text)
+psql:/tmp/iso_sus.sql:402: NOTICE:  SUSPEND_031_FN_REVOKED idx=8 sig=public.assign_team_leader(uuid, uuid, uuid, uuid, integer)
+psql:/tmp/iso_sus.sql:402: NOTICE:  SUSPEND_031_FN_REVOKED idx=9 sig=public.cancel_church_event(uuid, uuid, uuid, text, integer)
+psql:/tmp/iso_sus.sql:402: NOTICE:  SUSPEND_031_FN_REVOKED idx=10 sig=public.check_church_creation_eligibility()
+psql:/tmp/iso_sus.sql:402: NOTICE:  SUSPEND_031_FN_REVOKED idx=11 sig=public.create_church_event(uuid, uuid, text, text, timestamp with time zone, timestamp with time zone, uuid)
+psql:/tmp/iso_sus.sql:402: NOTICE:  SUSPEND_031_FN_REVOKED idx=12 sig=public.create_church_event_edition(uuid, uuid, text, text, timestamp with time zone, timestamp with time zone, uuid, text)
+psql:/tmp/iso_sus.sql:402: NOTICE:  SUSPEND_031_FN_REVOKED idx=13 sig=public.create_church_member(uuid, uuid, text)
+psql:/tmp/iso_sus.sql:402: NOTICE:  SUSPEND_031_FN_REVOKED idx=14 sig=public.create_church_team(uuid, uuid, text, uuid)
+psql:/tmp/iso_sus.sql:402: NOTICE:  SUSPEND_031_FN_REVOKED idx=15 sig=public.create_event_item(uuid, uuid, uuid, text, text, integer, integer, uuid, uuid, integer)
+psql:/tmp/iso_sus.sql:402: NOTICE:  SUSPEND_031_FN_REVOKED idx=16 sig=public.create_event_type(uuid, uuid, text, text)
+psql:/tmp/iso_sus.sql:402: NOTICE:  SUSPEND_031_FN_REVOKED idx=17 sig=public.create_my_church(uuid, text, text, text, text, text, text)
+psql:/tmp/iso_sus.sql:402: NOTICE:  SUSPEND_031_FN_REVOKED idx=18 sig=public.create_service_template(uuid, uuid, uuid, text, text, jsonb, jsonb)
+psql:/tmp/iso_sus.sql:402: NOTICE:  SUSPEND_031_FN_REVOKED idx=19 sig=public.create_standard_activity(uuid, uuid, text, integer, text, text)
+psql:/tmp/iso_sus.sql:402: NOTICE:  SUSPEND_031_FN_REVOKED idx=20 sig=public.create_team_role(uuid, uuid, uuid, text, text)
+psql:/tmp/iso_sus.sql:402: NOTICE:  SUSPEND_031_FN_REVOKED idx=21 sig=public.deactivate_church_member(uuid, uuid, uuid, text)
+psql:/tmp/iso_sus.sql:402: NOTICE:  SUSPEND_031_FN_REVOKED idx=22 sig=public.decide_access_request(uuid, uuid, uuid, text)
+psql:/tmp/iso_sus.sql:402: NOTICE:  SUSPEND_031_FN_REVOKED idx=23 sig=public.delete_event_type(uuid, uuid, uuid)
+psql:/tmp/iso_sus.sql:402: NOTICE:  SUSPEND_031_FN_REVOKED idx=24 sig=public.delete_service_template(uuid, uuid)
+psql:/tmp/iso_sus.sql:402: NOTICE:  SUSPEND_031_FN_REVOKED idx=25 sig=public.delete_standard_activity(uuid, uuid, uuid)
+psql:/tmp/iso_sus.sql:402: NOTICE:  SUSPEND_031_FN_REVOKED idx=26 sig=public.finish_event_service(uuid, uuid, uuid, integer)
+psql:/tmp/iso_sus.sql:402: NOTICE:  SUSPEND_031_FN_REVOKED idx=27 sig=public.get_create_church_receipt(uuid)
+psql:/tmp/iso_sus.sql:402: NOTICE:  SUSPEND_031_FN_REVOKED idx=28 sig=public.get_create_member_receipt(uuid, uuid)
+psql:/tmp/iso_sus.sql:402: NOTICE:  SUSPEND_031_FN_REVOKED idx=29 sig=public.get_event_program(uuid, uuid)
+psql:/tmp/iso_sus.sql:402: NOTICE:  SUSPEND_031_FN_REVOKED idx=30 sig=public.get_invitation_command_receipt(uuid)
+psql:/tmp/iso_sus.sql:402: NOTICE:  SUSPEND_031_FN_REVOKED idx=31 sig=public.get_invitation_details(text)
+psql:/tmp/iso_sus.sql:402: NOTICE:  SUSPEND_031_FN_REVOKED idx=32 sig=public.get_member_lifecycle_receipt(uuid)
+psql:/tmp/iso_sus.sql:402: NOTICE:  SUSPEND_031_FN_REVOKED idx=33 sig=public.get_my_access_request(uuid)
+psql:/tmp/iso_sus.sql:402: NOTICE:  SUSPEND_031_FN_REVOKED idx=34 sig=public.get_my_church_access()
+psql:/tmp/iso_sus.sql:402: NOTICE:  SUSPEND_031_FN_REVOKED idx=35 sig=public.get_service_template(uuid)
+psql:/tmp/iso_sus.sql:402: NOTICE:  SUSPEND_031_FN_REVOKED idx=36 sig=public.grant_member_qualification(uuid, uuid, uuid, uuid, uuid)
+psql:/tmp/iso_sus.sql:402: NOTICE:  SUSPEND_031_FN_REVOKED idx=37 sig=public.instantiate_service_template(uuid, uuid, uuid)
+psql:/tmp/iso_sus.sql:402: NOTICE:  SUSPEND_031_FN_REVOKED idx=38 sig=public.issue_church_invitation(uuid, uuid, uuid, text)
+psql:/tmp/iso_sus.sql:402: NOTICE:  SUSPEND_031_FN_REVOKED idx=39 sig=public.list_church_access_requests(uuid, text, integer, integer)
+psql:/tmp/iso_sus.sql:402: NOTICE:  SUSPEND_031_FN_REVOKED idx=40 sig=public.list_church_events(uuid, text, integer, integer)
+psql:/tmp/iso_sus.sql:402: NOTICE:  SUSPEND_031_FN_REVOKED idx=41 sig=public.list_church_invitations(uuid, text, integer, integer)
+psql:/tmp/iso_sus.sql:402: NOTICE:  SUSPEND_031_FN_REVOKED idx=42 sig=public.list_church_members(uuid, integer, integer)
+psql:/tmp/iso_sus.sql:402: NOTICE:  SUSPEND_031_FN_REVOKED idx=43 sig=public.list_church_members_admin(uuid, text, integer, integer)
+psql:/tmp/iso_sus.sql:402: NOTICE:  SUSPEND_031_FN_REVOKED idx=44 sig=public.list_church_members_for_team(uuid)
+psql:/tmp/iso_sus.sql:402: NOTICE:  SUSPEND_031_FN_REVOKED idx=45 sig=public.list_church_team_roles(uuid, uuid)
+psql:/tmp/iso_sus.sql:402: NOTICE:  SUSPEND_031_FN_REVOKED idx=46 sig=public.list_church_teams(uuid)
+psql:/tmp/iso_sus.sql:402: NOTICE:  SUSPEND_031_FN_REVOKED idx=47 sig=public.list_event_assignments(uuid, uuid)
+psql:/tmp/iso_sus.sql:402: NOTICE:  SUSPEND_031_FN_REVOKED idx=48 sig=public.list_event_types(uuid, boolean)
+psql:/tmp/iso_sus.sql:402: NOTICE:  SUSPEND_031_FN_REVOKED idx=49 sig=public.list_member_qualifications(uuid, uuid)
+psql:/tmp/iso_sus.sql:402: NOTICE:  SUSPEND_031_FN_REVOKED idx=50 sig=public.list_service_templates(uuid, boolean, uuid)
+psql:/tmp/iso_sus.sql:402: NOTICE:  SUSPEND_031_FN_REVOKED idx=51 sig=public.list_standard_activities(uuid, boolean)
+psql:/tmp/iso_sus.sql:402: NOTICE:  SUSPEND_031_FN_REVOKED idx=52 sig=public.list_team_members(uuid, uuid)
+psql:/tmp/iso_sus.sql:402: NOTICE:  SUSPEND_031_FN_REVOKED idx=53 sig=public.manage_church_admin(uuid, uuid, text, uuid)
+psql:/tmp/iso_sus.sql:402: NOTICE:  SUSPEND_031_FN_REVOKED idx=54 sig=public.publish_event_program(uuid, uuid, uuid)
+psql:/tmp/iso_sus.sql:402: NOTICE:  SUSPEND_031_FN_REVOKED idx=55 sig=public.redeem_invitation_confirm_name(uuid, text, text)
+psql:/tmp/iso_sus.sql:402: NOTICE:  SUSPEND_031_FN_REVOKED idx=56 sig=public.redeem_invitation_propose_name(uuid, text, text)
+psql:/tmp/iso_sus.sql:402: NOTICE:  SUSPEND_031_FN_REVOKED idx=57 sig=public.remove_event_item(uuid, uuid, uuid, uuid, timestamp with time zone)
+psql:/tmp/iso_sus.sql:402: NOTICE:  SUSPEND_031_FN_REVOKED idx=58 sig=public.remove_team_member(uuid, uuid, uuid, uuid)
+psql:/tmp/iso_sus.sql:402: NOTICE:  SUSPEND_031_FN_REVOKED idx=59 sig=public.reorder_event_items(uuid, uuid, uuid, uuid[])
+psql:/tmp/iso_sus.sql:402: NOTICE:  SUSPEND_031_FN_REVOKED idx=60 sig=public.replace_event_participant(uuid, uuid, uuid, uuid, text, text)
+psql:/tmp/iso_sus.sql:402: NOTICE:  SUSPEND_031_FN_REVOKED idx=61 sig=public.restore_church_member(uuid, uuid, uuid, text)
+psql:/tmp/iso_sus.sql:402: NOTICE:  SUSPEND_031_FN_REVOKED idx=62 sig=public.revoke_member_qualification(uuid, uuid, uuid, uuid, uuid)
+psql:/tmp/iso_sus.sql:402: NOTICE:  SUSPEND_031_FN_REVOKED idx=63 sig=public.save_event_program_draft(uuid, uuid, uuid)
+psql:/tmp/iso_sus.sql:402: NOTICE:  SUSPEND_031_FN_REVOKED idx=64 sig=public.set_event_duration_policy(uuid, uuid, uuid, text)
+psql:/tmp/iso_sus.sql:402: NOTICE:  SUSPEND_031_FN_REVOKED idx=65 sig=public.start_event_service(uuid, uuid, uuid, integer)
+psql:/tmp/iso_sus.sql:402: NOTICE:  SUSPEND_031_FN_REVOKED idx=66 sig=public.toggle_event_type_status(uuid, uuid, uuid)
+psql:/tmp/iso_sus.sql:402: NOTICE:  SUSPEND_031_FN_REVOKED idx=67 sig=public.toggle_service_template_status(uuid, uuid, boolean)
+psql:/tmp/iso_sus.sql:402: NOTICE:  SUSPEND_031_FN_REVOKED idx=68 sig=public.toggle_standard_activity_status(uuid, uuid, uuid)
+psql:/tmp/iso_sus.sql:402: NOTICE:  SUSPEND_031_FN_REVOKED idx=69 sig=public.update_church_member_admin(uuid, uuid, uuid, text, text, text)
+psql:/tmp/iso_sus.sql:402: NOTICE:  SUSPEND_031_FN_REVOKED idx=70 sig=public.update_event_item(uuid, uuid, uuid, uuid, text, integer, integer, uuid, uuid, timestamp with time zone)
+psql:/tmp/iso_sus.sql:402: NOTICE:  SUSPEND_031_FN_REVOKED idx=71 sig=public.update_event_type(uuid, uuid, uuid, text, text)
+psql:/tmp/iso_sus.sql:402: NOTICE:  SUSPEND_031_FN_REVOKED idx=72 sig=public.update_service_template(uuid, uuid, uuid, text, text, jsonb, jsonb)
+psql:/tmp/iso_sus.sql:402: NOTICE:  SUSPEND_031_FN_REVOKED idx=73 sig=public.update_standard_activity(uuid, uuid, uuid, text, integer, text, text)
+psql:/tmp/iso_sus.sql:402: NOTICE:  SUSPEND_031_REL_REVOKED idx=1 rel=app_private.access_invitations kind=r
+psql:/tmp/iso_sus.sql:402: NOTICE:  SUSPEND_031_REL_REVOKED idx=2 rel=app_private.access_requests kind=r
+psql:/tmp/iso_sus.sql:402: NOTICE:  SUSPEND_031_REL_REVOKED idx=3 rel=app_private.assignments kind=r
+psql:/tmp/iso_sus.sql:402: NOTICE:  SUSPEND_031_REL_REVOKED idx=4 rel=app_private.audit_entries kind=r
+psql:/tmp/iso_sus.sql:402: NOTICE:  SUSPEND_031_REL_REVOKED idx=5 rel=app_private.church_access kind=r
+psql:/tmp/iso_sus.sql:402: NOTICE:  SUSPEND_031_REL_REVOKED idx=6 rel=app_private.churches kind=r
+psql:/tmp/iso_sus.sql:402: NOTICE:  SUSPEND_031_REL_REVOKED idx=7 rel=app_private.command_receipts kind=r
+psql:/tmp/iso_sus.sql:402: NOTICE:  SUSPEND_031_REL_REVOKED idx=8 rel=app_private.event_items kind=r
+psql:/tmp/iso_sus.sql:402: NOTICE:  SUSPEND_031_REL_REVOKED idx=9 rel=app_private.event_planning_receipts kind=r
+psql:/tmp/iso_sus.sql:402: NOTICE:  SUSPEND_031_REL_REVOKED idx=10 rel=app_private.event_type_activity_receipts kind=r
+psql:/tmp/iso_sus.sql:402: NOTICE:  SUSPEND_031_REL_REVOKED idx=11 rel=app_private.event_types kind=r
+psql:/tmp/iso_sus.sql:402: NOTICE:  SUSPEND_031_REL_REVOKED idx=12 rel=app_private.events kind=r
+psql:/tmp/iso_sus.sql:402: NOTICE:  SUSPEND_031_REL_REVOKED idx=13 rel=app_private.member_permission_receipts kind=r
+psql:/tmp/iso_sus.sql:402: NOTICE:  SUSPEND_031_REL_REVOKED idx=14 rel=app_private.member_qualifications kind=r
+psql:/tmp/iso_sus.sql:402: NOTICE:  SUSPEND_031_REL_REVOKED idx=15 rel=app_private.members kind=r
+psql:/tmp/iso_sus.sql:402: NOTICE:  SUSPEND_031_REL_REVOKED idx=16 rel=app_private.service_template_activities kind=r
+psql:/tmp/iso_sus.sql:402: NOTICE:  SUSPEND_031_REL_REVOKED idx=17 rel=app_private.service_template_parallel_services kind=r
+psql:/tmp/iso_sus.sql:402: NOTICE:  SUSPEND_031_REL_REVOKED idx=18 rel=app_private.service_template_receipts kind=r
+psql:/tmp/iso_sus.sql:402: NOTICE:  SUSPEND_031_REL_REVOKED idx=19 rel=app_private.service_templates kind=r
+psql:/tmp/iso_sus.sql:402: NOTICE:  SUSPEND_031_REL_REVOKED idx=20 rel=app_private.standard_activities kind=r
+psql:/tmp/iso_sus.sql:402: NOTICE:  SUSPEND_031_REL_REVOKED idx=21 rel=app_private.team_memberships kind=r
+psql:/tmp/iso_sus.sql:402: NOTICE:  SUSPEND_031_REL_REVOKED idx=22 rel=app_private.team_roles kind=r
+psql:/tmp/iso_sus.sql:402: NOTICE:  SUSPEND_031_REL_REVOKED idx=23 rel=app_private.teams kind=r
+psql:/tmp/iso_sus.sql:402: NOTICE:  SUSPEND_031_COMMIT_READY rpcs_revoked=73 relations_revoked=23 cols_revoked=0 roles=authenticated,anon,PUBLIC window_verify=PASS
+ACL_SNAPSHOT_CAPTURED op_id=5baea9e6-7e6a-420e-b617-264b21c76830 b64_len=111040 sha256=801a70e7e0cbd6c09bb904513540b0664c69cf73cb3cf2df327b068685de4546
 --- C1. UNIVERSO COMPLETO SECURITY DEFINER SEM FILTRO (ANTES E DEPOIS DA SUSPENSAO EXAUSTIVA) ---
                                                             sig                                                             | vol_indicio | auth_before | auth_after | anon_before | anon_after | public_after |                             classificacao                             
 ----------------------------------------------------------------------------------------------------------------------------+-------------+-------------+------------+-------------+------------+--------------+-----------------------------------------------------------------------
@@ -399,7 +404,7 @@ SELECT 25
 
 
 [SECAO D] PROVA DE ESCRITA POR ESTATISTICAS (pg_stat_user_tables + MD5, INCL. auth.users) PARA TODAS AS CHAMAVEIS
-Latencia de flush comprovada no controle positivo ANTES da janela: 334ms (timeout=5000ms).
+Latencia de flush comprovada no controle positivo ANTES da janela: 280ms (timeout=5000ms).
 Total de funcoes chamaveis testadas nesta configuracao: 25 | Tabelas monitoradas (incl. auth.users): 24
 FN_STAT | check_church_creation_eligibility   | role=authenticated | sqlstate=42501 | rows=0 | tables=24 | d_ins=0 d_upd=0 d_del=0 md5_diff=0 | PASS_DENIED_42501_ZERO_WRITE
 FN_STAT | get_create_church_receipt           | role=authenticated | sqlstate=42501 | rows=0 | tables=24 | d_ins=0 d_upd=0 d_del=0 md5_diff=0 | PASS_DENIED_42501_ZERO_WRITE
@@ -428,33 +433,33 @@ FN_STAT | list_standard_activities            | role=authenticated | sqlstate=42
 FN_STAT | list_team_members                   | role=authenticated | sqlstate=42501 | rows=0 | tables=24 | d_ins=0 d_upd=0 d_del=0 md5_diff=0 | PASS_DENIED_42501_ZERO_WRITE
 
 --- D2. SNAPSHOT GLOBAL ANTES x DEPOIS DE TODAS AS CHAMADAS (TODAS AS 24 TABELAS MONITORADAS, INCL. auth.users) ---
-TBL_SNAP | app_private.access_invitations                   | rows:3->3 | ins:3->3(d=0) upd:1->1(d=0) del:0->0(d=0) | md5=2005ddb25c1fca296415f22d515c83ed match=True
-TBL_SNAP | app_private.access_requests                      | rows:1->1 | ins:1->1(d=0) upd:1->1(d=0) del:0->0(d=0) | md5=19d1523012fa88d225e702d7c90f754d match=True
-TBL_SNAP | app_private.assignments                          | rows:1->1 | ins:1->1(d=0) upd:1->1(d=0) del:0->0(d=0) | md5=370fd7e908b77be88bdd89da749ac791 match=True
-TBL_SNAP | app_private.audit_entries                        | rows:18->18 | ins:18->18(d=0) upd:0->0(d=0) del:0->0(d=0) | md5=c10724f7f3a2df974a5865e4989a6259 match=True
-TBL_SNAP | app_private.church_access                        | rows:1->1 | ins:1->1(d=0) upd:1->1(d=0) del:0->0(d=0) | md5=af8288ceabbb37755a1f65ca5890936f match=True
-TBL_SNAP | app_private.churches                             | rows:1->1 | ins:1->1(d=0) upd:1->1(d=0) del:0->0(d=0) | md5=e232fc6906496873bed5326cfae2cd7b match=True
-TBL_SNAP | app_private.command_receipts                     | rows:13->13 | ins:13->13(d=0) upd:1->1(d=0) del:0->0(d=0) | md5=fec0e5e49f7708482be5cffd61ecdf7e match=True
-TBL_SNAP | app_private.event_items                          | rows:1->1 | ins:1->1(d=0) upd:1->1(d=0) del:0->0(d=0) | md5=3f4fc7bfffceb2d07ea705f3f56266ef match=True
-TBL_SNAP | app_private.event_planning_receipts              | rows:1->1 | ins:1->1(d=0) upd:1->1(d=0) del:0->0(d=0) | md5=6845d4b18111279fb53c4c5bb5c5a06f match=True
-TBL_SNAP | app_private.event_type_activity_receipts         | rows:2->2 | ins:2->2(d=0) upd:1->1(d=0) del:0->0(d=0) | md5=325f2d52ab365fbf6a43c92d8107661c match=True
-TBL_SNAP | app_private.event_types                          | rows:1->1 | ins:1->1(d=0) upd:1->1(d=0) del:0->0(d=0) | md5=ea8944c2a796b63a00b9ba8f3bd96a6d match=True
-TBL_SNAP | app_private.events                               | rows:1->1 | ins:1->1(d=0) upd:2->2(d=0) del:0->0(d=0) | md5=c98ee6323adb37b7078f3f2ae95c3904 match=True
-TBL_SNAP | app_private.member_permission_receipts           | rows:1->1 | ins:1->1(d=0) upd:1->1(d=0) del:0->0(d=0) | md5=430db34dd13bbb500102cd48ab265630 match=True
-TBL_SNAP | app_private.member_qualifications                | rows:1->1 | ins:1->1(d=0) upd:1->1(d=0) del:0->0(d=0) | md5=efa5cb341790ca4ac6be443f760b5471 match=True
-TBL_SNAP | app_private.members                              | rows:4->4 | ins:4->4(d=0) upd:2->2(d=0) del:0->0(d=0) | md5=9796df870290436f58c72188808ae18c match=True
-TBL_SNAP | app_private.service_template_activities          | rows:1->1 | ins:1->1(d=0) upd:1->1(d=0) del:0->0(d=0) | md5=ccb24563fada696288e28b90c5b32c56 match=True
-TBL_SNAP | app_private.service_template_parallel_services   | rows:1->1 | ins:1->1(d=0) upd:1->1(d=0) del:0->0(d=0) | md5=161e3164c7831138bdd4c91ecd30da2e match=True
-TBL_SNAP | app_private.service_template_receipts            | rows:1->1 | ins:1->1(d=0) upd:1->1(d=0) del:0->0(d=0) | md5=cbbf7545d2273e330c9c5cc6e3ef8888 match=True
-TBL_SNAP | app_private.service_templates                    | rows:1->1 | ins:1->1(d=0) upd:1->1(d=0) del:0->0(d=0) | md5=190edb9b13b857fae17066b30a6c0211 match=True
-TBL_SNAP | app_private.standard_activities                  | rows:1->1 | ins:1->1(d=0) upd:1->1(d=0) del:0->0(d=0) | md5=955741cf54e5b131917340c268f7c9ec match=True
-TBL_SNAP | app_private.team_memberships                     | rows:1->1 | ins:1->1(d=0) upd:1->1(d=0) del:0->0(d=0) | md5=2f7f9d0bb56267afcd00febca6b390fa match=True
-TBL_SNAP | app_private.team_roles                           | rows:1->1 | ins:1->1(d=0) upd:1->1(d=0) del:0->0(d=0) | md5=0207082aa885a23484c0e4c6288820b8 match=True
-TBL_SNAP | app_private.teams                                | rows:1->1 | ins:1->1(d=0) upd:1->1(d=0) del:0->0(d=0) | md5=a9df10376ffb761b2e234d92ee28a273 match=True
-TBL_SNAP | auth.users                                       | rows:4->4 | ins:4->4(d=0) upd:1->1(d=0) del:0->0(d=0) | md5=dd25df8f5032cc3e3b97f87fdbed686c match=True
+TBL_SNAP | app_private.access_invitations                   | rows:3->3 | ins:3->3(d=0) upd:1->1(d=0) del:0->0(d=0) | md5=14a16eea5a7bc26e596a1f27e644cf4e match=True
+TBL_SNAP | app_private.access_requests                      | rows:1->1 | ins:1->1(d=0) upd:1->1(d=0) del:0->0(d=0) | md5=8ee05a5e83d246c4522f8c10fdbed292 match=True
+TBL_SNAP | app_private.assignments                          | rows:1->1 | ins:1->1(d=0) upd:1->1(d=0) del:0->0(d=0) | md5=264d6d6afd8c06baf6d7cf3de0994760 match=True
+TBL_SNAP | app_private.audit_entries                        | rows:18->18 | ins:18->18(d=0) upd:0->0(d=0) del:0->0(d=0) | md5=af3cab3679cf21992e466e63f7248cec match=True
+TBL_SNAP | app_private.church_access                        | rows:1->1 | ins:1->1(d=0) upd:1->1(d=0) del:0->0(d=0) | md5=ce0c637e601f9c338c8247c1acac6ae1 match=True
+TBL_SNAP | app_private.churches                             | rows:1->1 | ins:1->1(d=0) upd:1->1(d=0) del:0->0(d=0) | md5=6279708e4fa5b53b05d32d40514c9de9 match=True
+TBL_SNAP | app_private.command_receipts                     | rows:13->13 | ins:13->13(d=0) upd:1->1(d=0) del:0->0(d=0) | md5=c7ec52a5ae93f0f2b2d8243e3318b043 match=True
+TBL_SNAP | app_private.event_items                          | rows:1->1 | ins:1->1(d=0) upd:1->1(d=0) del:0->0(d=0) | md5=daf2bac04795aeba05293d9ac1114379 match=True
+TBL_SNAP | app_private.event_planning_receipts              | rows:1->1 | ins:1->1(d=0) upd:1->1(d=0) del:0->0(d=0) | md5=11ddc0df4aad65ca4879c241832aa262 match=True
+TBL_SNAP | app_private.event_type_activity_receipts         | rows:2->2 | ins:2->2(d=0) upd:1->1(d=0) del:0->0(d=0) | md5=9e59286d13ad73fbabd22acb91580166 match=True
+TBL_SNAP | app_private.event_types                          | rows:1->1 | ins:1->1(d=0) upd:1->1(d=0) del:0->0(d=0) | md5=8b9209557f57e5e2e89b546c698b730c match=True
+TBL_SNAP | app_private.events                               | rows:1->1 | ins:1->1(d=0) upd:2->2(d=0) del:0->0(d=0) | md5=ccea751f3b221cf484d0cecc01344551 match=True
+TBL_SNAP | app_private.member_permission_receipts           | rows:1->1 | ins:1->1(d=0) upd:1->1(d=0) del:0->0(d=0) | md5=d53bc7de8fb4f7236d35ef6549c72e04 match=True
+TBL_SNAP | app_private.member_qualifications                | rows:1->1 | ins:1->1(d=0) upd:1->1(d=0) del:0->0(d=0) | md5=50ca849d20006e7a627f2b0aaddee3e9 match=True
+TBL_SNAP | app_private.members                              | rows:4->4 | ins:4->4(d=0) upd:2->2(d=0) del:0->0(d=0) | md5=9c123a43244493f6c029bfc7e1afc9a1 match=True
+TBL_SNAP | app_private.service_template_activities          | rows:1->1 | ins:1->1(d=0) upd:1->1(d=0) del:0->0(d=0) | md5=1cb3a5b832d27571efa81c7d591fc562 match=True
+TBL_SNAP | app_private.service_template_parallel_services   | rows:1->1 | ins:1->1(d=0) upd:1->1(d=0) del:0->0(d=0) | md5=3f3f0ad29f3158558e475d3af0b9fd1b match=True
+TBL_SNAP | app_private.service_template_receipts            | rows:1->1 | ins:1->1(d=0) upd:1->1(d=0) del:0->0(d=0) | md5=aa7f73c19e9240fd5a385d764d05f13d match=True
+TBL_SNAP | app_private.service_templates                    | rows:1->1 | ins:1->1(d=0) upd:1->1(d=0) del:0->0(d=0) | md5=3246214639bf205e1d790ef22fb11efb match=True
+TBL_SNAP | app_private.standard_activities                  | rows:1->1 | ins:1->1(d=0) upd:1->1(d=0) del:0->0(d=0) | md5=d6b43dca924fc50d8e31e811f1bd73ce match=True
+TBL_SNAP | app_private.team_memberships                     | rows:1->1 | ins:1->1(d=0) upd:1->1(d=0) del:0->0(d=0) | md5=94d18f20822fea02f85882d94ec919a6 match=True
+TBL_SNAP | app_private.team_roles                           | rows:1->1 | ins:1->1(d=0) upd:1->1(d=0) del:0->0(d=0) | md5=7cbd639d6de5d14b290f9524e5f6d79c match=True
+TBL_SNAP | app_private.teams                                | rows:1->1 | ins:1->1(d=0) upd:1->1(d=0) del:0->0(d=0) | md5=7b3154a248f465ccd2c55164d3f75aeb match=True
+TBL_SNAP | auth.users                                       | rows:4->4 | ins:4->4(d=0) upd:1->1(d=0) del:0->0(d=0) | md5=2a9fc25360caea051312d4687be99ed9 match=True
 
 --- D2b. PROVA DE INTEGRIDADE DE auth.users (CONJUNTO DETERMINISTICO COMPLETO, SEM HASH EM CLARO) ---
-auth.users rows=4->4 | n_tup_ins=4->4 (d=0) | n_tup_upd=1->1 (d=0) | n_tup_del=0->0 (d=0) | md5_before=dd25df8f5032cc3e3b97f87fdbed686c | md5_after=dd25df8f5032cc3e3b97f87fdbed686c | intact=True
+auth.users rows=4->4 | n_tup_ins=4->4 (d=0) | n_tup_upd=1->1 (d=0) | n_tup_del=0->0 (d=0) | md5_before=2a9fc25360caea051312d4687be99ed9 | md5_after=2a9fc25360caea051312d4687be99ed9 | intact=True
 
 --- D3. TABELA CONSOLIDADA POR FUNCAO CHAMAVEL (PONTO 3: ASSINATURA, RESOLUCAO, FOLHAS, SQLSTATE, LINHAS E DELTAS) ---
                        assinatura_completa                        |                                                                                                                                                                                                                                                                                                      identificadores_extraidos                                                                                                                                                                                                                                                                                                      |                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                    resolucao_assinaturas                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                     |                pg_depend_complementar                 |                                                                                                                                                                      folhas_classificadas                                                                                                                                                                      |                                     transitividade                                     | sqlstate | linhas_retornadas |                            deltas_tabelas_monitoradas                            |        status_chamada        
@@ -506,12 +511,12 @@ psql:/tmp/iso_e_direct.sql:30: NOTICE:  E3_DIRECT role=authenticated table=app_p
 psql:/tmp/iso_e_direct.sql:30: NOTICE:  E3_DIRECT role=authenticated table=app_private.members op=UPDATE sqlstate=42501 msg=permission denied for table members
 psql:/tmp/iso_e_direct.sql:30: NOTICE:  E3_DIRECT role=authenticated table=app_private.members op=DELETE sqlstate=42501 msg=permission denied for table members
 psql:/tmp/iso_e_direct.sql:30: NOTICE:  E3_DIRECT role=authenticated table=app_private.access_invitations op=INSERT sqlstate=42501 msg=permission denied for table access_invitations
+DO
 psql:/tmp/iso_e_direct.sql:30: NOTICE:  E3_DIRECT role=authenticated table=app_private.access_invitations op=UPDATE sqlstate=42501 msg=permission denied for table access_invitations
 psql:/tmp/iso_e_direct.sql:30: NOTICE:  E3_DIRECT role=authenticated table=app_private.access_invitations op=DELETE sqlstate=42501 msg=permission denied for table access_invitations
 psql:/tmp/iso_e_direct.sql:30: NOTICE:  E3_DIRECT role=authenticated table=app_private.events op=INSERT sqlstate=42501 msg=permission denied for table events
 psql:/tmp/iso_e_direct.sql:30: NOTICE:  E3_DIRECT role=authenticated table=app_private.events op=UPDATE sqlstate=42501 msg=permission denied for table events
 psql:/tmp/iso_e_direct.sql:30: NOTICE:  E3_DIRECT role=authenticated table=app_private.events op=DELETE sqlstate=42501 msg=permission denied for table events
-DO
 --- E4. Consulta explicita de tabelas em public (pg_class relkind='r' + has_table_privilege) ---
  table_name | auth_ins | auth_upd | auth_del | anon_ins | anon_upd | anon_del 
 ------------+----------+----------+----------+----------+----------+----------
@@ -526,260 +531,278 @@ REVOKE
 
 
 --- CONTROLE POSITIVO POR TABELA (DEPOIS_DA_JANELA) ---
-POS_CTRL_TBL | app_private.access_invitations                   | op=UPDATE(access_invitations pos) | d_ins=+0 d_upd=+1 | md5:2005ddb2->3499afc3(chg=True) | VALIDADA
-POS_CTRL_TBL | app_private.access_requests                      | op=UPDATE(updated_at)           | d_ins=+0 d_upd=+1 | md5:19d15230->f2e51c64(chg=True) | VALIDADA
-POS_CTRL_TBL | app_private.assignments                          | op=UPDATE(updated_at)           | d_ins=+0 d_upd=+1 | md5:370fd7e9->3f7fd755(chg=True) | VALIDADA
-POS_CTRL_TBL | app_private.audit_entries                        | op=INSERT(audit_entries)        | d_ins=+1 d_upd=+0 | md5:c10724f7->431b04d0(chg=True) | VALIDADA
-POS_CTRL_TBL | app_private.church_access                        | op=UPDATE(updated_at)           | d_ins=+0 d_upd=+1 | md5:af8288ce->3f5947e2(chg=True) | VALIDADA
-POS_CTRL_TBL | app_private.churches                             | op=UPDATE(updated_at)           | d_ins=+0 d_upd=+1 | md5:e232fc69->c69297f2(chg=True) | VALIDADA
-POS_CTRL_TBL | app_private.command_receipts                     | op=UPDATE(created_at)           | d_ins=+0 d_upd=+1 | md5:fec0e5e4->db3b1174(chg=True) | VALIDADA
-POS_CTRL_TBL | app_private.event_items                          | op=UPDATE(updated_at)           | d_ins=+0 d_upd=+1 | md5:3f4fc7bf->843792b8(chg=True) | VALIDADA
-POS_CTRL_TBL | app_private.event_planning_receipts              | op=UPDATE(created_at)           | d_ins=+0 d_upd=+1 | md5:6845d4b1->44d45b24(chg=True) | VALIDADA
-POS_CTRL_TBL | app_private.event_type_activity_receipts         | op=UPDATE(created_at)           | d_ins=+0 d_upd=+1 | md5:325f2d52->213c19ed(chg=True) | VALIDADA
-POS_CTRL_TBL | app_private.event_types                          | op=UPDATE(updated_at)           | d_ins=+0 d_upd=+1 | md5:ea8944c2->2807d86f(chg=True) | VALIDADA
-POS_CTRL_TBL | app_private.events                               | op=UPDATE(updated_at)           | d_ins=+0 d_upd=+1 | md5:c98ee632->6f959cf1(chg=True) | VALIDADA
-POS_CTRL_TBL | app_private.member_permission_receipts           | op=UPDATE(created_at)           | d_ins=+0 d_upd=+1 | md5:430db34d->e2ef814e(chg=True) | VALIDADA
-POS_CTRL_TBL | app_private.member_qualifications                | op=UPDATE(updated_at)           | d_ins=+0 d_upd=+1 | md5:efa5cb34->9155e124(chg=True) | VALIDADA
-POS_CTRL_TBL | app_private.members                              | op=UPDATE(updated_at)           | d_ins=+0 d_upd=+1 | md5:9796df87->7f3020b9(chg=True) | VALIDADA
-POS_CTRL_TBL | app_private.service_template_activities          | op=UPDATE(updated_at)           | d_ins=+0 d_upd=+1 | md5:ccb24563->114dd81d(chg=True) | VALIDADA
-POS_CTRL_TBL | app_private.service_template_parallel_services   | op=UPDATE(updated_at)           | d_ins=+0 d_upd=+1 | md5:161e3164->8f5f4a83(chg=True) | VALIDADA
-POS_CTRL_TBL | app_private.service_template_receipts            | op=UPDATE(created_at)           | d_ins=+0 d_upd=+1 | md5:cbbf7545->c15d8ce8(chg=True) | VALIDADA
-POS_CTRL_TBL | app_private.service_templates                    | op=UPDATE(updated_at)           | d_ins=+0 d_upd=+1 | md5:190edb9b->5a96c61e(chg=True) | VALIDADA
-POS_CTRL_TBL | app_private.standard_activities                  | op=UPDATE(updated_at)           | d_ins=+0 d_upd=+1 | md5:955741cf->daeb62b3(chg=True) | VALIDADA
-POS_CTRL_TBL | app_private.team_memberships                     | op=UPDATE(updated_at)           | d_ins=+0 d_upd=+1 | md5:2f7f9d0b->55db6c5f(chg=True) | VALIDADA
-POS_CTRL_TBL | app_private.team_roles                           | op=UPDATE(updated_at)           | d_ins=+0 d_upd=+1 | md5:0207082a->d122ed01(chg=True) | VALIDADA
-POS_CTRL_TBL | app_private.teams                                | op=UPDATE(updated_at)           | d_ins=+0 d_upd=+1 | md5:a9df1037->ed69ca1a(chg=True) | VALIDADA
-POS_CTRL_TBL | auth.users                                       | op=UPDATE(auth.users pos_uid)   | d_ins=+0 d_upd=+1 | md5:dd25df8f->acb701df(chg=True) | VALIDADA
-POS_CTRL_SUMMARY phase=DEPOIS_DA_JANELA tables=24 flush_wait_ms=256 timeout_ms=5000 polls=1 flushed=True all_valid=True
+POS_CTRL_TBL | app_private.access_invitations                   | op=UPDATE(access_invitations pos) | d_ins=+0 d_upd=+1 | md5:14a16eea->5834564c(chg=True) | VALIDADA
+POS_CTRL_TBL | app_private.access_requests                      | op=UPDATE(updated_at)           | d_ins=+0 d_upd=+1 | md5:8ee05a5e->0e829df6(chg=True) | VALIDADA
+POS_CTRL_TBL | app_private.assignments                          | op=UPDATE(updated_at)           | d_ins=+0 d_upd=+1 | md5:264d6d6a->07ea95c0(chg=True) | VALIDADA
+POS_CTRL_TBL | app_private.audit_entries                        | op=INSERT(audit_entries)        | d_ins=+1 d_upd=+0 | md5:af3cab36->281fdf24(chg=True) | VALIDADA
+POS_CTRL_TBL | app_private.church_access                        | op=UPDATE(updated_at)           | d_ins=+0 d_upd=+1 | md5:ce0c637e->1ae39bd7(chg=True) | VALIDADA
+POS_CTRL_TBL | app_private.churches                             | op=UPDATE(updated_at)           | d_ins=+0 d_upd=+1 | md5:6279708e->f923e30c(chg=True) | VALIDADA
+POS_CTRL_TBL | app_private.command_receipts                     | op=UPDATE(created_at)           | d_ins=+0 d_upd=+1 | md5:c7ec52a5->cdd99212(chg=True) | VALIDADA
+POS_CTRL_TBL | app_private.event_items                          | op=UPDATE(updated_at)           | d_ins=+0 d_upd=+1 | md5:daf2bac0->ca8c96d9(chg=True) | VALIDADA
+POS_CTRL_TBL | app_private.event_planning_receipts              | op=UPDATE(created_at)           | d_ins=+0 d_upd=+1 | md5:11ddc0df->a77618bb(chg=True) | VALIDADA
+POS_CTRL_TBL | app_private.event_type_activity_receipts         | op=UPDATE(created_at)           | d_ins=+0 d_upd=+1 | md5:9e59286d->a39b9637(chg=True) | VALIDADA
+POS_CTRL_TBL | app_private.event_types                          | op=UPDATE(updated_at)           | d_ins=+0 d_upd=+1 | md5:8b920955->1cadd8cf(chg=True) | VALIDADA
+POS_CTRL_TBL | app_private.events                               | op=UPDATE(updated_at)           | d_ins=+0 d_upd=+1 | md5:ccea751f->5bb2bbb5(chg=True) | VALIDADA
+POS_CTRL_TBL | app_private.member_permission_receipts           | op=UPDATE(created_at)           | d_ins=+0 d_upd=+1 | md5:d53bc7de->f289582c(chg=True) | VALIDADA
+POS_CTRL_TBL | app_private.member_qualifications                | op=UPDATE(updated_at)           | d_ins=+0 d_upd=+1 | md5:50ca849d->3a0cc12c(chg=True) | VALIDADA
+POS_CTRL_TBL | app_private.members                              | op=UPDATE(updated_at)           | d_ins=+0 d_upd=+1 | md5:9c123a43->76634d47(chg=True) | VALIDADA
+POS_CTRL_TBL | app_private.service_template_activities          | op=UPDATE(updated_at)           | d_ins=+0 d_upd=+1 | md5:1cb3a5b8->68f28933(chg=True) | VALIDADA
+POS_CTRL_TBL | app_private.service_template_parallel_services   | op=UPDATE(updated_at)           | d_ins=+0 d_upd=+1 | md5:3f3f0ad2->932e38ad(chg=True) | VALIDADA
+POS_CTRL_TBL | app_private.service_template_receipts            | op=UPDATE(created_at)           | d_ins=+0 d_upd=+1 | md5:aa7f73c1->95a24c7e(chg=True) | VALIDADA
+POS_CTRL_TBL | app_private.service_templates                    | op=UPDATE(updated_at)           | d_ins=+0 d_upd=+1 | md5:32462146->14dfcd99(chg=True) | VALIDADA
+POS_CTRL_TBL | app_private.standard_activities                  | op=UPDATE(updated_at)           | d_ins=+0 d_upd=+1 | md5:d6b43dca->bf89ca73(chg=True) | VALIDADA
+POS_CTRL_TBL | app_private.team_memberships                     | op=UPDATE(updated_at)           | d_ins=+0 d_upd=+1 | md5:94d18f20->d1f290f1(chg=True) | VALIDADA
+POS_CTRL_TBL | app_private.team_roles                           | op=UPDATE(updated_at)           | d_ins=+0 d_upd=+1 | md5:7cbd639d->60cbd7dd(chg=True) | VALIDADA
+POS_CTRL_TBL | app_private.teams                                | op=UPDATE(updated_at)           | d_ins=+0 d_upd=+1 | md5:7b3154a2->d806d4e1(chg=True) | VALIDADA
+POS_CTRL_TBL | auth.users                                       | op=UPDATE(auth.users pos_uid)   | d_ins=+0 d_upd=+1 | md5:2a9fc253->8652c33a(chg=True) | VALIDADA
+POS_CTRL_SUMMARY phase=DEPOIS_DA_JANELA tables=24 flush_wait_ms=295 timeout_ms=5000 polls=1 flushed=True all_valid=True
 
 [SECAO F] FAIL-CLOSED DE SNAPSHOT, REABERTURA EXATA, ROLLBACK R3a/R3b E DEFAULT PRIVILEGES
---- F0. Casos negativos de integridade do snapshot (fail-closed) ---
-NEG_SNAP | SNAPSHOT_AUSENTE   | exit=3 | expected_sqlstate=P00A1 | acl_unchanged=True | psql:/tmp/iso_reopen_neg.sql:309: ERROR:  REABERTURA 031 FAIL-CLOSED (snapshot ausente): snapshot_b64 vazio. Nenhuma ACL foi alterada.
-NEG_SNAP | SNAPSHOT_TRUNCADO  | exit=3 | expected_sqlstate=P00A2 | acl_unchanged=True | psql:/tmp/iso_reopen_neg.sql:309: ERROR:  REABERTURA 031 FAIL-CLOSED (hash SHA-256 divergente): esperado=c7f2cfdcaa9faa1aa4caffece0918a8394e5634a5fc838fb97a144107fa92592, obtido=3b73cde57db300f84dc9db94e932412b37c2a0b4921bb74946b5dcb3d3ea68ba. Nenhuma ACL foi alterada.
-NEG_SNAP | SNAPSHOT_ALTERADO  | exit=3 | expected_sqlstate=P00A2 | acl_unchanged=True | psql:/tmp/iso_reopen_neg.sql:309: ERROR:  REABERTURA 031 FAIL-CLOSED (hash SHA-256 divergente): esperado=c7f2cfdcaa9faa1aa4caffece0918a8394e5634a5fc838fb97a144107fa92592, obtido=1d6223dc47cd88b0ed8f33ab4b686f8e1d7edc7dced3e6d2a2bd428a58fe9640. Nenhuma ACL foi alterada.
+--- F0. Casos negativos de integridade e estrutura do snapshot (fail-closed) ---
+NEG_SNAP | SNAPSHOT_AUSENTE             | exit=3 | expected_sqlstate=P00A1 | acl_unchanged=True | priv_unchanged=True | psql:/tmp/iso_reopen_neg.sql:168: ERROR:  REABERTURA 031 FAIL-CLOSED (snapshot ausente): snapshot_b64 vazio. Nenhuma ACL foi alterada.
+NEG_SNAP | SNAPSHOT_TRUNCADO            | exit=3 | expected_sqlstate=P00A2 | acl_unchanged=True | priv_unchanged=True | psql:/tmp/iso_reopen_neg.sql:168: ERROR:  REABERTURA 031 FAIL-CLOSED (hash SHA-256 divergente): esperado=801a70e7e0cbd6c09bb904513540b0664c69cf73cb3cf2df327b068685de4546, obtido=b11218e2bce7ea37d23e812cdf232c873798e61fed06b6f4a93fde001b35e2aa. Nenhuma ACL foi alterada.
+NEG_SNAP | SNAPSHOT_ALTERADO            | exit=3 | expected_sqlstate=P00A2 | acl_unchanged=True | priv_unchanged=True | psql:/tmp/iso_reopen_neg.sql:168: ERROR:  REABERTURA 031 FAIL-CLOSED (hash SHA-256 divergente): esperado=801a70e7e0cbd6c09bb904513540b0664c69cf73cb3cf2df327b068685de4546, obtido=d5754fb61615009282344c22605bdaaea7c7c994ff62afd7bb9772b1732ff003. Nenhuma ACL foi alterada.
+NEG_SNAP | JSON_VAZIO_HASH_PROPRIO      | exit=3 | expected_sqlstate=P00A4 | acl_unchanged=True | priv_unchanged=True | psql:/tmp/iso_reopen_neg.sql:168: ERROR:  REABERTURA 031 FAIL-CLOSED (estrutura inválida): campo obrigatório ausente ou nulo (pr).
+NEG_SNAP | OUTRA_JANELA_OPID            | exit=3 | expected_sqlstate=P00A4 | acl_unchanged=True | priv_unchanged=True | psql:/tmp/iso_reopen_neg.sql:168: ERROR:  REABERTURA 031 FAIL-CLOSED (operation_id divergente): esperado=460a3a1a-348e-4bd5-9f1a-119d8e2f1ad4, snapshot=5baea9e6-7e6a-420e-b617-264b21c76830.
+NEG_SNAP | JSON_INCOMPLETO_HASH_PROPRIO | exit=3 | expected_sqlstate=P00A4 | acl_unchanged=True | priv_unchanged=True | psql:/tmp/iso_reopen_neg.sql:168: ERROR:  REABERTURA 031 FAIL-CLOSED (estrutura inválida): campo obrigatório ausente ou nulo (column_count).
 
---- F1. Reabertura apos rollback ABORTADO ---
+--- F1. Reabertura apos rollback ABORTADO (medicao pre-COMMIT e pos-COMMIT) ---
 REOPEN_ABORTED_CODE=0
-psql:/tmp/iso_reopen_aborted.sql:309: NOTICE:  ACL_COMPARE | function | public.update_service_template(uuid, uuid, uuid, text, text, jsonb, jsonb) | equal=t
-psql:/tmp/iso_reopen_aborted.sql:309: NOTICE:  ACL_COMPARE | function | public.assign_team_leader(uuid, uuid, uuid, uuid, integer) | equal=t
-psql:/tmp/iso_reopen_aborted.sql:309: NOTICE:  ACL_COMPARE | function | public.cancel_church_event(uuid, uuid, uuid, text, integer) | equal=t
-psql:/tmp/iso_reopen_aborted.sql:309: NOTICE:  ACL_COMPARE | function | public.create_team_role(uuid, uuid, uuid, text, text) | equal=t
-psql:/tmp/iso_reopen_aborted.sql:309: NOTICE:  ACL_COMPARE | function | public.assign_event_participant(uuid, uuid, uuid, uuid, uuid, uuid, uuid, text) | equal=t
-psql:/tmp/iso_reopen_aborted.sql:309: NOTICE:  ACL_COMPARE | function | public.assign_event_liturgy_leader(uuid, uuid, uuid, uuid, integer) | equal=t
-psql:/tmp/iso_reopen_aborted.sql:309: NOTICE:  ACL_COMPARE | function | app_private.has_church_settings_access(uuid, boolean) | equal=t
-psql:/tmp/iso_reopen_aborted.sql:309: NOTICE:  ACL_COMPARE | function | public.create_church_event(uuid, uuid, text, text, timestamp with time zone, timestamp with time zone, uuid) | equal=t
-psql:/tmp/iso_reopen_aborted.sql:309: NOTICE:  ACL_COMPARE | function | public.create_church_team(uuid, uuid, text, uuid) | equal=t
-psql:/tmp/iso_reopen_aborted.sql:309: NOTICE:  ACL_COMPARE | function | public.deactivate_church_member(uuid, uuid, uuid, text) | equal=t
-psql:/tmp/iso_reopen_aborted.sql:309: NOTICE:  ACL_COMPARE | function | public.create_my_church(uuid, text, text, text, text, text, text) | equal=t
-psql:/tmp/iso_reopen_aborted.sql:309: NOTICE:  ACL_COMPARE | function | public.decide_access_request(uuid, uuid, uuid, text) | equal=t
-psql:/tmp/iso_reopen_aborted.sql:309: NOTICE:  ACL_COMPARE | function | public.finish_event_service(uuid, uuid, uuid, integer) | equal=t
-psql:/tmp/iso_reopen_aborted.sql:309: NOTICE:  ACL_COMPARE | function | public.create_church_member(uuid, uuid, text) | equal=t
-psql:/tmp/iso_reopen_aborted.sql:309: NOTICE:  ACL_COMPARE | function | public.get_invitation_command_receipt(uuid) | equal=t
-psql:/tmp/iso_reopen_aborted.sql:309: NOTICE:  ACL_COMPARE | function | public.list_church_access_requests(uuid, text, integer, integer) | equal=t
-psql:/tmp/iso_reopen_aborted.sql:309: NOTICE:  ACL_COMPARE | function | public.get_create_member_receipt(uuid, uuid) | equal=t
-psql:/tmp/iso_reopen_aborted.sql:309: NOTICE:  ACL_COMPARE | function | public.issue_church_invitation(uuid, uuid, uuid, text) | equal=t
-psql:/tmp/iso_reopen_aborted.sql:309: NOTICE:  ACL_COMPARE | function | public.get_my_church_access() | equal=t
-psql:/tmp/iso_reopen_aborted.sql:309: NOTICE:  ACL_COMPARE | function | public.grant_member_qualification(uuid, uuid, uuid, uuid, uuid) | equal=t
-psql:/tmp/iso_reopen_aborted.sql:309: NOTICE:  ACL_COMPARE | function | public.list_church_invitations(uuid, text, integer, integer) | equal=t
-psql:/tmp/iso_reopen_aborted.sql:309: NOTICE:  ACL_COMPARE | function | public.start_event_service(uuid, uuid, uuid, integer) | equal=t
-psql:/tmp/iso_reopen_aborted.sql:309: NOTICE:  ACL_COMPARE | function | public.revoke_member_qualification(uuid, uuid, uuid, uuid, uuid) | equal=t
-psql:/tmp/iso_reopen_aborted.sql:309: NOTICE:  ACL_COMPARE | function | public.list_church_team_roles(uuid, uuid) | equal=t
-psql:/tmp/iso_reopen_aborted.sql:309: NOTICE:  ACL_COMPARE | function | public.publish_event_program(uuid, uuid, uuid) | equal=t
-psql:/tmp/iso_reopen_aborted.sql:309: NOTICE:  ACL_COMPARE | function | public.replace_event_participant(uuid, uuid, uuid, uuid, text, text) | equal=t
-psql:/tmp/iso_reopen_aborted.sql:309: NOTICE:  ACL_COMPARE | function | public.redeem_invitation_confirm_name(uuid, text, text) | equal=t
-psql:/tmp/iso_reopen_aborted.sql:309: NOTICE:  ACL_COMPARE | function | public.restore_church_member(uuid, uuid, uuid, text) | equal=t
-psql:/tmp/iso_reopen_aborted.sql:309: NOTICE:  ACL_COMPARE | function | public.redeem_invitation_propose_name(uuid, text, text) | equal=t
-psql:/tmp/iso_reopen_aborted.sql:309: NOTICE:  ACL_COMPARE | function | public.remove_team_member(uuid, uuid, uuid, uuid) | equal=t
-psql:/tmp/iso_reopen_aborted.sql:309: NOTICE:  ACL_COMPARE | function | public.add_team_member(uuid, uuid, uuid, uuid) | equal=t
-psql:/tmp/iso_reopen_aborted.sql:309: NOTICE:  ACL_COMPARE | function | public.check_church_creation_eligibility() | equal=t
-psql:/tmp/iso_reopen_aborted.sql:309: NOTICE:  ACL_COMPARE | function | public.get_create_church_receipt(uuid) | equal=t
-psql:/tmp/iso_reopen_aborted.sql:309: NOTICE:  ACL_COMPARE | function | public.get_invitation_details(text) | equal=t
-psql:/tmp/iso_reopen_aborted.sql:309: NOTICE:  ACL_COMPARE | function | public.get_member_lifecycle_receipt(uuid) | equal=t
-psql:/tmp/iso_reopen_aborted.sql:309: NOTICE:  ACL_COMPARE | function | public.get_my_access_request(uuid) | equal=t
-psql:/tmp/iso_reopen_aborted.sql:309: NOTICE:  ACL_COMPARE | function | app_private.is_event_type_used(uuid, uuid, text) | equal=t
-psql:/tmp/iso_reopen_aborted.sql:309: NOTICE:  ACL_COMPARE | function | app_private.is_standard_activity_used(uuid, uuid, text) | equal=t
-psql:/tmp/iso_reopen_aborted.sql:309: NOTICE:  ACL_COMPARE | function | public.list_church_members(uuid, integer, integer) | equal=t
-psql:/tmp/iso_reopen_aborted.sql:309: NOTICE:  ACL_COMPARE | function | public.list_church_members_for_team(uuid) | equal=t
-psql:/tmp/iso_reopen_aborted.sql:309: NOTICE:  ACL_COMPARE | function | public.list_church_teams(uuid) | equal=t
-psql:/tmp/iso_reopen_aborted.sql:309: NOTICE:  ACL_COMPARE | function | public.list_event_assignments(uuid, uuid) | equal=t
-psql:/tmp/iso_reopen_aborted.sql:309: NOTICE:  ACL_COMPARE | function | public.list_member_qualifications(uuid, uuid) | equal=t
-psql:/tmp/iso_reopen_aborted.sql:309: NOTICE:  ACL_COMPARE | function | public.list_team_members(uuid, uuid) | equal=t
-psql:/tmp/iso_reopen_aborted.sql:309: NOTICE:  ACL_COMPARE | function | public.list_event_types(uuid, boolean) | equal=t
-psql:/tmp/iso_reopen_aborted.sql:309: NOTICE:  ACL_COMPARE | function | public.create_event_type(uuid, uuid, text, text) | equal=t
-psql:/tmp/iso_reopen_aborted.sql:309: NOTICE:  ACL_COMPARE | function | public.update_event_type(uuid, uuid, uuid, text, text) | equal=t
-psql:/tmp/iso_reopen_aborted.sql:309: NOTICE:  ACL_COMPARE | function | public.toggle_event_type_status(uuid, uuid, uuid) | equal=t
-psql:/tmp/iso_reopen_aborted.sql:309: NOTICE:  ACL_COMPARE | function | public.delete_event_type(uuid, uuid, uuid) | equal=t
-psql:/tmp/iso_reopen_aborted.sql:309: NOTICE:  ACL_COMPARE | function | public.list_standard_activities(uuid, boolean) | equal=t
-psql:/tmp/iso_reopen_aborted.sql:309: NOTICE:  ACL_COMPARE | function | public.create_service_template(uuid, uuid, uuid, text, text, jsonb, jsonb) | equal=t
-psql:/tmp/iso_reopen_aborted.sql:309: NOTICE:  ACL_COMPARE | function | public.create_standard_activity(uuid, uuid, text, integer, text, text) | equal=t
-psql:/tmp/iso_reopen_aborted.sql:309: NOTICE:  ACL_COMPARE | function | public.update_standard_activity(uuid, uuid, uuid, text, integer, text, text) | equal=t
-psql:/tmp/iso_reopen_aborted.sql:309: NOTICE:  ACL_COMPARE | function | public.toggle_standard_activity_status(uuid, uuid, uuid) | equal=t
-psql:/tmp/iso_reopen_aborted.sql:309: NOTICE:  ACL_COMPARE | function | public.delete_standard_activity(uuid, uuid, uuid) | equal=t
-psql:/tmp/iso_reopen_aborted.sql:309: NOTICE:  ACL_COMPARE | function | app_private.is_service_template_used(uuid, uuid, text) | equal=t
-psql:/tmp/iso_reopen_aborted.sql:309: NOTICE:  ACL_COMPARE | function | public.list_service_templates(uuid, boolean, uuid) | equal=t
-psql:/tmp/iso_reopen_aborted.sql:309: NOTICE:  ACL_COMPARE | function | public.get_service_template(uuid) | equal=t
-psql:/tmp/iso_reopen_aborted.sql:309: NOTICE:  ACL_COMPARE | function | public.toggle_service_template_status(uuid, uuid, boolean) | equal=t
-psql:/tmp/iso_reopen_aborted.sql:309: NOTICE:  ACL_COMPARE | function | public.delete_service_template(uuid, uuid) | equal=t
-psql:/tmp/iso_reopen_aborted.sql:309: NOTICE:  ACL_COMPARE | function | public.create_event_item(uuid, uuid, uuid, text, text, integer, integer, uuid, uuid, integer) | equal=t
-psql:/tmp/iso_reopen_aborted.sql:309: NOTICE:  ACL_COMPARE | function | public.update_event_item(uuid, uuid, uuid, uuid, text, integer, integer, uuid, uuid, timestamp with time zone) | equal=t
-psql:/tmp/iso_reopen_aborted.sql:309: NOTICE:  ACL_COMPARE | function | public.remove_event_item(uuid, uuid, uuid, uuid, timestamp with time zone) | equal=t
-psql:/tmp/iso_reopen_aborted.sql:309: NOTICE:  ACL_COMPARE | function | public.instantiate_service_template(uuid, uuid, uuid) | equal=t
-psql:/tmp/iso_reopen_aborted.sql:309: NOTICE:  ACL_COMPARE | function | public.create_church_event_edition(uuid, uuid, text, text, timestamp with time zone, timestamp with time zone, uuid, text) | equal=t
-psql:/tmp/iso_reopen_aborted.sql:309: NOTICE:  ACL_COMPARE | function | public.reorder_event_items(uuid, uuid, uuid, uuid[]) | equal=t
-psql:/tmp/iso_reopen_aborted.sql:309: NOTICE:  ACL_COMPARE | function | public.list_church_events(uuid, text, integer, integer) | equal=t
-psql:/tmp/iso_reopen_aborted.sql:309: NOTICE:  ACL_COMPARE | function | public.set_event_duration_policy(uuid, uuid, uuid, text) | equal=t
-psql:/tmp/iso_reopen_aborted.sql:309: NOTICE:  ACL_COMPARE | function | public.save_event_program_draft(uuid, uuid, uuid) | equal=t
-psql:/tmp/iso_reopen_aborted.sql:309: NOTICE:  ACL_COMPARE | function | public.update_church_member_admin(uuid, uuid, uuid, text, text, text) | equal=t
-psql:/tmp/iso_reopen_aborted.sql:309: NOTICE:  ACL_COMPARE | function | public.manage_church_admin(uuid, uuid, text, uuid) | equal=t
-psql:/tmp/iso_reopen_aborted.sql:309: NOTICE:  ACL_COMPARE | function | public.get_event_program(uuid, uuid) | equal=t
-psql:/tmp/iso_reopen_aborted.sql:309: NOTICE:  ACL_COMPARE | function | public.list_church_members_admin(uuid, text, integer, integer) | equal=t
-psql:/tmp/iso_reopen_aborted.sql:309: NOTICE:  ACL_COMPARE | relation | app_private.church_access | equal=t
-psql:/tmp/iso_reopen_aborted.sql:309: NOTICE:  ACL_COMPARE | relation | app_private.audit_entries | equal=t
-psql:/tmp/iso_reopen_aborted.sql:309: NOTICE:  ACL_COMPARE | relation | app_private.churches | equal=t
-psql:/tmp/iso_reopen_aborted.sql:309: NOTICE:  ACL_COMPARE | relation | app_private.command_receipts | equal=t
-psql:/tmp/iso_reopen_aborted.sql:309: NOTICE:  ACL_COMPARE | relation | app_private.member_qualifications | equal=t
-psql:/tmp/iso_reopen_aborted.sql:309: NOTICE:  ACL_COMPARE | relation | app_private.access_invitations | equal=t
-psql:/tmp/iso_reopen_aborted.sql:309: NOTICE:  ACL_COMPARE | relation | app_private.access_requests | equal=t
-psql:/tmp/iso_reopen_aborted.sql:309: NOTICE:  ACL_COMPARE | relation | app_private.assignments | equal=t
-psql:/tmp/iso_reopen_aborted.sql:309: NOTICE:  ACL_COMPARE | relation | app_private.event_items | equal=t
-psql:/tmp/iso_reopen_aborted.sql:309: NOTICE:  ACL_COMPARE | relation | app_private.teams | equal=t
-psql:/tmp/iso_reopen_aborted.sql:309: NOTICE:  ACL_COMPARE | relation | app_private.team_roles | equal=t
-psql:/tmp/iso_reopen_aborted.sql:309: NOTICE:  ACL_COMPARE | relation | app_private.team_memberships | equal=t
-psql:/tmp/iso_reopen_aborted.sql:309: NOTICE:  ACL_COMPARE | relation | app_private.members | equal=t
-psql:/tmp/iso_reopen_aborted.sql:309: NOTICE:  ACL_COMPARE | relation | app_private.event_types | equal=t
-psql:/tmp/iso_reopen_aborted.sql:309: NOTICE:  ACL_COMPARE | relation | app_private.standard_activities | equal=t
-psql:/tmp/iso_reopen_aborted.sql:309: NOTICE:  ACL_COMPARE | relation | app_private.event_type_activity_receipts | equal=t
-psql:/tmp/iso_reopen_aborted.sql:309: NOTICE:  ACL_COMPARE | relation | app_private.service_templates | equal=t
-psql:/tmp/iso_reopen_aborted.sql:309: NOTICE:  ACL_COMPARE | relation | app_private.service_template_activities | equal=t
-psql:/tmp/iso_reopen_aborted.sql:309: NOTICE:  ACL_COMPARE | relation | app_private.service_template_parallel_services | equal=t
-psql:/tmp/iso_reopen_aborted.sql:309: NOTICE:  ACL_COMPARE | relation | app_private.service_template_receipts | equal=t
-psql:/tmp/iso_reopen_aborted.sql:309: NOTICE:  ACL_COMPARE | relation | app_private.event_planning_receipts | equal=t
-psql:/tmp/iso_reopen_aborted.sql:309: NOTICE:  ACL_COMPARE | relation | app_private.events | equal=t
-psql:/tmp/iso_reopen_aborted.sql:309: NOTICE:  ACL_COMPARE | relation | app_private.member_permission_receipts | equal=t
-psql:/tmp/iso_reopen_aborted.sql:309: NOTICE:  ACL_COMPARE | schema | app_private | equal=t
-psql:/tmp/iso_reopen_aborted.sql:309: NOTICE:  ACL_COMPARE | schema | public | equal=t
-psql:/tmp/iso_reopen_aborted.sql:309: NOTICE:  REOPEN_031_OK mode=aborted fns_restored=73 rels_restored=23 fns_dropped_by_rollback=0 acl_mismatches=0
+psql:/tmp/iso_reopen_aborted.sql:168: NOTICE:  SNAPSHOT_STRUCTURAL_OK pr=155 issue=147 config=026 + 031 operation_id=5baea9e6-7e6a-420e-b617-264b21c76830 fns=73 rels=23 cols=229
+psql:/tmp/iso_reopen_aborted.sql:668: NOTICE:  ACL_COMPARE | function | public.update_service_template(uuid, uuid, uuid, text, text, jsonb, jsonb) | equal=t
+psql:/tmp/iso_reopen_aborted.sql:668: NOTICE:  ACL_COMPARE | function | public.assign_team_leader(uuid, uuid, uuid, uuid, integer) | equal=t
+psql:/tmp/iso_reopen_aborted.sql:668: NOTICE:  ACL_COMPARE | function | public.cancel_church_event(uuid, uuid, uuid, text, integer) | equal=t
+psql:/tmp/iso_reopen_aborted.sql:668: NOTICE:  ACL_COMPARE | function | public.create_team_role(uuid, uuid, uuid, text, text) | equal=t
+psql:/tmp/iso_reopen_aborted.sql:668: NOTICE:  ACL_COMPARE | function | public.assign_event_participant(uuid, uuid, uuid, uuid, uuid, uuid, uuid, text) | equal=t
+psql:/tmp/iso_reopen_aborted.sql:668: NOTICE:  ACL_COMPARE | function | public.assign_event_liturgy_leader(uuid, uuid, uuid, uuid, integer) | equal=t
+psql:/tmp/iso_reopen_aborted.sql:668: NOTICE:  ACL_COMPARE | function | app_private.has_church_settings_access(uuid, boolean) | equal=t
+psql:/tmp/iso_reopen_aborted.sql:668: NOTICE:  ACL_COMPARE | function | public.create_church_event(uuid, uuid, text, text, timestamp with time zone, timestamp with time zone, uuid) | equal=t
+psql:/tmp/iso_reopen_aborted.sql:668: NOTICE:  ACL_COMPARE | function | public.create_church_team(uuid, uuid, text, uuid) | equal=t
+psql:/tmp/iso_reopen_aborted.sql:668: NOTICE:  ACL_COMPARE | function | public.deactivate_church_member(uuid, uuid, uuid, text) | equal=t
+psql:/tmp/iso_reopen_aborted.sql:668: NOTICE:  ACL_COMPARE | function | public.create_my_church(uuid, text, text, text, text, text, text) | equal=t
+psql:/tmp/iso_reopen_aborted.sql:668: NOTICE:  ACL_COMPARE | function | public.decide_access_request(uuid, uuid, uuid, text) | equal=t
+psql:/tmp/iso_reopen_aborted.sql:668: NOTICE:  ACL_COMPARE | function | public.finish_event_service(uuid, uuid, uuid, integer) | equal=t
+psql:/tmp/iso_reopen_aborted.sql:668: NOTICE:  ACL_COMPARE | function | public.create_church_member(uuid, uuid, text) | equal=t
+psql:/tmp/iso_reopen_aborted.sql:668: NOTICE:  ACL_COMPARE | function | public.get_invitation_command_receipt(uuid) | equal=t
+psql:/tmp/iso_reopen_aborted.sql:668: NOTICE:  ACL_COMPARE | function | public.list_church_access_requests(uuid, text, integer, integer) | equal=t
+psql:/tmp/iso_reopen_aborted.sql:668: NOTICE:  ACL_COMPARE | function | public.get_create_member_receipt(uuid, uuid) | equal=t
+psql:/tmp/iso_reopen_aborted.sql:668: NOTICE:  ACL_COMPARE | function | public.issue_church_invitation(uuid, uuid, uuid, text) | equal=t
+psql:/tmp/iso_reopen_aborted.sql:668: NOTICE:  ACL_COMPARE | function | public.get_my_church_access() | equal=t
+psql:/tmp/iso_reopen_aborted.sql:668: NOTICE:  ACL_COMPARE | function | public.grant_member_qualification(uuid, uuid, uuid, uuid, uuid) | equal=t
+psql:/tmp/iso_reopen_aborted.sql:668: NOTICE:  ACL_COMPARE | function | public.list_church_invitations(uuid, text, integer, integer) | equal=t
+psql:/tmp/iso_reopen_aborted.sql:668: NOTICE:  ACL_COMPARE | function | public.start_event_service(uuid, uuid, uuid, integer) | equal=t
+psql:/tmp/iso_reopen_aborted.sql:668: NOTICE:  ACL_COMPARE | function | public.revoke_member_qualification(uuid, uuid, uuid, uuid, uuid) | equal=t
+psql:/tmp/iso_reopen_aborted.sql:668: NOTICE:  ACL_COMPARE | function | public.list_church_team_roles(uuid, uuid) | equal=t
+psql:/tmp/iso_reopen_aborted.sql:668: NOTICE:  ACL_COMPARE | function | public.publish_event_program(uuid, uuid, uuid) | equal=t
+psql:/tmp/iso_reopen_aborted.sql:668: NOTICE:  ACL_COMPARE | function | public.replace_event_participant(uuid, uuid, uuid, uuid, text, text) | equal=t
+psql:/tmp/iso_reopen_aborted.sql:668: NOTICE:  ACL_COMPARE | function | public.redeem_invitation_confirm_name(uuid, text, text) | equal=t
+psql:/tmp/iso_reopen_aborted.sql:668: NOTICE:  ACL_COMPARE | function | public.restore_church_member(uuid, uuid, uuid, text) | equal=t
+psql:/tmp/iso_reopen_aborted.sql:668: NOTICE:  ACL_COMPARE | function | public.redeem_invitation_propose_name(uuid, text, text) | equal=t
+psql:/tmp/iso_reopen_aborted.sql:668: NOTICE:  ACL_COMPARE | function | public.remove_team_member(uuid, uuid, uuid, uuid) | equal=t
+psql:/tmp/iso_reopen_aborted.sql:668: NOTICE:  ACL_COMPARE | function | public.add_team_member(uuid, uuid, uuid, uuid) | equal=t
+psql:/tmp/iso_reopen_aborted.sql:668: NOTICE:  ACL_COMPARE | function | public.check_church_creation_eligibility() | equal=t
+psql:/tmp/iso_reopen_aborted.sql:668: NOTICE:  ACL_COMPARE | function | public.get_create_church_receipt(uuid) | equal=t
+psql:/tmp/iso_reopen_aborted.sql:668: NOTICE:  ACL_COMPARE | function | public.get_invitation_details(text) | equal=t
+psql:/tmp/iso_reopen_aborted.sql:668: NOTICE:  ACL_COMPARE | function | public.get_member_lifecycle_receipt(uuid) | equal=t
+psql:/tmp/iso_reopen_aborted.sql:668: NOTICE:  ACL_COMPARE | function | public.get_my_access_request(uuid) | equal=t
+psql:/tmp/iso_reopen_aborted.sql:668: NOTICE:  ACL_COMPARE | function | app_private.is_event_type_used(uuid, uuid, text) | equal=t
+psql:/tmp/iso_reopen_aborted.sql:668: NOTICE:  ACL_COMPARE | function | app_private.is_standard_activity_used(uuid, uuid, text) | equal=t
+psql:/tmp/iso_reopen_aborted.sql:668: NOTICE:  ACL_COMPARE | function | public.list_church_members(uuid, integer, integer) | equal=t
+psql:/tmp/iso_reopen_aborted.sql:668: NOTICE:  ACL_COMPARE | function | public.list_church_members_for_team(uuid) | equal=t
+psql:/tmp/iso_reopen_aborted.sql:668: NOTICE:  ACL_COMPARE | function | public.list_church_teams(uuid) | equal=t
+psql:/tmp/iso_reopen_aborted.sql:668: NOTICE:  ACL_COMPARE | function | public.list_event_assignments(uuid, uuid) | equal=t
+psql:/tmp/iso_reopen_aborted.sql:668: NOTICE:  ACL_COMPARE | function | public.list_member_qualifications(uuid, uuid) | equal=t
+psql:/tmp/iso_reopen_aborted.sql:668: NOTICE:  ACL_COMPARE | function | public.list_team_members(uuid, uuid) | equal=t
+psql:/tmp/iso_reopen_aborted.sql:668: NOTICE:  ACL_COMPARE | function | public.list_event_types(uuid, boolean) | equal=t
+psql:/tmp/iso_reopen_aborted.sql:668: NOTICE:  ACL_COMPARE | function | public.create_event_type(uuid, uuid, text, text) | equal=t
+psql:/tmp/iso_reopen_aborted.sql:668: NOTICE:  ACL_COMPARE | function | public.update_event_type(uuid, uuid, uuid, text, text) | equal=t
+psql:/tmp/iso_reopen_aborted.sql:668: NOTICE:  ACL_COMPARE | function | public.toggle_event_type_status(uuid, uuid, uuid) | equal=t
+psql:/tmp/iso_reopen_aborted.sql:668: NOTICE:  ACL_COMPARE | function | public.delete_event_type(uuid, uuid, uuid) | equal=t
+psql:/tmp/iso_reopen_aborted.sql:668: NOTICE:  ACL_COMPARE | function | public.list_standard_activities(uuid, boolean) | equal=t
+psql:/tmp/iso_reopen_aborted.sql:668: NOTICE:  ACL_COMPARE | function | public.create_service_template(uuid, uuid, uuid, text, text, jsonb, jsonb) | equal=t
+psql:/tmp/iso_reopen_aborted.sql:668: NOTICE:  ACL_COMPARE | function | public.create_standard_activity(uuid, uuid, text, integer, text, text) | equal=t
+psql:/tmp/iso_reopen_aborted.sql:668: NOTICE:  ACL_COMPARE | function | public.update_standard_activity(uuid, uuid, uuid, text, integer, text, text) | equal=t
+psql:/tmp/iso_reopen_aborted.sql:668: NOTICE:  ACL_COMPARE | function | public.toggle_standard_activity_status(uuid, uuid, uuid) | equal=t
+psql:/tmp/iso_reopen_aborted.sql:668: NOTICE:  ACL_COMPARE | function | public.delete_standard_activity(uuid, uuid, uuid) | equal=t
+psql:/tmp/iso_reopen_aborted.sql:668: NOTICE:  ACL_COMPARE | function | app_private.is_service_template_used(uuid, uuid, text) | equal=t
+psql:/tmp/iso_reopen_aborted.sql:668: NOTICE:  ACL_COMPARE | function | public.list_service_templates(uuid, boolean, uuid) | equal=t
+psql:/tmp/iso_reopen_aborted.sql:668: NOTICE:  ACL_COMPARE | function | public.get_service_template(uuid) | equal=t
+psql:/tmp/iso_reopen_aborted.sql:668: NOTICE:  ACL_COMPARE | function | public.toggle_service_template_status(uuid, uuid, boolean) | equal=t
+psql:/tmp/iso_reopen_aborted.sql:668: NOTICE:  ACL_COMPARE | function | public.delete_service_template(uuid, uuid) | equal=t
+psql:/tmp/iso_reopen_aborted.sql:668: NOTICE:  ACL_COMPARE | function | public.create_event_item(uuid, uuid, uuid, text, text, integer, integer, uuid, uuid, integer) | equal=t
+psql:/tmp/iso_reopen_aborted.sql:668: NOTICE:  ACL_COMPARE | function | public.update_event_item(uuid, uuid, uuid, uuid, text, integer, integer, uuid, uuid, timestamp with time zone) | equal=t
+psql:/tmp/iso_reopen_aborted.sql:668: NOTICE:  ACL_COMPARE | function | public.remove_event_item(uuid, uuid, uuid, uuid, timestamp with time zone) | equal=t
+psql:/tmp/iso_reopen_aborted.sql:668: NOTICE:  ACL_COMPARE | function | public.instantiate_service_template(uuid, uuid, uuid) | equal=t
+psql:/tmp/iso_reopen_aborted.sql:668: NOTICE:  ACL_COMPARE | function | public.create_church_event_edition(uuid, uuid, text, text, timestamp with time zone, timestamp with time zone, uuid, text) | equal=t
+psql:/tmp/iso_reopen_aborted.sql:668: NOTICE:  ACL_COMPARE | function | public.reorder_event_items(uuid, uuid, uuid, uuid[]) | equal=t
+psql:/tmp/iso_reopen_aborted.sql:668: NOTICE:  ACL_COMPARE | function | public.list_church_events(uuid, text, integer, integer) | equal=t
+psql:/tmp/iso_reopen_aborted.sql:668: NOTICE:  ACL_COMPARE | function | public.set_event_duration_policy(uuid, uuid, uuid, text) | equal=t
+psql:/tmp/iso_reopen_aborted.sql:668: NOTICE:  ACL_COMPARE | function | public.save_event_program_draft(uuid, uuid, uuid) | equal=t
+psql:/tmp/iso_reopen_aborted.sql:668: NOTICE:  ACL_COMPARE | function | public.update_church_member_admin(uuid, uuid, uuid, text, text, text) | equal=t
+psql:/tmp/iso_reopen_aborted.sql:668: NOTICE:  ACL_COMPARE | function | public.manage_church_admin(uuid, uuid, text, uuid) | equal=t
+psql:/tmp/iso_reopen_aborted.sql:668: NOTICE:  ACL_COMPARE | function | public.get_event_program(uuid, uuid) | equal=t
+psql:/tmp/iso_reopen_aborted.sql:668: NOTICE:  ACL_COMPARE | function | public.list_church_members_admin(uuid, text, integer, integer) | equal=t
+psql:/tmp/iso_reopen_aborted.sql:668: NOTICE:  ACL_COMPARE | relation | app_private.church_access | equal=t
+psql:/tmp/iso_reopen_aborted.sql:668: NOTICE:  ACL_COMPARE | relation | app_private.audit_entries | equal=t
+psql:/tmp/iso_reopen_aborted.sql:668: NOTICE:  ACL_COMPARE | relation | app_private.churches | equal=t
+psql:/tmp/iso_reopen_aborted.sql:668: NOTICE:  ACL_COMPARE | relation | app_private.command_receipts | equal=t
+psql:/tmp/iso_reopen_aborted.sql:668: NOTICE:  ACL_COMPARE | relation | app_private.member_qualifications | equal=t
+psql:/tmp/iso_reopen_aborted.sql:668: NOTICE:  ACL_COMPARE | relation | app_private.access_invitations | equal=t
+psql:/tmp/iso_reopen_aborted.sql:668: NOTICE:  ACL_COMPARE | relation | app_private.access_requests | equal=t
+psql:/tmp/iso_reopen_aborted.sql:668: NOTICE:  ACL_COMPARE | relation | app_private.assignments | equal=t
+psql:/tmp/iso_reopen_aborted.sql:668: NOTICE:  ACL_COMPARE | relation | app_private.event_items | equal=t
+psql:/tmp/iso_reopen_aborted.sql:668: NOTICE:  ACL_COMPARE | relation | app_private.teams | equal=t
+psql:/tmp/iso_reopen_aborted.sql:668: NOTICE:  ACL_COMPARE | relation | app_private.team_roles | equal=t
+psql:/tmp/iso_reopen_aborted.sql:668: NOTICE:  ACL_COMPARE | relation | app_private.team_memberships | equal=t
+psql:/tmp/iso_reopen_aborted.sql:668: NOTICE:  ACL_COMPARE | relation | app_private.members | equal=t
+psql:/tmp/iso_reopen_aborted.sql:668: NOTICE:  ACL_COMPARE | relation | app_private.event_types | equal=t
+psql:/tmp/iso_reopen_aborted.sql:668: NOTICE:  ACL_COMPARE | relation | app_private.standard_activities | equal=t
+psql:/tmp/iso_reopen_aborted.sql:668: NOTICE:  ACL_COMPARE | relation | app_private.event_type_activity_receipts | equal=t
+psql:/tmp/iso_reopen_aborted.sql:668: NOTICE:  ACL_COMPARE | relation | app_private.service_templates | equal=t
+psql:/tmp/iso_reopen_aborted.sql:668: NOTICE:  ACL_COMPARE | relation | app_private.service_template_activities | equal=t
+psql:/tmp/iso_reopen_aborted.sql:668: NOTICE:  ACL_COMPARE | relation | app_private.service_template_parallel_services | equal=t
+psql:/tmp/iso_reopen_aborted.sql:668: NOTICE:  ACL_COMPARE | relation | app_private.service_template_receipts | equal=t
+psql:/tmp/iso_reopen_aborted.sql:668: NOTICE:  ACL_COMPARE | relation | app_private.event_planning_receipts | equal=t
+psql:/tmp/iso_reopen_aborted.sql:668: NOTICE:  ACL_COMPARE | relation | app_private.events | equal=t
+psql:/tmp/iso_reopen_aborted.sql:668: NOTICE:  ACL_COMPARE | relation | app_private.member_permission_receipts | equal=t
+psql:/tmp/iso_reopen_aborted.sql:668: NOTICE:  ACL_COMPARE | schema | app_private | equal=t
+psql:/tmp/iso_reopen_aborted.sql:668: NOTICE:  ACL_COMPARE | schema | public | equal=t
+psql:/tmp/iso_reopen_aborted.sql:668: NOTICE:  ACL_COMPARE | default_acls | all | equal=t
+psql:/tmp/iso_reopen_aborted.sql:668: NOTICE:  PRE_COMMIT_PRIV_MEASUREMENT mode=aborted fns=73 rels=23 cols=229 unexpected=0 priv_hash=8a94c2057437b2aac2e851e8d9d88ec5
+psql:/tmp/iso_reopen_aborted.sql:668: NOTICE:  REOPEN_031_OK mode=aborted fns_restored=73 rels_restored=23 cols_restored=229 defacls_restored=96 fns_dropped_by_rollback=0 acl_mismatches=0
+POST_COMMIT_ABORTED POST_COMMIT_PRIV_MEASUREMENT fns=73 rels=23 cols=229 priv_hash=8a94c2057437b2aac2e851e8d9d88ec5 match_pre_commit=True
+
+--- F1b. Bloco 3.4/3.5/3.6: Grant real de coluna, default_acls e divergencia proposital ---
+BLOCO3_SUSPEND: psql:/tmp/iso_sus3.sql:402: NOTICE:  SUSPEND_031_COMMIT_READY rpcs_revoked=73 relations_revoked=23 cols_revoked=1 roles=authenticated,anon,PUBLIC window_verify=PASS
+BLOCO3_DETECT_DIFF kind=col exit=3 | psql:/tmp/iso_reopen_inj_col.sql:668: NOTICE:  ACL_COMPARE_DIFF | column | app_private.members.id | diff=1 | psql:/tmp/iso_reopen_inj_col.sql:668: ERROR:  REABERTURA 031 FALHOU: 1 divergência(s) de aclexplode detectada(s) na comparação com o snapshot (transação abortada).
+BLOCO3_DETECT_DIFF kind=defacl exit=3 | psql:/tmp/iso_reopen_inj_defacl.sql:668: NOTICE:  ACL_COMPARE_DIFF | default_acls | diff=1 | psql:/tmp/iso_reopen_inj_defacl.sql:668: ERROR:  REABERTURA 031 FALHOU: 1 divergência(s) de aclexplode detectada(s) na comparação com o snapshot (transação abortada).
+BLOCO3_RESTORE_OK code=0 | psql:/tmp/iso_reopen_3.sql:668: NOTICE:  REOPEN_031_OK mode=aborted fns_restored=73 rels_restored=23 cols_restored=229 defacls_restored=97 fns_dropped_by_rollback=0 acl_mismatches=0
 
 --- F2. Guarda de funcao nova fora do snapshot (Parte B.4) ---
 REOPEN_UNEXPECTED_CODE=3 AUTH_HAS_EXEC_ON_NEW_FN=f
-psql:/tmp/iso_reopen_unexp.sql:309: ERROR:  REABERTURA 031 ABORTADA (Parte B.4): função(ões) nova(s) fora do snapshot encontrada(s) — nenhum acesso concedido: public._audit_unexpected_fn()
+psql:/tmp/iso_reopen_unexp.sql:668: ERROR:  REABERTURA 031 ABORTADA (Parte B.4): função(ões) nova(s) fora do snapshot encontrada(s) — nenhum acesso concedido: public._audit_unexpected_fn()
 
---- F3. Reabertura apos rollback CONFIRMADO (COMMIT) ---
-ROLLBACK_COMMIT_CODE=0
-REOPEN_COMMITTED_CODE=0
-psql:/tmp/iso_reopen_committed.sql:309: NOTICE:  ACL_SKIP_DROPPED_BY_ROLLBACK | function | public.update_church_member_admin(uuid, uuid, uuid, text, text, text)
-psql:/tmp/iso_reopen_committed.sql:309: NOTICE:  ACL_COMPARE | function | public.update_service_template(uuid, uuid, uuid, text, text, jsonb, jsonb) | equal=t
-psql:/tmp/iso_reopen_committed.sql:309: NOTICE:  ACL_COMPARE | function | public.assign_team_leader(uuid, uuid, uuid, uuid, integer) | equal=t
-psql:/tmp/iso_reopen_committed.sql:309: NOTICE:  ACL_COMPARE | function | public.cancel_church_event(uuid, uuid, uuid, text, integer) | equal=t
-psql:/tmp/iso_reopen_committed.sql:309: NOTICE:  ACL_COMPARE | function | public.create_team_role(uuid, uuid, uuid, text, text) | equal=t
-psql:/tmp/iso_reopen_committed.sql:309: NOTICE:  ACL_COMPARE | function | public.assign_event_participant(uuid, uuid, uuid, uuid, uuid, uuid, uuid, text) | equal=t
-psql:/tmp/iso_reopen_committed.sql:309: NOTICE:  ACL_COMPARE | function | public.assign_event_liturgy_leader(uuid, uuid, uuid, uuid, integer) | equal=t
-psql:/tmp/iso_reopen_committed.sql:309: NOTICE:  ACL_COMPARE | function | app_private.has_church_settings_access(uuid, boolean) | equal=t
-psql:/tmp/iso_reopen_committed.sql:309: NOTICE:  ACL_COMPARE | function | public.create_church_event(uuid, uuid, text, text, timestamp with time zone, timestamp with time zone, uuid) | equal=t
-psql:/tmp/iso_reopen_committed.sql:309: NOTICE:  ACL_COMPARE | function | public.create_church_team(uuid, uuid, text, uuid) | equal=t
-psql:/tmp/iso_reopen_committed.sql:309: NOTICE:  ACL_COMPARE | function | public.deactivate_church_member(uuid, uuid, uuid, text) | equal=t
-psql:/tmp/iso_reopen_committed.sql:309: NOTICE:  ACL_COMPARE | function | public.create_my_church(uuid, text, text, text, text, text, text) | equal=t
-psql:/tmp/iso_reopen_committed.sql:309: NOTICE:  ACL_COMPARE | function | public.decide_access_request(uuid, uuid, uuid, text) | equal=t
-psql:/tmp/iso_reopen_committed.sql:309: NOTICE:  ACL_COMPARE | function | public.finish_event_service(uuid, uuid, uuid, integer) | equal=t
-psql:/tmp/iso_reopen_committed.sql:309: NOTICE:  ACL_COMPARE | function | public.create_church_member(uuid, uuid, text) | equal=t
-psql:/tmp/iso_reopen_committed.sql:309: NOTICE:  ACL_COMPARE | function | public.get_invitation_command_receipt(uuid) | equal=t
-psql:/tmp/iso_reopen_committed.sql:309: NOTICE:  ACL_COMPARE | function | public.list_church_access_requests(uuid, text, integer, integer) | equal=t
-psql:/tmp/iso_reopen_committed.sql:309: NOTICE:  ACL_COMPARE | function | public.get_create_member_receipt(uuid, uuid) | equal=t
-psql:/tmp/iso_reopen_committed.sql:309: NOTICE:  ACL_COMPARE | function | public.issue_church_invitation(uuid, uuid, uuid, text) | equal=t
-psql:/tmp/iso_reopen_committed.sql:309: NOTICE:  ACL_COMPARE | function | public.get_my_church_access() | equal=t
-psql:/tmp/iso_reopen_committed.sql:309: NOTICE:  ACL_COMPARE | function | public.grant_member_qualification(uuid, uuid, uuid, uuid, uuid) | equal=t
-psql:/tmp/iso_reopen_committed.sql:309: NOTICE:  ACL_COMPARE | function | public.list_church_invitations(uuid, text, integer, integer) | equal=t
-psql:/tmp/iso_reopen_committed.sql:309: NOTICE:  ACL_COMPARE | function | public.start_event_service(uuid, uuid, uuid, integer) | equal=t
-psql:/tmp/iso_reopen_committed.sql:309: NOTICE:  ACL_COMPARE | function | public.revoke_member_qualification(uuid, uuid, uuid, uuid, uuid) | equal=t
-psql:/tmp/iso_reopen_committed.sql:309: NOTICE:  ACL_COMPARE | function | public.list_church_team_roles(uuid, uuid) | equal=t
-psql:/tmp/iso_reopen_committed.sql:309: NOTICE:  ACL_COMPARE | function | public.publish_event_program(uuid, uuid, uuid) | equal=t
-psql:/tmp/iso_reopen_committed.sql:309: NOTICE:  ACL_COMPARE | function | public.replace_event_participant(uuid, uuid, uuid, uuid, text, text) | equal=t
-psql:/tmp/iso_reopen_committed.sql:309: NOTICE:  ACL_COMPARE | function | public.redeem_invitation_confirm_name(uuid, text, text) | equal=t
-psql:/tmp/iso_reopen_committed.sql:309: NOTICE:  ACL_COMPARE | function | public.restore_church_member(uuid, uuid, uuid, text) | equal=t
-psql:/tmp/iso_reopen_committed.sql:309: NOTICE:  ACL_COMPARE | function | public.redeem_invitation_propose_name(uuid, text, text) | equal=t
-psql:/tmp/iso_reopen_committed.sql:309: NOTICE:  ACL_COMPARE | function | public.remove_team_member(uuid, uuid, uuid, uuid) | equal=t
-psql:/tmp/iso_reopen_committed.sql:309: NOTICE:  ACL_COMPARE | function | public.add_team_member(uuid, uuid, uuid, uuid) | equal=t
-psql:/tmp/iso_reopen_committed.sql:309: NOTICE:  ACL_COMPARE | function | public.check_church_creation_eligibility() | equal=t
-psql:/tmp/iso_reopen_committed.sql:309: NOTICE:  ACL_COMPARE | function | public.get_create_church_receipt(uuid) | equal=t
-psql:/tmp/iso_reopen_committed.sql:309: NOTICE:  ACL_COMPARE | function | public.get_invitation_details(text) | equal=t
-psql:/tmp/iso_reopen_committed.sql:309: NOTICE:  ACL_COMPARE | function | public.get_member_lifecycle_receipt(uuid) | equal=t
-psql:/tmp/iso_reopen_committed.sql:309: NOTICE:  ACL_COMPARE | function | public.get_my_access_request(uuid) | equal=t
-psql:/tmp/iso_reopen_committed.sql:309: NOTICE:  ACL_COMPARE | function | app_private.is_event_type_used(uuid, uuid, text) | equal=t
-psql:/tmp/iso_reopen_committed.sql:309: NOTICE:  ACL_COMPARE | function | app_private.is_standard_activity_used(uuid, uuid, text) | equal=t
-psql:/tmp/iso_reopen_committed.sql:309: NOTICE:  ACL_COMPARE | function | public.list_church_members(uuid, integer, integer) | equal=t
-psql:/tmp/iso_reopen_committed.sql:309: NOTICE:  ACL_COMPARE | function | public.list_church_members_for_team(uuid) | equal=t
-psql:/tmp/iso_reopen_committed.sql:309: NOTICE:  ACL_COMPARE | function | public.list_church_teams(uuid) | equal=t
-psql:/tmp/iso_reopen_committed.sql:309: NOTICE:  ACL_COMPARE | function | public.list_event_assignments(uuid, uuid) | equal=t
-psql:/tmp/iso_reopen_committed.sql:309: NOTICE:  ACL_COMPARE | function | public.list_member_qualifications(uuid, uuid) | equal=t
-psql:/tmp/iso_reopen_committed.sql:309: NOTICE:  ACL_COMPARE | function | public.list_team_members(uuid, uuid) | equal=t
-psql:/tmp/iso_reopen_committed.sql:309: NOTICE:  ACL_COMPARE | function | public.list_event_types(uuid, boolean) | equal=t
-psql:/tmp/iso_reopen_committed.sql:309: NOTICE:  ACL_COMPARE | function | public.create_event_type(uuid, uuid, text, text) | equal=t
-psql:/tmp/iso_reopen_committed.sql:309: NOTICE:  ACL_COMPARE | function | public.update_event_type(uuid, uuid, uuid, text, text) | equal=t
-psql:/tmp/iso_reopen_committed.sql:309: NOTICE:  ACL_COMPARE | function | public.toggle_event_type_status(uuid, uuid, uuid) | equal=t
-psql:/tmp/iso_reopen_committed.sql:309: NOTICE:  ACL_COMPARE | function | public.delete_event_type(uuid, uuid, uuid) | equal=t
-psql:/tmp/iso_reopen_committed.sql:309: NOTICE:  ACL_COMPARE | function | public.list_standard_activities(uuid, boolean) | equal=t
-psql:/tmp/iso_reopen_committed.sql:309: NOTICE:  ACL_COMPARE | function | public.create_service_template(uuid, uuid, uuid, text, text, jsonb, jsonb) | equal=t
-psql:/tmp/iso_reopen_committed.sql:309: NOTICE:  ACL_COMPARE | function | public.create_standard_activity(uuid, uuid, text, integer, text, text) | equal=t
-psql:/tmp/iso_reopen_committed.sql:309: NOTICE:  ACL_COMPARE | function | public.update_standard_activity(uuid, uuid, uuid, text, integer, text, text) | equal=t
-psql:/tmp/iso_reopen_committed.sql:309: NOTICE:  ACL_COMPARE | function | public.toggle_standard_activity_status(uuid, uuid, uuid) | equal=t
-psql:/tmp/iso_reopen_committed.sql:309: NOTICE:  ACL_COMPARE | function | public.delete_standard_activity(uuid, uuid, uuid) | equal=t
-psql:/tmp/iso_reopen_committed.sql:309: NOTICE:  ACL_COMPARE | function | app_private.is_service_template_used(uuid, uuid, text) | equal=t
-psql:/tmp/iso_reopen_committed.sql:309: NOTICE:  ACL_COMPARE | function | public.list_service_templates(uuid, boolean, uuid) | equal=t
-psql:/tmp/iso_reopen_committed.sql:309: NOTICE:  ACL_COMPARE | function | public.get_service_template(uuid) | equal=t
-psql:/tmp/iso_reopen_committed.sql:309: NOTICE:  ACL_COMPARE | function | public.toggle_service_template_status(uuid, uuid, boolean) | equal=t
-psql:/tmp/iso_reopen_committed.sql:309: NOTICE:  ACL_COMPARE | function | public.delete_service_template(uuid, uuid) | equal=t
-psql:/tmp/iso_reopen_committed.sql:309: NOTICE:  ACL_COMPARE | function | public.create_event_item(uuid, uuid, uuid, text, text, integer, integer, uuid, uuid, integer) | equal=t
-psql:/tmp/iso_reopen_committed.sql:309: NOTICE:  ACL_COMPARE | function | public.update_event_item(uuid, uuid, uuid, uuid, text, integer, integer, uuid, uuid, timestamp with time zone) | equal=t
-psql:/tmp/iso_reopen_committed.sql:309: NOTICE:  ACL_COMPARE | function | public.remove_event_item(uuid, uuid, uuid, uuid, timestamp with time zone) | equal=t
-psql:/tmp/iso_reopen_committed.sql:309: NOTICE:  ACL_COMPARE | function | public.instantiate_service_template(uuid, uuid, uuid) | equal=t
-psql:/tmp/iso_reopen_committed.sql:309: NOTICE:  ACL_COMPARE | function | public.create_church_event_edition(uuid, uuid, text, text, timestamp with time zone, timestamp with time zone, uuid, text) | equal=t
-psql:/tmp/iso_reopen_committed.sql:309: NOTICE:  ACL_COMPARE | function | public.reorder_event_items(uuid, uuid, uuid, uuid[]) | equal=t
-psql:/tmp/iso_reopen_committed.sql:309: NOTICE:  ACL_COMPARE | function | public.list_church_events(uuid, text, integer, integer) | equal=t
-psql:/tmp/iso_reopen_committed.sql:309: NOTICE:  ACL_COMPARE | function | public.set_event_duration_policy(uuid, uuid, uuid, text) | equal=t
-psql:/tmp/iso_reopen_committed.sql:309: NOTICE:  ACL_COMPARE | function | public.save_event_program_draft(uuid, uuid, uuid) | equal=t
-psql:/tmp/iso_reopen_committed.sql:309: NOTICE:  ACL_COMPARE | function | public.manage_church_admin(uuid, uuid, text, uuid) | equal=t
-psql:/tmp/iso_reopen_committed.sql:309: NOTICE:  ACL_COMPARE | function | public.get_event_program(uuid, uuid) | equal=t
-psql:/tmp/iso_reopen_committed.sql:309: NOTICE:  ACL_COMPARE | function | public.list_church_members_admin(uuid, text, integer, integer) | equal=t
-psql:/tmp/iso_reopen_committed.sql:309: NOTICE:  ACL_COMPARE | relation | app_private.church_access | equal=t
-psql:/tmp/iso_reopen_committed.sql:309: NOTICE:  ACL_COMPARE | relation | app_private.audit_entries | equal=t
-psql:/tmp/iso_reopen_committed.sql:309: NOTICE:  ACL_COMPARE | relation | app_private.churches | equal=t
-psql:/tmp/iso_reopen_committed.sql:309: NOTICE:  ACL_COMPARE | relation | app_private.command_receipts | equal=t
-psql:/tmp/iso_reopen_committed.sql:309: NOTICE:  ACL_COMPARE | relation | app_private.member_qualifications | equal=t
-psql:/tmp/iso_reopen_committed.sql:309: NOTICE:  ACL_COMPARE | relation | app_private.access_invitations | equal=t
-psql:/tmp/iso_reopen_committed.sql:309: NOTICE:  ACL_COMPARE | relation | app_private.access_requests | equal=t
-psql:/tmp/iso_reopen_committed.sql:309: NOTICE:  ACL_COMPARE | relation | app_private.assignments | equal=t
-psql:/tmp/iso_reopen_committed.sql:309: NOTICE:  ACL_COMPARE | relation | app_private.event_items | equal=t
-psql:/tmp/iso_reopen_committed.sql:309: NOTICE:  ACL_COMPARE | relation | app_private.teams | equal=t
-psql:/tmp/iso_reopen_committed.sql:309: NOTICE:  ACL_COMPARE | relation | app_private.team_roles | equal=t
-psql:/tmp/iso_reopen_committed.sql:309: NOTICE:  ACL_COMPARE | relation | app_private.team_memberships | equal=t
-psql:/tmp/iso_reopen_committed.sql:309: NOTICE:  ACL_COMPARE | relation | app_private.members | equal=t
-psql:/tmp/iso_reopen_committed.sql:309: NOTICE:  ACL_COMPARE | relation | app_private.event_types | equal=t
-psql:/tmp/iso_reopen_committed.sql:309: NOTICE:  ACL_COMPARE | relation | app_private.standard_activities | equal=t
-psql:/tmp/iso_reopen_committed.sql:309: NOTICE:  ACL_COMPARE | relation | app_private.event_type_activity_receipts | equal=t
-psql:/tmp/iso_reopen_committed.sql:309: NOTICE:  ACL_COMPARE | relation | app_private.service_templates | equal=t
-psql:/tmp/iso_reopen_committed.sql:309: NOTICE:  ACL_COMPARE | relation | app_private.service_template_activities | equal=t
-psql:/tmp/iso_reopen_committed.sql:309: NOTICE:  ACL_COMPARE | relation | app_private.service_template_parallel_services | equal=t
-psql:/tmp/iso_reopen_committed.sql:309: NOTICE:  ACL_COMPARE | relation | app_private.service_template_receipts | equal=t
-psql:/tmp/iso_reopen_committed.sql:309: NOTICE:  ACL_COMPARE | relation | app_private.event_planning_receipts | equal=t
-psql:/tmp/iso_reopen_committed.sql:309: NOTICE:  ACL_COMPARE | relation | app_private.events | equal=t
-psql:/tmp/iso_reopen_committed.sql:309: NOTICE:  ACL_COMPARE | relation | app_private.member_permission_receipts | equal=t
-psql:/tmp/iso_reopen_committed.sql:309: NOTICE:  ACL_COMPARE | schema | app_private | equal=t
-psql:/tmp/iso_reopen_committed.sql:309: NOTICE:  ACL_COMPARE | schema | public | equal=t
-psql:/tmp/iso_reopen_committed.sql:309: NOTICE:  REOPEN_031_OK mode=committed fns_restored=72 rels_restored=23 fns_dropped_by_rollback=1 acl_mismatches=0
+--- F3. Transacao unica: validacao + rollback CONFIRMADO + reabertura + medicao pre/pos COMMIT ---
+SINGLE_TX_ABORT_TEST code=3 rollback_undone=t
+SINGLE_TX_COMMITTED_CODE=0
+psql:/tmp/iso_reopen_committed.sql:168: NOTICE:  SNAPSHOT_STRUCTURAL_OK pr=155 issue=147 config=026 + 031 operation_id=2cdad269-97a8-472d-a957-16c527591cc1 fns=73 rels=23 cols=229
+psql:/tmp/iso_reopen_committed.sql:668: NOTICE:  ACL_SKIP_DROPPED_BY_ROLLBACK | function | public.update_church_member_admin(uuid, uuid, uuid, text, text, text)
+psql:/tmp/iso_reopen_committed.sql:668: NOTICE:  ACL_SKIP_DROPPED_BY_ROLLBACK | column | app_private.members.contact_email
+psql:/tmp/iso_reopen_committed.sql:668: NOTICE:  ACL_COMPARE | function | public.update_service_template(uuid, uuid, uuid, text, text, jsonb, jsonb) | equal=t
+psql:/tmp/iso_reopen_committed.sql:668: NOTICE:  ACL_COMPARE | function | public.assign_team_leader(uuid, uuid, uuid, uuid, integer) | equal=t
+psql:/tmp/iso_reopen_committed.sql:668: NOTICE:  ACL_COMPARE | function | public.cancel_church_event(uuid, uuid, uuid, text, integer) | equal=t
+psql:/tmp/iso_reopen_committed.sql:668: NOTICE:  ACL_COMPARE | function | public.create_team_role(uuid, uuid, uuid, text, text) | equal=t
+psql:/tmp/iso_reopen_committed.sql:668: NOTICE:  ACL_COMPARE | function | public.assign_event_participant(uuid, uuid, uuid, uuid, uuid, uuid, uuid, text) | equal=t
+psql:/tmp/iso_reopen_committed.sql:668: NOTICE:  ACL_COMPARE | function | public.assign_event_liturgy_leader(uuid, uuid, uuid, uuid, integer) | equal=t
+psql:/tmp/iso_reopen_committed.sql:668: NOTICE:  ACL_COMPARE | function | app_private.has_church_settings_access(uuid, boolean) | equal=t
+psql:/tmp/iso_reopen_committed.sql:668: NOTICE:  ACL_COMPARE | function | public.create_church_event(uuid, uuid, text, text, timestamp with time zone, timestamp with time zone, uuid) | equal=t
+psql:/tmp/iso_reopen_committed.sql:668: NOTICE:  ACL_COMPARE | function | public.create_church_team(uuid, uuid, text, uuid) | equal=t
+psql:/tmp/iso_reopen_committed.sql:668: NOTICE:  ACL_COMPARE | function | public.deactivate_church_member(uuid, uuid, uuid, text) | equal=t
+psql:/tmp/iso_reopen_committed.sql:668: NOTICE:  ACL_COMPARE | function | public.create_my_church(uuid, text, text, text, text, text, text) | equal=t
+psql:/tmp/iso_reopen_committed.sql:668: NOTICE:  ACL_COMPARE | function | public.decide_access_request(uuid, uuid, uuid, text) | equal=t
+psql:/tmp/iso_reopen_committed.sql:668: NOTICE:  ACL_COMPARE | function | public.finish_event_service(uuid, uuid, uuid, integer) | equal=t
+psql:/tmp/iso_reopen_committed.sql:668: NOTICE:  ACL_COMPARE | function | public.create_church_member(uuid, uuid, text) | equal=t
+psql:/tmp/iso_reopen_committed.sql:668: NOTICE:  ACL_COMPARE | function | public.get_invitation_command_receipt(uuid) | equal=t
+psql:/tmp/iso_reopen_committed.sql:668: NOTICE:  ACL_COMPARE | function | public.list_church_access_requests(uuid, text, integer, integer) | equal=t
+psql:/tmp/iso_reopen_committed.sql:668: NOTICE:  ACL_COMPARE | function | public.get_create_member_receipt(uuid, uuid) | equal=t
+psql:/tmp/iso_reopen_committed.sql:668: NOTICE:  ACL_COMPARE | function | public.issue_church_invitation(uuid, uuid, uuid, text) | equal=t
+psql:/tmp/iso_reopen_committed.sql:668: NOTICE:  ACL_COMPARE | function | public.get_my_church_access() | equal=t
+psql:/tmp/iso_reopen_committed.sql:668: NOTICE:  ACL_COMPARE | function | public.grant_member_qualification(uuid, uuid, uuid, uuid, uuid) | equal=t
+psql:/tmp/iso_reopen_committed.sql:668: NOTICE:  ACL_COMPARE | function | public.list_church_invitations(uuid, text, integer, integer) | equal=t
+psql:/tmp/iso_reopen_committed.sql:668: NOTICE:  ACL_COMPARE | function | public.start_event_service(uuid, uuid, uuid, integer) | equal=t
+psql:/tmp/iso_reopen_committed.sql:668: NOTICE:  ACL_COMPARE | function | public.revoke_member_qualification(uuid, uuid, uuid, uuid, uuid) | equal=t
+psql:/tmp/iso_reopen_committed.sql:668: NOTICE:  ACL_COMPARE | function | public.list_church_team_roles(uuid, uuid) | equal=t
+psql:/tmp/iso_reopen_committed.sql:668: NOTICE:  ACL_COMPARE | function | public.publish_event_program(uuid, uuid, uuid) | equal=t
+psql:/tmp/iso_reopen_committed.sql:668: NOTICE:  ACL_COMPARE | function | public.replace_event_participant(uuid, uuid, uuid, uuid, text, text) | equal=t
+psql:/tmp/iso_reopen_committed.sql:668: NOTICE:  ACL_COMPARE | function | public.redeem_invitation_confirm_name(uuid, text, text) | equal=t
+psql:/tmp/iso_reopen_committed.sql:668: NOTICE:  ACL_COMPARE | function | public.restore_church_member(uuid, uuid, uuid, text) | equal=t
+psql:/tmp/iso_reopen_committed.sql:668: NOTICE:  ACL_COMPARE | function | public.redeem_invitation_propose_name(uuid, text, text) | equal=t
+psql:/tmp/iso_reopen_committed.sql:668: NOTICE:  ACL_COMPARE | function | public.remove_team_member(uuid, uuid, uuid, uuid) | equal=t
+psql:/tmp/iso_reopen_committed.sql:668: NOTICE:  ACL_COMPARE | function | public.add_team_member(uuid, uuid, uuid, uuid) | equal=t
+psql:/tmp/iso_reopen_committed.sql:668: NOTICE:  ACL_COMPARE | function | public.check_church_creation_eligibility() | equal=t
+psql:/tmp/iso_reopen_committed.sql:668: NOTICE:  ACL_COMPARE | function | public.get_create_church_receipt(uuid) | equal=t
+psql:/tmp/iso_reopen_committed.sql:668: NOTICE:  ACL_COMPARE | function | public.get_invitation_details(text) | equal=t
+psql:/tmp/iso_reopen_committed.sql:668: NOTICE:  ACL_COMPARE | function | public.get_member_lifecycle_receipt(uuid) | equal=t
+psql:/tmp/iso_reopen_committed.sql:668: NOTICE:  ACL_COMPARE | function | public.get_my_access_request(uuid) | equal=t
+psql:/tmp/iso_reopen_committed.sql:668: NOTICE:  ACL_COMPARE | function | app_private.is_event_type_used(uuid, uuid, text) | equal=t
+psql:/tmp/iso_reopen_committed.sql:668: NOTICE:  ACL_COMPARE | function | app_private.is_standard_activity_used(uuid, uuid, text) | equal=t
+psql:/tmp/iso_reopen_committed.sql:668: NOTICE:  ACL_COMPARE | function | public.list_church_members(uuid, integer, integer) | equal=t
+psql:/tmp/iso_reopen_committed.sql:668: NOTICE:  ACL_COMPARE | function | public.list_church_members_for_team(uuid) | equal=t
+psql:/tmp/iso_reopen_committed.sql:668: NOTICE:  ACL_COMPARE | function | public.list_church_teams(uuid) | equal=t
+psql:/tmp/iso_reopen_committed.sql:668: NOTICE:  ACL_COMPARE | function | public.list_event_assignments(uuid, uuid) | equal=t
+psql:/tmp/iso_reopen_committed.sql:668: NOTICE:  ACL_COMPARE | function | public.list_member_qualifications(uuid, uuid) | equal=t
+psql:/tmp/iso_reopen_committed.sql:668: NOTICE:  ACL_COMPARE | function | public.list_team_members(uuid, uuid) | equal=t
+psql:/tmp/iso_reopen_committed.sql:668: NOTICE:  ACL_COMPARE | function | public.list_event_types(uuid, boolean) | equal=t
+psql:/tmp/iso_reopen_committed.sql:668: NOTICE:  ACL_COMPARE | function | public.create_event_type(uuid, uuid, text, text) | equal=t
+psql:/tmp/iso_reopen_committed.sql:668: NOTICE:  ACL_COMPARE | function | public.update_event_type(uuid, uuid, uuid, text, text) | equal=t
+psql:/tmp/iso_reopen_committed.sql:668: NOTICE:  ACL_COMPARE | function | public.toggle_event_type_status(uuid, uuid, uuid) | equal=t
+psql:/tmp/iso_reopen_committed.sql:668: NOTICE:  ACL_COMPARE | function | public.delete_event_type(uuid, uuid, uuid) | equal=t
+psql:/tmp/iso_reopen_committed.sql:668: NOTICE:  ACL_COMPARE | function | public.list_standard_activities(uuid, boolean) | equal=t
+psql:/tmp/iso_reopen_committed.sql:668: NOTICE:  ACL_COMPARE | function | public.create_service_template(uuid, uuid, uuid, text, text, jsonb, jsonb) | equal=t
+psql:/tmp/iso_reopen_committed.sql:668: NOTICE:  ACL_COMPARE | function | public.create_standard_activity(uuid, uuid, text, integer, text, text) | equal=t
+psql:/tmp/iso_reopen_committed.sql:668: NOTICE:  ACL_COMPARE | function | public.update_standard_activity(uuid, uuid, uuid, text, integer, text, text) | equal=t
+psql:/tmp/iso_reopen_committed.sql:668: NOTICE:  ACL_COMPARE | function | public.toggle_standard_activity_status(uuid, uuid, uuid) | equal=t
+psql:/tmp/iso_reopen_committed.sql:668: NOTICE:  ACL_COMPARE | function | public.delete_standard_activity(uuid, uuid, uuid) | equal=t
+psql:/tmp/iso_reopen_committed.sql:668: NOTICE:  ACL_COMPARE | function | app_private.is_service_template_used(uuid, uuid, text) | equal=t
+psql:/tmp/iso_reopen_committed.sql:668: NOTICE:  ACL_COMPARE | function | public.list_service_templates(uuid, boolean, uuid) | equal=t
+psql:/tmp/iso_reopen_committed.sql:668: NOTICE:  ACL_COMPARE | function | public.get_service_template(uuid) | equal=t
+psql:/tmp/iso_reopen_committed.sql:668: NOTICE:  ACL_COMPARE | function | public.toggle_service_template_status(uuid, uuid, boolean) | equal=t
+psql:/tmp/iso_reopen_committed.sql:668: NOTICE:  ACL_COMPARE | function | public.delete_service_template(uuid, uuid) | equal=t
+psql:/tmp/iso_reopen_committed.sql:668: NOTICE:  ACL_COMPARE | function | public.create_event_item(uuid, uuid, uuid, text, text, integer, integer, uuid, uuid, integer) | equal=t
+psql:/tmp/iso_reopen_committed.sql:668: NOTICE:  ACL_COMPARE | function | public.update_event_item(uuid, uuid, uuid, uuid, text, integer, integer, uuid, uuid, timestamp with time zone) | equal=t
+psql:/tmp/iso_reopen_committed.sql:668: NOTICE:  ACL_COMPARE | function | public.remove_event_item(uuid, uuid, uuid, uuid, timestamp with time zone) | equal=t
+psql:/tmp/iso_reopen_committed.sql:668: NOTICE:  ACL_COMPARE | function | public.instantiate_service_template(uuid, uuid, uuid) | equal=t
+psql:/tmp/iso_reopen_committed.sql:668: NOTICE:  ACL_COMPARE | function | public.create_church_event_edition(uuid, uuid, text, text, timestamp with time zone, timestamp with time zone, uuid, text) | equal=t
+psql:/tmp/iso_reopen_committed.sql:668: NOTICE:  ACL_COMPARE | function | public.reorder_event_items(uuid, uuid, uuid, uuid[]) | equal=t
+psql:/tmp/iso_reopen_committed.sql:668: NOTICE:  ACL_COMPARE | function | public.list_church_events(uuid, text, integer, integer) | equal=t
+psql:/tmp/iso_reopen_committed.sql:668: NOTICE:  ACL_COMPARE | function | public.set_event_duration_policy(uuid, uuid, uuid, text) | equal=t
+psql:/tmp/iso_reopen_committed.sql:668: NOTICE:  ACL_COMPARE | function | public.save_event_program_draft(uuid, uuid, uuid) | equal=t
+psql:/tmp/iso_reopen_committed.sql:668: NOTICE:  ACL_COMPARE | function | public.manage_church_admin(uuid, uuid, text, uuid) | equal=t
+psql:/tmp/iso_reopen_committed.sql:668: NOTICE:  ACL_COMPARE | function | public.get_event_program(uuid, uuid) | equal=t
+psql:/tmp/iso_reopen_committed.sql:668: NOTICE:  ACL_COMPARE | function | public.list_church_members_admin(uuid, text, integer, integer) | equal=t
+psql:/tmp/iso_reopen_committed.sql:668: NOTICE:  ACL_COMPARE | relation | app_private.church_access | equal=t
+psql:/tmp/iso_reopen_committed.sql:668: NOTICE:  ACL_COMPARE | relation | app_private.audit_entries | equal=t
+psql:/tmp/iso_reopen_committed.sql:668: NOTICE:  ACL_COMPARE | relation | app_private.churches | equal=t
+psql:/tmp/iso_reopen_committed.sql:668: NOTICE:  ACL_COMPARE | relation | app_private.command_receipts | equal=t
+psql:/tmp/iso_reopen_committed.sql:668: NOTICE:  ACL_COMPARE | relation | app_private.member_qualifications | equal=t
+psql:/tmp/iso_reopen_committed.sql:668: NOTICE:  ACL_COMPARE | relation | app_private.access_invitations | equal=t
+psql:/tmp/iso_reopen_committed.sql:668: NOTICE:  ACL_COMPARE | relation | app_private.access_requests | equal=t
+psql:/tmp/iso_reopen_committed.sql:668: NOTICE:  ACL_COMPARE | relation | app_private.assignments | equal=t
+psql:/tmp/iso_reopen_committed.sql:668: NOTICE:  ACL_COMPARE | relation | app_private.event_items | equal=t
+psql:/tmp/iso_reopen_committed.sql:668: NOTICE:  ACL_COMPARE | relation | app_private.teams | equal=t
+psql:/tmp/iso_reopen_committed.sql:668: NOTICE:  ACL_COMPARE | relation | app_private.team_roles | equal=t
+psql:/tmp/iso_reopen_committed.sql:668: NOTICE:  ACL_COMPARE | relation | app_private.team_memberships | equal=t
+psql:/tmp/iso_reopen_committed.sql:668: NOTICE:  ACL_COMPARE | relation | app_private.members | equal=t
+psql:/tmp/iso_reopen_committed.sql:668: NOTICE:  ACL_COMPARE | relation | app_private.event_types | equal=t
+psql:/tmp/iso_reopen_committed.sql:668: NOTICE:  ACL_COMPARE | relation | app_private.standard_activities | equal=t
+psql:/tmp/iso_reopen_committed.sql:668: NOTICE:  ACL_COMPARE | relation | app_private.event_type_activity_receipts | equal=t
+psql:/tmp/iso_reopen_committed.sql:668: NOTICE:  ACL_COMPARE | relation | app_private.service_templates | equal=t
+psql:/tmp/iso_reopen_committed.sql:668: NOTICE:  ACL_COMPARE | relation | app_private.service_template_activities | equal=t
+psql:/tmp/iso_reopen_committed.sql:668: NOTICE:  ACL_COMPARE | relation | app_private.service_template_parallel_services | equal=t
+psql:/tmp/iso_reopen_committed.sql:668: NOTICE:  ACL_COMPARE | relation | app_private.service_template_receipts | equal=t
+psql:/tmp/iso_reopen_committed.sql:668: NOTICE:  ACL_COMPARE | relation | app_private.event_planning_receipts | equal=t
+psql:/tmp/iso_reopen_committed.sql:668: NOTICE:  ACL_COMPARE | relation | app_private.events | equal=t
+psql:/tmp/iso_reopen_committed.sql:668: NOTICE:  ACL_COMPARE | relation | app_private.member_permission_receipts | equal=t
+psql:/tmp/iso_reopen_committed.sql:668: NOTICE:  ACL_COMPARE | schema | app_private | equal=t
+psql:/tmp/iso_reopen_committed.sql:668: NOTICE:  ACL_COMPARE | schema | public | equal=t
+psql:/tmp/iso_reopen_committed.sql:668: NOTICE:  ACL_COMPARE | default_acls | all | equal=t
+psql:/tmp/iso_reopen_committed.sql:668: NOTICE:  PRE_COMMIT_PRIV_MEASUREMENT mode=committed fns=72 rels=23 cols=228 unexpected=0 priv_hash=4825e110e81a2a5617363aa69c5c48b6
+psql:/tmp/iso_reopen_committed.sql:668: NOTICE:  REOPEN_031_OK mode=committed fns_restored=72 rels_restored=23 cols_restored=228 defacls_restored=96 fns_dropped_by_rollback=1 acl_mismatches=0
+POST_COMMIT_CONFIRMED POST_COMMIT_PRIV_MEASUREMENT fns=72 rels=23 cols=228 priv_hash=4825e110e81a2a5617363aa69c5c48b6 match_pre_commit=True
 
 --- F4. Parte F — Rollback R3a (P0001) e R3b (55P03) sobre suspensao exaustiva ---
-RB_CONC | R3a (espera -> P0001) | hold=2s | writer_exit=0 | rb_exit=3 | rb_wait_ms=2280 | exp_state_ok=True | deadlock_40P01=False
-  WRITER_ERR: psql:/tmp/iso_rb_w.sql:131: NOTICE:  RB_WRITER_READY pid=33940 hold_sec=2
-psql:/tmp/iso_rb_w.sql:131: NOTICE:  RB_WAIT_OBSERVED runner_pid=33954 blocked_by_pid=33940 lock_mode=AccessExclusiveLock lock_target=app_private.members
+RB_CONC | R3a (espera -> P0001) | hold=2s | writer_exit=0 | rb_exit=3 | rb_wait_ms=2272 | exp_state_ok=True | deadlock_40P01=False
+  WRITER_ERR: psql:/tmp/iso_rb_w.sql:131: NOTICE:  RB_WRITER_READY pid=43819 hold_sec=2
+psql:/tmp/iso_rb_w.sql:131: NOTICE:  RB_WAIT_OBSERVED runner_pid=43834 blocked_by_pid=43819 lock_mode=AccessExclusiveLock lock_target=app_private.members
 psql:/tmp/iso_rb_w.sql:138: NOTICE:  RB_WRITER_COMMITTED
-  ROLLBACK_ERR: psql:/tmp/iso_rb_r.sql:150: ERROR:  ROLLBACK 031 BLOQUEADO: existem dados dependentes (contact_email=1, receipts=1, audit=1). Reconcilie explicitamente antes de reverter.
+  ROLLBACK_ERR: psql:/tmp/iso_rb_r.sql:153: ERROR:  ROLLBACK 031 BLOQUEADO: existem dados dependentes (contact_email=1, receipts=1, audit=1). Reconcilie explicitamente antes de reverter.
 CONTEXT:  PL/pgSQL function inline_code_block line 41 at RAISE
   REOPEN_POS_P0001=OK (acl_mismatches=0)
-RB_CONC | R3b (timeout -> 55P03) | hold=7s | writer_exit=0 | rb_exit=3 | rb_wait_ms=5255 | exp_state_ok=True | deadlock_40P01=False
-  WRITER_ERR: psql:/tmp/iso_rb_w.sql:131: NOTICE:  RB_WRITER_READY pid=34012 hold_sec=7
-psql:/tmp/iso_rb_w.sql:131: NOTICE:  RB_WAIT_OBSERVED runner_pid=34026 blocked_by_pid=34012 lock_mode=AccessExclusiveLock lock_target=app_private.members
+RB_CONC | R3b (timeout -> 55P03) | hold=7s | writer_exit=0 | rb_exit=3 | rb_wait_ms=5152 | exp_state_ok=True | deadlock_40P01=False
+  WRITER_ERR: psql:/tmp/iso_rb_w.sql:131: NOTICE:  RB_WRITER_READY pid=43886 hold_sec=7
+psql:/tmp/iso_rb_w.sql:131: NOTICE:  RB_WAIT_OBSERVED runner_pid=43908 blocked_by_pid=43886 lock_mode=AccessExclusiveLock lock_target=app_private.members
 psql:/tmp/iso_rb_w.sql:138: NOTICE:  RB_WRITER_COMMITTED
-  ROLLBACK_ERR: psql:/tmp/iso_rb_r.sql:99: ERROR:  canceling statement due to lock timeout
+  ROLLBACK_ERR: psql:/tmp/iso_rb_r.sql:102: ERROR:  canceling statement due to lock timeout
   REOPEN_POS_55P03=OK (acl_mismatches=0)
 
 --- F5. Default privileges (pg_default_acl) em objetos criados apos reabertura ---

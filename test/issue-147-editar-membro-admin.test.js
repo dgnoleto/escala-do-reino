@@ -364,7 +364,10 @@ describe('Issue #147 — Editar dados de membro somente para administrador (pós
     // Revisão pós-7ª rodada — Opção A exaustiva: suspende 100% do universo SECURITY DEFINER + snapshot/restauração exata por aclexplode
     assert.match(admSuspend, /p\.prosecdef = true/);
     assert.match(admSuspend, /PUBLIC_PRECHECK_OK/);
+    assert.match(admSuspend, /ACL_OPERATION_ID/);
     assert.match(admSuspend, /ACL_SNAPSHOT_B64/);
+    assert.match(admSuspend, /MAINTAIN/);
+    assert.match(admSuspend, /not like '\\_audit\\_\%' escape '\\'/i);
     assert.match(admSuspend, /to_regprocedure\(v_fn\.full_sig\)/);
     assert.match(admSuspend, /from authenticated, anon, public/i);
     assert.match(admSuspend, /revoke all on table %s from authenticated, anon, public/i);
@@ -372,9 +375,12 @@ describe('Issue #147 — Editar dados de membro somente para administrador (pós
     assert.match(admSuspend, /VERIFY JANELA 031 FALHOU/);
     assert.match(admSuspend, /service_role/i);
     assert.match(admReopen, /snapshot_b64/);
+    assert.match(admReopen, /P00A4/);
+    assert.match(admReopen, /PRE_COMMIT_PRIV_MEASUREMENT/);
     assert.match(admReopen, /aclexplode/);
     assert.match(admReopen, /ACL_COMPARE/);
     assert.match(admReopen, /REOPEN_031_OK/);
+    assert.equal(/grant execute on function/i.test(rollbackSql), false);
     assert.equal(/reactivate_church_member/i.test(admSuspend), false);
     assert.equal(/reactivate_church_member/i.test(concGuide), false);
     assert.equal(/decide_access_request\([^)]*text,\s*text\)/i.test(concGuide), false);
@@ -391,7 +397,7 @@ describe('Issue #147 — Editar dados de membro somente para administrador (pós
     assert.match(rollbackSql, /lock_timeout/i);
     assert.match(rollbackSql, /ROLLBACK 031 BLOQUEADO/i);
     assert.match(rollbackSql, /create or replace function public\.list_church_members_admin/i);
-    assert.match(rollbackSql, /revoke all on function public\.list_church_members_admin\([^)]+\) from public, anon, service_role/i);
+    assert.match(rollbackSql, /revoke all on function public\.list_church_members_admin\([^)]+\) from public, anon, authenticated, service_role/i);
 
     // Achado #4 (4ª/5ª rodada): fixtures canônicas + 2 admins + ensaio mesmo comando + pg_stat_clear_snapshot()
     assert.match(rehearsalSql, /insert into app_private\.churches \(id, name, timezone, default_duration_policy, status\)/i);
@@ -454,10 +460,13 @@ describe('Issue #147 — Editar dados de membro somente para administrador (pós
     assert.match(verifySql, /aclexplode\(v_proacl\)/i);
     assert.match(verifySql, /aclexplode\(v_effective_relacl\)/i);
     assert.match(verifySql, /universo SECURITY DEFINER/i);
+    assert.match(verifySql, /MAINTAIN/);
+    assert.match(verifySql, /pgrst\.db\\_schemas/i);
     const invInversePs1 = fs.readFileSync(path.resolve('docs/sql/concurrency/031_concurrency_invite_inverse.ps1'), 'utf8');
     assert.match(invInversePs1, /Convite não associado a esta conta\./);
     assert.match(invInversePs1, /redeemed_at is not null|v_i\.redeemed_at is not null/);
     assert.match(invInversePs1, /v_i\.redeemed_by_user_id is not null/);
+    assert.match(invInversePs1, /is distinct from/i);
 
     // Achado #7 (4ª rodada): preflight executável PRÉ e PÓS-031 via to_jsonb(m)->>'contact_email'
     assert.match(preflightSql, /PRE_031_SEM_CONTACT_EMAIL/);

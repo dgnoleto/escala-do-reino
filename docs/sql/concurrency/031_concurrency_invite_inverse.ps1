@@ -216,14 +216,20 @@ begin
   end;
 
   select display_name, contact_email, to_char(updated_at at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"') as ver_now into v_m from app_private.members where id = v_target_mid;
+  if not found then
+    raise exception 'FALHA INVARIANTES V1 INVERSA: membro alvo ausente.';
+  end if;
   select recipient_email, redeemed_at, revoked_at into v_i from app_private.access_invitations where church_id = v_church_id and member_id = v_target_mid and revoked_at is null;
+  if not found then
+    raise exception 'FALHA INVARIANTES V1 INVERSA: convite ativo ausente.';
+  end if;
   select count(*) into v_acc from app_private.church_access where church_id = v_church_id and member_id = v_target_mid;
   select count(*) into v_re from app_private.command_receipts where church_id = v_church_id and action = 'update_church_member_admin';
   select count(*) into v_ri from app_private.command_receipts where church_id = v_church_id and action = 'issue_invitation';
   select count(*) into v_au from auth.users where email like 'inv1.%' or email in ('orig.emissao@exemplo.com','editado.a@exemplo.com','emissao.b@exemplo.com');
 
-  if v_m.display_name <> 'Alvo Emissao 031' or v_m.contact_email <> 'orig.emissao@exemplo.com' or v_m.ver_now <> v_ver0
-     or v_i.recipient_email <> 'emissao.b@exemplo.com' or v_i.redeemed_at is not null or v_acc <> 0 or v_re <> 0 or v_ri <> 1 or v_au <> 2 then
+  if v_m.display_name is distinct from 'Alvo Emissao 031' or v_m.contact_email is distinct from 'orig.emissao@exemplo.com' or v_m.ver_now is distinct from v_ver0
+     or v_i.recipient_email is distinct from 'emissao.b@exemplo.com' or v_i.redeemed_at is not null or v_acc <> 0 or v_re <> 0 or v_ri <> 1 or v_au <> 2 then
     raise exception 'FALHA INVARIANTES V1 INVERSA';
   end if;
 
@@ -344,16 +350,25 @@ declare
   v_m record; v_open text; v_rev_email text; v_rev_cnt int; v_acc int; v_re int; v_ri int; v_au int;
 begin
   select display_name, contact_email, (updated_at > created_at) as ver_adv into v_m from app_private.members where id = v_target_mid;
+  if not found then
+    raise exception 'FALHA INVARIANTES V2 INVERSA: membro alvo ausente.';
+  end if;
   select recipient_email into v_open from app_private.access_invitations where church_id = v_church_id and member_id = v_target_mid and revoked_at is null and redeemed_at is null;
+  if not found then
+    raise exception 'FALHA INVARIANTES V2 INVERSA: convite aberto ausente.';
+  end if;
   select recipient_email into v_rev_email from app_private.access_invitations where church_id = v_church_id and member_id = v_target_mid and revoked_at is not null;
+  if not found then
+    raise exception 'FALHA INVARIANTES V2 INVERSA: convite revogado ausente.';
+  end if;
   select count(*) into v_rev_cnt from app_private.access_invitations where church_id = v_church_id and member_id = v_target_mid and revoked_at is not null;
   select count(*) into v_acc from app_private.church_access where church_id = v_church_id and member_id = v_target_mid;
   select count(*) into v_re from app_private.command_receipts where church_id = v_church_id and action = 'update_church_member_admin';
   select count(*) into v_ri from app_private.command_receipts where church_id = v_church_id and action = 'issue_invitation';
   select count(*) into v_au from auth.users where email like 'inv2.%' or email in ('reemissao.v1@exemplo.com','reemissao.v2@exemplo.com','edicao.b@exemplo.com');
 
-  if v_m.display_name <> 'Alvo Reemissao Editado B' or v_m.contact_email <> 'edicao.b@exemplo.com' or not v_m.ver_adv
-     or v_open <> 'reemissao.v2@exemplo.com' or v_rev_email <> 'edicao.b@exemplo.com' or v_rev_cnt <> 1 or v_acc <> 0 or v_re <> 1 or v_ri <> 2 or v_au <> 2 then
+  if v_m.display_name is distinct from 'Alvo Reemissao Editado B' or v_m.contact_email is distinct from 'edicao.b@exemplo.com' or not coalesce(v_m.ver_adv, false)
+     or v_open is distinct from 'reemissao.v2@exemplo.com' or v_rev_email is distinct from 'edicao.b@exemplo.com' or v_rev_cnt <> 1 or v_acc <> 0 or v_re <> 1 or v_ri <> 2 or v_au <> 2 then
     raise exception 'FALHA INVARIANTES V2 INVERSA';
   end if;
 
@@ -543,19 +558,28 @@ begin
 
   -- Leitura explícita que A enxerga APÓS o COMMIT de B (prova de snapshot atualizado sob READ COMMITTED)
   select display_name, contact_email, (updated_at > created_at) as ver_adv into v_m from app_private.members where id = v_target_mid;
+  if not found then
+    raise exception 'FALHA INVARIANTES V3 INVERSA: membro alvo ausente.';
+  end if;
   select id, recipient_email, redeemed_at, redeemed_by_user_id, revoked_at, revoked_by_user_id
     into v_i from app_private.access_invitations where church_id = v_church_id and member_id = v_target_mid and revoked_at is null;
+  if not found then
+    raise exception 'FALHA INVARIANTES V3 INVERSA: convite ativo ausente.';
+  end if;
   select count(*) into v_acc from app_private.church_access where church_id = v_church_id and member_id = v_target_mid;
   select count(*) into v_re from app_private.command_receipts where church_id = v_church_id and action = 'update_church_member_admin';
   select count(*) into v_ri from app_private.command_receipts where church_id = v_church_id and action = 'issue_invitation';
   select count(*) into v_rr from app_private.command_receipts where church_id = v_church_id and action = 'redeem_confirm_name';
   select email into v_auth_email from auth.users where id = v_invitee_uid;
+  if not found then
+    raise exception 'FALHA INVARIANTES V3 INVERSA: conta auth.users do convidado ausente.';
+  end if;
 
-  if v_m.display_name <> 'Alvo Resgate Editado B' or v_m.contact_email <> 'editado.antes.resgate@exemplo.com' or not v_m.ver_adv
-     or v_i.recipient_email <> 'editado.antes.resgate@exemplo.com'
+  if v_m.display_name is distinct from 'Alvo Resgate Editado B' or v_m.contact_email is distinct from 'editado.antes.resgate@exemplo.com' or not coalesce(v_m.ver_adv, false)
+     or v_i.recipient_email is distinct from 'editado.antes.resgate@exemplo.com'
      or v_i.redeemed_at is not null or v_i.redeemed_by_user_id is not null
      or v_i.revoked_at is not null or v_i.revoked_by_user_id is not null
-     or v_acc <> 0 or v_re <> 1 or v_ri <> 1 or v_rr <> 0 or v_auth_email <> 'convidado.limpo@exemplo.com' then
+     or v_acc <> 0 or v_re <> 1 or v_ri <> 1 or v_rr <> 0 or v_auth_email is distinct from 'convidado.limpo@exemplo.com' then
     raise exception 'FALHA INVARIANTES V3 INVERSA (membro/convite/conta/NULLs)';
   end if;
 

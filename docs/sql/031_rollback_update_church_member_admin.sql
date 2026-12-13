@@ -64,7 +64,10 @@
 --      na mesma transação.
 -- ============================================================================
 
+\if :{?skip_tx_wrapper}
+\else
 begin isolation level read committed;
+\endif
 
 set local lock_timeout = '5s';
 set local statement_timeout = '30s';
@@ -280,11 +283,13 @@ end;
 $function$;
 
 alter function public.list_church_members_admin(uuid, text, integer, integer) owner to postgres;
-revoke all on function public.list_church_members_admin(uuid, text, integer, integer) from public, anon, service_role;
-grant execute on function public.list_church_members_admin(uuid, text, integer, integer) to authenticated;
+revoke all on function public.list_church_members_admin(uuid, text, integer, integer) from public, anon, authenticated, service_role;
 
 drop function if exists public.update_church_member_admin(uuid, uuid, uuid, text, text, text);
 alter table app_private.members drop constraint if exists members_contact_email_valid;
 alter table app_private.members drop column if exists contact_email;
 
+\if :{?skip_tx_wrapper}
+\else
 commit;
+\endif

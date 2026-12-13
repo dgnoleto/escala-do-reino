@@ -65,9 +65,9 @@ function Drop-DisposableDb {
   & docker exec $Container psql -U supabase_admin -d postgres -c "SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE datname = '$Database' AND pid <> pg_backend_pid();" 2>&1 | Out-Null
   & docker exec $Container psql -U supabase_admin -d postgres -c "DROP DATABASE IF EXISTS $Database;" 2>&1 | Out-Null
 }
-function Copy-And-RunFile($localPath, $remoteName, $psqlVars = @()) {
+function Copy-And-RunFile($localPath, $remoteName, $psqlVars = @(), $dbUser = 'postgres') {
   & docker cp $localPath "${Container}:/tmp/$remoteName" 2>&1 | Out-Null
-  $argList = @('exec', $Container, 'psql', '-U', 'postgres', '-d', $Database, '-v', 'ON_ERROR_STOP=1')
+  $argList = @('exec', $Container, 'psql', '-U', $dbUser, '-d', $Database, '-v', 'ON_ERROR_STOP=1')
   foreach ($v in $psqlVars) {
     if ($v -match '^snapshot_b64=(.*)$') {
       $snapLocal = Join-Path $tmpDir 'iso_snap.b64'
@@ -77,6 +77,10 @@ function Copy-And-RunFile($localPath, $remoteName, $psqlVars = @()) {
       $shaLocal = Join-Path $tmpDir 'iso_snap.sha256'
       [System.IO.File]::WriteAllText($shaLocal, $Matches[1], $utf8NoBom)
       & docker cp $shaLocal "${Container}:/tmp/iso_snap.sha256" 2>&1 | Out-Null
+    } elseif ($v -match '^operation_id=(.*)$') {
+      $opLocal = Join-Path $tmpDir 'iso_snap.opid'
+      [System.IO.File]::WriteAllText($opLocal, $Matches[1], $utf8NoBom)
+      & docker cp $opLocal "${Container}:/tmp/iso_snap.opid" 2>&1 | Out-Null
     } else {
       $argList += '-v'; $argList += $v
     }
@@ -383,8 +387,10 @@ try {
   Reset-DisposableDb
   $r026 = Copy-And-RunFile $sql026Path 'iso_026.sql'
   $rMig = Copy-And-RunFile $migrPath 'iso_migr.sql'
-  $rVer = Copy-And-RunFile $verifyPath 'iso_verify.sql'
-  Log "INSTALL_026_CODE=$($r026.Code) INSTALL_MIGR_CODE=$($rMig.Code) VERIFY_CODE=$($rVer.Code)"
+  $pgrstEnv = (& docker inspect supabase_rest_escala-convites-http-lab --format '{{range .Config.Env}}{{println .}}{{end}}' 2>$null | Where-Object { $_ -match '^PGRST_DB_SCHEMAS=' } | Select-Object -First 1)
+  $pgrstSchemas = if ($pgrstEnv -match '^PGRST_DB_SCHEMAS=(.+)$') { $Matches[1].Trim() } else { 'public' }
+  $rVer = Copy-And-RunFile $verifyPath 'iso_verify.sql' @("pgrst_db_schemas=$pgrstSchemas")
+  Log "INSTALL_026_CODE=$($r026.Code) INSTALL_MIGR_CODE=$($rMig.Code) VERIFY_CODE=$($rVer.Code) PGRST_DB_SCHEMAS=$pgrstSchemas"
   Log ($rVer.Output.Trim())
   if ($r026.Code -ne 0 -or $rMig.Code -ne 0 -or $rVer.Code -ne 0) { throw "Secao A falhou" }
 
@@ -634,6 +640,11 @@ commit;
   foreach ($l in ($rSus.Output -split "`n")) {
     if ($l -match 'SUSPEND_|PUBLIC_PRECHECK_OK|COMMIT_READY') { Log $l }
   }
+  $opLine = ($rSus.Output -split "`n" | Where-Object { $_ -match 'ACL_OPERATION_ID\|' } | Select-Object -First 1)
+  if (-not ($opLine -match 'ACL_OPERATION_ID\|([0-9a-f\-]{36})')) {
+    throw "Operation ID (ACL_OPERATION_ID) nao encontrado na saida da suspensao!"
+  }
+  $opId = $Matches[1]
   $snapLine = ($rSus.Output -split "`n" | Where-Object { $_ -match 'ACL_SNAPSHOT_B64\|' } | Select-Object -First 1)
   if (-not ($snapLine -match 'ACL_SNAPSHOT_B64\|([A-Za-z0-9+/=]+)')) {
     throw "Snapshot de ACL (ACL_SNAPSHOT_B64) nao encontrado na saida da suspensao!"
@@ -644,7 +655,7 @@ commit;
     throw "Hash SHA-256 do snapshot (ACL_SNAPSHOT_SHA256) nao encontrado na saida da suspensao!"
   }
   $snapSha256 = $Matches[1]
-  Log "ACL_SNAPSHOT_CAPTURED b64_len=$($snapB64.Length) sha256=$snapSha256"
+  Log "ACL_SNAPSHOT_CAPTURED op_id=$opId b64_len=$($snapB64.Length) sha256=$snapSha256"
 
   # C1 + C2: Universo sem filtro (Parte D.1: classificacao 'removida na suspensao')
   $univSql = @'
@@ -1238,44 +1249,182 @@ from (
     return ($rAcl.Output -split "`n" | Where-Object { $_ -match '^[0-9a-f]{32}$' } | Select-Object -First 1)
   }
 
-  # F0: 3 casos negativos do snapshot (Item 3: ausente, truncado, alterado)
-  Log "--- F0. Casos negativos de integridade do snapshot (fail-closed) ---"
-  $aclDigestBeforeNeg = Get-AclDigest
-  $alteredB64 = $(if ($snapB64[0] -eq 'A') { 'B' } else { 'A' }) + $snapB64.Substring(1)
-  $negCases = @(
-    @{ Name = 'SNAPSHOT_AUSENTE';  B64 = '';                       Sha = $snapSha256; ExpCode = 'P00A1' },
-    @{ Name = 'SNAPSHOT_TRUNCADO'; B64 = $snapB64.Substring(0,100); Sha = $snapSha256; ExpCode = 'P00A2' },
-    @{ Name = 'SNAPSHOT_ALTERADO'; B64 = $alteredB64;              Sha = $snapSha256; ExpCode = 'P00A2' }
-  )
-  foreach ($nc in $negCases) {
-    $rNeg = Copy-And-RunFile $reopenPath 'iso_reopen_neg.sql' @("snapshot_b64=$($nc.B64)", "snapshot_sha256=$($nc.Sha)", 'rollback_mode=aborted')
-    $aclAfterNeg = Get-AclDigest
-    $errLine = ($rNeg.Output -split "`n" | Where-Object { $_ -match 'ERROR:' } | Select-Object -First 1)
-    $unchanged = ($aclDigestBeforeNeg -eq $aclAfterNeg)
-    Log ("NEG_SNAP | {0,-18} | exit={1} | expected_sqlstate={2} | acl_unchanged={3} | {4}" -f $nc.Name, $rNeg.Code, $nc.ExpCode, $unchanged, $errLine)
-    if ($rNeg.Code -eq 0 -or -not $unchanged) {
-      throw "Caso negativo $($nc.Name) falhou: exit=$($rNeg.Code) unchanged=$unchanged"
+  function Get-Sha256Hex([string]$text) {
+    $bytes = [System.Text.Encoding]::UTF8.GetBytes($text)
+    $sha = [System.Security.Cryptography.SHA256]::Create()
+    try {
+      return (($sha.ComputeHash($bytes) | ForEach-Object { $_.ToString('x2') }) -join '')
+    } finally {
+      $sha.Dispose()
     }
   }
 
-  # F1: Rollback abortado (reabertura exata sobre a mesma base da janela)
-  $rReopenAborted = Copy-And-RunFile $reopenPath 'iso_reopen_aborted.sql' @("snapshot_b64=$snapB64", "snapshot_sha256=$snapSha256", 'rollback_mode=aborted')
-  Log "`n--- F1. Reabertura apos rollback ABORTADO ---"
+  function Get-EffectivePrivDigest([string]$b64Str, [string]$modeLabel) {
+    $snapLocal = Join-Path $tmpDir 'iso_priv_snap.b64'
+    [System.IO.File]::WriteAllText($snapLocal, $b64Str, $utf8NoBom)
+    & docker cp $snapLocal "${Container}:/tmp/iso_priv_snap.b64" 2>&1 | Out-Null
+    $privSql = @'
+\set b64 `tr -d '\r\n' < /tmp/iso_priv_snap.b64`
+select set_config('audit.priv_b64', :'b64', false);
+do $$
+declare
+  v_snap jsonb := convert_from(decode(current_setting('audit.priv_b64', true), 'base64'), 'UTF8')::jsonb;
+  v_fn jsonb;
+  v_rel jsonb;
+  v_col jsonb;
+  v_sig text;
+  v_fq text;
+  v_rk text;
+  v_oid oid;
+  v_role text;
+  v_lines text := '';
+  v_fn_cnt integer := 0;
+  v_rel_cnt integer := 0;
+  v_col_cnt integer := 0;
+begin
+  for v_fn in select * from jsonb_array_elements(v_snap->'functions') loop
+    v_sig := v_fn->>'sig';
+    v_oid := to_regprocedure(v_sig);
+    if v_oid is null then continue; end if;
+    v_fn_cnt := v_fn_cnt + 1;
+    foreach v_role in array array['authenticated', 'anon', 'public'] loop
+      v_lines := v_lines || format(E'fn|%s|%s|%s\n', v_sig, v_role, has_function_privilege(v_role, v_oid, 'EXECUTE'));
+    end loop;
+  end loop;
+  for v_rel in select * from jsonb_array_elements(v_snap->'relations') loop
+    v_fq := v_rel->>'fq'; v_rk := v_rel->>'relkind';
+    v_oid := to_regclass(v_fq);
+    if v_oid is null then continue; end if;
+    v_rel_cnt := v_rel_cnt + 1;
+    foreach v_role in array array['authenticated', 'anon', 'public'] loop
+      if v_rk = 'S' then
+        v_lines := v_lines || format(E'rel|%s|%s|%s\n', v_fq, v_role, has_sequence_privilege(v_role, v_oid, 'USAGE, SELECT, UPDATE'));
+      else
+        v_lines := v_lines || format(E'rel|%s|%s|%s\n', v_fq, v_role, has_table_privilege(v_role, v_oid, 'SELECT, INSERT, UPDATE, DELETE, TRUNCATE, REFERENCES, TRIGGER, MAINTAIN'));
+      end if;
+    end loop;
+  end loop;
+  for v_col in select * from jsonb_array_elements(v_snap->'columns') loop
+    v_fq := v_col->>'fq';
+    v_oid := to_regclass(v_fq);
+    if v_oid is null then continue; end if;
+    if not exists (select 1 from pg_attribute a where a.attrelid = v_oid and a.attname = (v_col->>'attname') and not a.attisdropped) then
+      continue;
+    end if;
+    v_col_cnt := v_col_cnt + 1;
+    foreach v_role in array array['authenticated', 'anon', 'public'] loop
+      v_lines := v_lines || format(E'col|%s.%s|%s|%s\n', v_fq, (v_col->>'attname'), v_role, has_column_privilege(v_role, v_oid, (v_col->>'attname'), 'SELECT, INSERT, UPDATE, REFERENCES'));
+    end loop;
+  end loop;
+  raise notice 'POST_COMMIT_PRIV_MEASUREMENT fns=% rels=% cols=% priv_hash=%', v_fn_cnt, v_rel_cnt, v_col_cnt, md5(v_lines);
+end;
+$$;
+'@
+    $rPriv = Write-And-RunSql $privSql 'iso_priv_check.sql'
+    $m = [regex]::Match($rPriv.Output, 'POST_COMMIT_PRIV_MEASUREMENT fns=(\d+) rels=(\d+) cols=(\d+) priv_hash=([0-9a-f]{32})')
+    if (-not $m.Success) { throw "Falha ao medir privilegios ($modeLabel): $($rPriv.Output)" }
+    return @{ Fns = $m.Groups[1].Value; Rels = $m.Groups[2].Value; Cols = $m.Groups[3].Value; Hash = $m.Groups[4].Value; Line = $m.Value }
+  }
+
+  # F0: 6 casos negativos do snapshot (Blocos 2.3, 2.4, 2.5)
+  Log "--- F0. Casos negativos de integridade e estrutura do snapshot (fail-closed) ---"
+  $aclDigestBeforeNeg = Get-AclDigest
+  $privBeforeNeg = (Get-EffectivePrivDigest $snapB64 'pre_neg').Hash
+  $alteredB64 = $(if ($snapB64[0] -eq 'A') { 'B' } else { 'A' }) + $snapB64.Substring(1)
+  $emptyJsonB64 = [Convert]::ToBase64String([System.Text.Encoding]::UTF8.GetBytes('{}'))
+  $emptyJsonSha = Get-Sha256Hex $emptyJsonB64
+  $snapJsonText = [System.Text.Encoding]::UTF8.GetString([Convert]::FromBase64String($snapB64))
+  $snapObj = $snapJsonText | ConvertFrom-Json
+  $snapObjIncomplete = $snapObj | Select-Object -Property * -ExcludeProperty column_count
+  $incompleteJsonB64 = [Convert]::ToBase64String([System.Text.Encoding]::UTF8.GetBytes(($snapObjIncomplete | ConvertTo-Json -Depth 10 -Compress)))
+  $incompleteJsonSha = Get-Sha256Hex $incompleteJsonB64
+  $otherWindowOpId = [guid]::NewGuid().ToString()
+
+  $negCases = @(
+    @{ Name = 'SNAPSHOT_AUSENTE';            B64 = '';                       Sha = $snapSha256;       OpId = $opId;              ExpCode = 'P00A1' },
+    @{ Name = 'SNAPSHOT_TRUNCADO';           B64 = $snapB64.Substring(0,100); Sha = $snapSha256;       OpId = $opId;              ExpCode = 'P00A2' },
+    @{ Name = 'SNAPSHOT_ALTERADO';           B64 = $alteredB64;              Sha = $snapSha256;       OpId = $opId;              ExpCode = 'P00A2' },
+    @{ Name = 'JSON_VAZIO_HASH_PROPRIO';     B64 = $emptyJsonB64;            Sha = $emptyJsonSha;     OpId = $opId;              ExpCode = 'P00A4' },
+    @{ Name = 'OUTRA_JANELA_OPID';           B64 = $snapB64;                 Sha = $snapSha256;       OpId = $otherWindowOpId;   ExpCode = 'P00A4' },
+    @{ Name = 'JSON_INCOMPLETO_HASH_PROPRIO'; B64 = $incompleteJsonB64;      Sha = $incompleteJsonSha; OpId = $opId;             ExpCode = 'P00A4' }
+  )
+  foreach ($nc in $negCases) {
+    $rNeg = Copy-And-RunFile $reopenPath 'iso_reopen_neg.sql' @("snapshot_b64=$($nc.B64)", "snapshot_sha256=$($nc.Sha)", "operation_id=$($nc.OpId)", 'rollback_mode=aborted') 'supabase_admin'
+    $aclAfterNeg = Get-AclDigest
+    $privAfterNeg = (Get-EffectivePrivDigest $snapB64 "post_neg_$($nc.Name)").Hash
+    $errLine = ($rNeg.Output -split "`n" | Where-Object { $_ -match 'ERROR:' } | Select-Object -First 1)
+    $unchanged = ($aclDigestBeforeNeg -eq $aclAfterNeg)
+    $privUnchanged = ($privBeforeNeg -eq $privAfterNeg)
+    Log ("NEG_SNAP | {0,-28} | exit={1} | expected_sqlstate={2} | acl_unchanged={3} | priv_unchanged={4} | {5}" -f $nc.Name, $rNeg.Code, $nc.ExpCode, $unchanged, $privUnchanged, $errLine)
+    if ($rNeg.Code -eq 0 -or -not $unchanged -or -not $privUnchanged) {
+      throw "Caso negativo $($nc.Name) falhou: exit=$($rNeg.Code) unchanged=$unchanged privUnchanged=$privUnchanged"
+    }
+  }
+
+  # F1: Rollback abortado (transacao unica: validacao + reabertura + comparacao + medicao pre/pos COMMIT)
+  $rReopenAborted = Copy-And-RunFile $reopenPath 'iso_reopen_aborted.sql' @("snapshot_b64=$snapB64", "snapshot_sha256=$snapSha256", "operation_id=$opId", 'rollback_mode=aborted') 'supabase_admin'
+  Log "`n--- F1. Reabertura apos rollback ABORTADO (medicao pre-COMMIT e pos-COMMIT) ---"
   Log "REOPEN_ABORTED_CODE=$($rReopenAborted.Code)"
-  ($rReopenAborted.Output -split "`n" | Where-Object { $_ -match 'NOTICE:|ERROR:|ACL_|REOPEN_' }) | ForEach-Object { Log $_ }
+  ($rReopenAborted.Output -split "`n" | Where-Object { $_ -match 'NOTICE:|ERROR:|SNAPSHOT_|PRE_COMMIT_|REOPEN_' }) | ForEach-Object { Log $_ }
   if ($rReopenAborted.Code -ne 0 -or $rReopenAborted.Output -notmatch 'acl_mismatches=0') {
     throw "Secao F1 (reabertura abortada) falhou!"
   }
+  $preAbortedM = [regex]::Match($rReopenAborted.Output, 'PRE_COMMIT_PRIV_MEASUREMENT mode=aborted fns=(\d+) rels=(\d+) cols=(\d+) unexpected=0 priv_hash=([0-9a-f]{32})')
+  if (-not $preAbortedM.Success) { throw "F1: PRE_COMMIT_PRIV_MEASUREMENT ausente!" }
+  $postAborted = Get-EffectivePrivDigest $snapB64 'post_aborted'
+  Log "POST_COMMIT_ABORTED $($postAborted.Line) match_pre_commit=$($preAbortedM.Groups[4].Value -eq $postAborted.Hash)"
+  if ($preAbortedM.Groups[4].Value -ne $postAborted.Hash) { throw "F1: divergencia entre medicao pre-COMMIT e pos-COMMIT!" }
+
+  # F1b: Bloco 3.4, 3.5 e 3.6 — Exercicio real de coluna, default_acls e deteccao proposital
+  Log "`n--- F1b. Bloco 3.4/3.5/3.6: Grant real de coluna, default_acls e divergencia proposital ---"
+  $rPre3 = Write-And-RunSql @'
+grant select (display_name) on app_private.members to authenticated;
+alter default privileges for role postgres in schema app_private grant select on tables to authenticated;
+'@ 'iso_pre_bloco3.sql'
+  if ($rPre3.Code -ne 0) { throw "Falha ao criar grant de coluna/default_acl de teste: $($rPre3.Output)" }
+  $rSus3 = Copy-And-RunFile $suspendPath 'iso_sus3.sql' @('exposed_schemas=public')
+  $null = ($rSus3.Output -split "`n" | Where-Object { $_ -match 'ACL_OPERATION_ID\|' } | Select-Object -First 1) -match 'ACL_OPERATION_ID\|([0-9a-f\-]{36})'
+  $opId3 = $Matches[1]
+  $null = ($rSus3.Output -split "`n" | Where-Object { $_ -match 'ACL_SNAPSHOT_B64\|' } | Select-Object -First 1) -match 'ACL_SNAPSHOT_B64\|([A-Za-z0-9+/=]+)'
+  $snapB64_3 = $Matches[1]
+  $null = ($rSus3.Output -split "`n" | Where-Object { $_ -match 'ACL_SNAPSHOT_SHA256\|' } | Select-Object -First 1) -match 'ACL_SNAPSHOT_SHA256\|([0-9a-f]{64})'
+  $snapSha_3 = $Matches[1]
+  $sus3Ready = ($rSus3.Output -split "`n" | Where-Object { $_ -match 'COMMIT_READY' } | Select-Object -First 1)
+  Log "BLOCO3_SUSPEND: $sus3Ready"
+  if ($sus3Ready -match 'cols_revoked=0') { throw "Bloco 3.4 falhou: cols_revoked continuou 0 apesar do grant real de coluna!" }
+
+  foreach ($inj in @('col', 'defacl')) {
+    $rInj = Copy-And-RunFile $reopenPath "iso_reopen_inj_$inj.sql" @("snapshot_b64=$snapB64_3", "snapshot_sha256=$snapSha_3", "operation_id=$opId3", 'rollback_mode=aborted', "test_inject_diff=$inj") 'supabase_admin'
+    $injErr = ($rInj.Output -split "`n" | Where-Object { $_ -match 'ERROR:|ACL_COMPARE_DIFF' } | ForEach-Object { $_.Trim() }) -join ' | '
+    Log "BLOCO3_DETECT_DIFF kind=$inj exit=$($rInj.Code) | $injErr"
+    if ($rInj.Code -eq 0 -or $rInj.Output -notmatch 'ACL_COMPARE_DIFF') {
+      throw "Bloco 3.6 falhou: divergencia proposital ($inj) deveria abortar a comparacao!"
+    }
+  }
+
+  $rReopen3 = Copy-And-RunFile $reopenPath 'iso_reopen_3.sql' @("snapshot_b64=$snapB64_3", "snapshot_sha256=$snapSha_3", "operation_id=$opId3", 'rollback_mode=aborted') 'supabase_admin'
+  $reopen3Line = ($rReopen3.Output -split "`n" | Where-Object { $_ -match 'REOPEN_03[01]_OK' } | Select-Object -First 1)
+  Log "BLOCO3_RESTORE_OK code=$($rReopen3.Code) | $reopen3Line"
+  if ($rReopen3.Code -ne 0 -or $rReopen3.Output -notmatch 'acl_mismatches=0' -or $reopen3Line -match 'defacls_restored=0') {
+    throw "Bloco 3.4/3.5 falhou na restauracao: $($rReopen3.Output)"
+  }
+  $rClean3 = Write-And-RunSql @'
+revoke select (display_name) on app_private.members from authenticated;
+alter default privileges for role postgres in schema app_private revoke select on tables from authenticated;
+'@ 'iso_clean_bloco3.sql'
+  if ($rClean3.Code -ne 0) { throw "Falha ao limpar grant de coluna/default_acl de teste: $($rClean3.Output)" }
 
   # F2: Guarda de funcao nova fora do snapshot (Parte B.4)
   Log "`n--- F2. Guarda de funcao nova fora do snapshot (Parte B.4) ---"
   $rSus2 = Copy-And-RunFile $suspendPath 'iso_sus2.sql' @('exposed_schemas=public')
+  $null = ($rSus2.Output -split "`n" | Where-Object { $_ -match 'ACL_OPERATION_ID\|' } | Select-Object -First 1) -match 'ACL_OPERATION_ID\|([0-9a-f\-]{36})'
+  $opId2 = $Matches[1]
   $null = ($rSus2.Output -split "`n" | Where-Object { $_ -match 'ACL_SNAPSHOT_B64\|' } | Select-Object -First 1) -match 'ACL_SNAPSHOT_B64\|([A-Za-z0-9+/=]+)'
   $snapB64_2 = $Matches[1]
   $null = ($rSus2.Output -split "`n" | Where-Object { $_ -match 'ACL_SNAPSHOT_SHA256\|' } | Select-Object -First 1) -match 'ACL_SNAPSHOT_SHA256\|([0-9a-f]{64})'
   $snapSha_2 = $Matches[1]
   Write-And-RunSql "create function public._audit_unexpected_fn() returns void language sql security definer set search_path = '' as 'select 1'; revoke all on function public._audit_unexpected_fn() from public, authenticated, anon;" 'iso_add_unexpected.sql' | Out-Null
-  $rReopenUnexp = Copy-And-RunFile $reopenPath 'iso_reopen_unexp.sql' @("snapshot_b64=$snapB64_2", "snapshot_sha256=$snapSha_2", 'rollback_mode=aborted')
+  $rReopenUnexp = Copy-And-RunFile $reopenPath 'iso_reopen_unexp.sql' @("snapshot_b64=$snapB64_2", "snapshot_sha256=$snapSha_2", "operation_id=$opId2", 'rollback_mode=aborted') 'supabase_admin'
   $chkPrivUnexp = Invoke-SqlAdmin $Database "select has_function_privilege('authenticated', 'public._audit_unexpected_fn()'::regprocedure, 'EXECUTE');"
   Log "REOPEN_UNEXPECTED_CODE=$($rReopenUnexp.Code) AUTH_HAS_EXEC_ON_NEW_FN=$($chkPrivUnexp.Output.Trim())"
   ($rReopenUnexp.Output -split "`n" | Where-Object { $_ -match 'ERROR:|REABERTURA|ACL_' }) | ForEach-Object { Log $_ }
@@ -1283,28 +1432,46 @@ from (
     throw "Secao F2 falhou: reabertura deveria abortar diante de funcao nova fora do snapshot sem conceder EXECUTE!"
   }
   Write-And-RunSql "drop function public._audit_unexpected_fn();" 'iso_drop_unexpected.sql' | Out-Null
-  $rReopenClean2 = Copy-And-RunFile $reopenPath 'iso_reopen_clean2.sql' @("snapshot_b64=$snapB64_2", "snapshot_sha256=$snapSha_2", 'rollback_mode=aborted')
+  $rReopenClean2 = Copy-And-RunFile $reopenPath 'iso_reopen_clean2.sql' @("snapshot_b64=$snapB64_2", "snapshot_sha256=$snapSha_2", "operation_id=$opId2", 'rollback_mode=aborted') 'supabase_admin'
   if ($rReopenClean2.Code -ne 0) { throw "Reabertura limpa pos-F2 falhou!" }
 
-  # F3: Rollback confirmado (base limpa -> instala -> suspend -> rollback COMMIT -> reopen committed)
-  Log "`n--- F3. Reabertura apos rollback CONFIRMADO (COMMIT) ---"
+  # F3: Rollback confirmado em TRANSACAO UNICA (Bloco 1: validacao + rollback + reabertura + comparacao + medicao pre/pos COMMIT)
+  Log "`n--- F3. Transacao unica: validacao + rollback CONFIRMADO + reabertura + medicao pre/pos COMMIT ---"
   Reset-DisposableDb
   Copy-And-RunFile $sql026Path 'iso_026_c.sql' | Out-Null
   Copy-And-RunFile $migrPath 'iso_migr_c.sql' | Out-Null
+  & docker cp $rollbackPath "${Container}:/tmp/iso_rb_body.sql" 2>&1 | Out-Null
   $rSusC = Copy-And-RunFile $suspendPath 'iso_sus_c.sql' @('exposed_schemas=public')
+  $null = ($rSusC.Output -split "`n" | Where-Object { $_ -match 'ACL_OPERATION_ID\|' } | Select-Object -First 1) -match 'ACL_OPERATION_ID\|([0-9a-f\-]{36})'
+  $opIdC = $Matches[1]
   $null = ($rSusC.Output -split "`n" | Where-Object { $_ -match 'ACL_SNAPSHOT_B64\|' } | Select-Object -First 1) -match 'ACL_SNAPSHOT_B64\|([A-Za-z0-9+/=]+)'
   $snapB64_C = $Matches[1]
   $null = ($rSusC.Output -split "`n" | Where-Object { $_ -match 'ACL_SNAPSHOT_SHA256\|' } | Select-Object -First 1) -match 'ACL_SNAPSHOT_SHA256\|([0-9a-f]{64})'
   $snapSha_C = $Matches[1]
-  $rRb = Copy-And-RunFile $rollbackPath 'iso_rb_commit.sql'
-  Log "ROLLBACK_COMMIT_CODE=$($rRb.Code)"
-  if ($rRb.Code -ne 0) { Log $rRb.Output; throw "Rollback confirmado falhou!" }
-  $rReopenCommitted = Copy-And-RunFile $reopenPath 'iso_reopen_committed.sql' @("snapshot_b64=$snapB64_C", "snapshot_sha256=$snapSha_C", 'rollback_mode=committed')
-  Log "REOPEN_COMMITTED_CODE=$($rReopenCommitted.Code)"
-  ($rReopenCommitted.Output -split "`n" | Where-Object { $_ -match 'NOTICE:|ERROR:|ACL_|REOPEN_' }) | ForEach-Object { Log $_ }
-  if ($rReopenCommitted.Code -ne 0 -or $rReopenCommitted.Output -notmatch 'acl_mismatches=0') {
-    throw "Secao F3 (reabertura apos rollback confirmado) falhou!"
+
+  # Prova Bloco 1.1: falha em (d) aborta a transacao inteira, inclusive o rollback (objeto permanece existente)
+  $rSingleTxFail = Copy-And-RunFile $reopenPath 'iso_reopen_committed_fail.sql' @("snapshot_b64=$snapB64_C", "snapshot_sha256=$snapSha_C", "operation_id=$opIdC", 'rollback_mode=committed', 'rollback_include=/tmp/iso_rb_body.sql', 'test_inject_diff=col') 'supabase_admin'
+  $chkObjAfterFail = if ($is154) {
+    (Invoke-SqlAdmin $Database "select to_regclass('app_private.church_liturgy_leaders') is not null;").Output.Trim()
+  } else {
+    (Invoke-SqlAdmin $Database "select exists(select 1 from information_schema.columns where table_schema='app_private' and table_name='members' and column_name='contact_email');").Output.Trim()
   }
+  Log "SINGLE_TX_ABORT_TEST code=$($rSingleTxFail.Code) rollback_undone=$chkObjAfterFail"
+  if ($rSingleTxFail.Code -eq 0 -or $chkObjAfterFail -ne 't') {
+    throw "F3: falha em (d) deveria abortar a transacao inteira incluindo o rollback!"
+  }
+
+  $rReopenCommitted = Copy-And-RunFile $reopenPath 'iso_reopen_committed.sql' @("snapshot_b64=$snapB64_C", "snapshot_sha256=$snapSha_C", "operation_id=$opIdC", 'rollback_mode=committed', 'rollback_include=/tmp/iso_rb_body.sql') 'supabase_admin'
+  Log "SINGLE_TX_COMMITTED_CODE=$($rReopenCommitted.Code)"
+  ($rReopenCommitted.Output -split "`n" | Where-Object { $_ -match 'NOTICE:|ERROR:|SNAPSHOT_|PRE_COMMIT_|REOPEN_' }) | ForEach-Object { Log $_ }
+  if ($rReopenCommitted.Code -ne 0 -or $rReopenCommitted.Output -notmatch 'acl_mismatches=0') {
+    throw "Secao F3 (transacao unica rollback confirmado) falhou!"
+  }
+  $preCommitM = [regex]::Match($rReopenCommitted.Output, 'PRE_COMMIT_PRIV_MEASUREMENT mode=committed fns=(\d+) rels=(\d+) cols=(\d+) unexpected=0 priv_hash=([0-9a-f]{32})')
+  if (-not $preCommitM.Success) { throw "F3: PRE_COMMIT_PRIV_MEASUREMENT ausente!" }
+  $postCommitted = Get-EffectivePrivDigest $snapB64_C 'post_committed'
+  Log "POST_COMMIT_CONFIRMED $($postCommitted.Line) match_pre_commit=$($preCommitM.Groups[4].Value -eq $postCommitted.Hash)"
+  if ($preCommitM.Groups[4].Value -ne $postCommitted.Hash) { throw "F3: divergencia entre medicao pre-COMMIT e pos-COMMIT!" }
 
   # F4: Parte F completa — R3a (P0001) e R3b (55P03) sobre a nova suspensao exaustiva
   Log "`n--- F4. Parte F — Rollback R3a (P0001) e R3b (55P03) sobre suspensao exaustiva ---"
@@ -1341,6 +1508,8 @@ from (
 
     # 2. Suspensao exaustiva fecha novas admissoes e captura snapshot enquanto o escritor em voo segura o lock
     $rSusR = Copy-And-RunFile $suspendPath 'iso_sus_r.sql' @('exposed_schemas=public')
+    $null = ($rSusR.Output -split "`n" | Where-Object { $_ -match 'ACL_OPERATION_ID\|' } | Select-Object -First 1) -match 'ACL_OPERATION_ID\|([0-9a-f\-]{36})'
+    $opIdR = $Matches[1]
     $null = ($rSusR.Output -split "`n" | Where-Object { $_ -match 'ACL_SNAPSHOT_B64\|' } | Select-Object -First 1) -match 'ACL_SNAPSHOT_B64\|([A-Za-z0-9+/=]+)'
     $sB64R = $Matches[1]
     $null = ($rSusR.Output -split "`n" | Where-Object { $_ -match 'ACL_SNAPSHOT_SHA256\|' } | Select-Object -First 1) -match 'ACL_SNAPSHOT_SHA256\|([0-9a-f]{64})'
@@ -1367,7 +1536,7 @@ from (
     if ($pW.ExitCode -ne 0 -or $pR.ExitCode -eq 0 -or -not $hasExpState -or $hasDeadlock) {
       throw "$($rScen.Name) falhou!"
     }
-    $rReopenR = Copy-And-RunFile $reopenPath 'iso_reopen_r.sql' @("snapshot_b64=$sB64R", "snapshot_sha256=$sShaR", 'rollback_mode=aborted')
+    $rReopenR = Copy-And-RunFile $reopenPath 'iso_reopen_r.sql' @("snapshot_b64=$sB64R", "snapshot_sha256=$sShaR", "operation_id=$opIdR", 'rollback_mode=aborted') 'supabase_admin'
     if ($rReopenR.Code -ne 0 -or $rReopenR.Output -notmatch 'acl_mismatches=0') {
       throw "Reabertura pos-$($rScen.Name) falhou!"
     }
