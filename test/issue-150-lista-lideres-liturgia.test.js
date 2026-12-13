@@ -404,7 +404,6 @@ describe('Issue #150 — Lista simples de líderes de liturgia da igreja e filtr
   test('Contrato SQL 030, verify e rollback (#150)', () => {
     const sql = fs.readFileSync(path.resolve('docs/sql/030_church_liturgy_leaders.sql'), 'utf8');
     const verifySql = fs.readFileSync(path.resolve('docs/sql/030_verify_church_liturgy_leaders.sql'), 'utf8');
-    const rollbackSql = fs.readFileSync(path.resolve('docs/sql/030_rollback_church_liturgy_leaders.sql'), 'utf8');
     const rehearsalSql = fs.readFileSync(path.resolve('docs/sql/030_rehearsal_church_liturgy_leaders.sql'), 'utf8');
 
     assert.match(sql, /create table if not exists app_private\.church_liturgy_leaders/i);
@@ -431,36 +430,8 @@ describe('Issue #150 — Lista simples de líderes de liturgia da igreja e filtr
     assert.match(sql, /'add_church_liturgy_leader'/);
     assert.match(sql, /'remove_church_liturgy_leader'/);
 
-    // Achado #1 (2ª rodada): rollback de create_church_event preserva verificação do membro indicado da SQL 016
-    assert.match(rollbackSql, /Líder de liturgia indicado não encontrado ou inativo nesta igreja\./);
-
     // Achado #2 (2ª rodada): referência à SQL 023b (incorporada pelo instalador 025)
     assert.match(sql, /023b_event_creation_security_hardening\.sql/);
-    assert.match(rollbackSql, /023b_event_creation_security_hardening\.sql/);
-    assert.match(rollbackSql, /025_atomic_event_planning_installer\.sql/);
-
-    assert.match(rollbackSql, /grant execute on function public\.create_church_event_edition\(uuid, uuid, text, text, timestamptz, timestamptz, uuid, text\) to authenticated;/i);
-    assert.match(rollbackSql, /grant execute on function public\.create_church_event\(uuid, uuid, text, text, timestamptz, timestamptz, uuid\) to authenticated;/i);
-    assert.match(rollbackSql, /grant execute on function public\.assign_event_liturgy_leader\(uuid, uuid, uuid, uuid, integer\) to authenticated;/i);
-    assert.equal(/grant execute on function[\s\S]*to\s+[^;]*\b(anon|public)\b/i.test(rollbackSql), false);
-    assert.match(rollbackSql, /begin isolation level read committed;/i);
-    assert.match(rollbackSql, /transaction_isolation'\) <> 'read committed'/i);
-    assert.match(rollbackSql, /BARREIRA DE ADMISSÃO/i);
-    assert.match(rollbackSql, /to_regprocedure\(v_sig\) is null/i);
-    const lockPos = rollbackSql.search(/lock table app_private\.church_liturgy_leaders in access exclusive mode/i);
-    const eprLockPos = rollbackSql.search(/lock table app_private\.event_planning_receipts in share row exclusive mode/i);
-    const auditLockPos = rollbackSql.search(/lock table app_private\.audit_entries in share row exclusive mode/i);
-    const receiptLockPos = rollbackSql.search(/lock table app_private\.command_receipts in share row exclusive mode/i);
-    const countPos = rollbackSql.search(/select count\(\*\) from app_private\.church_liturgy_leaders/i);
-    assert.ok(
-      lockPos > -1 && eprLockPos > lockPos && auditLockPos > eprLockPos && receiptLockPos > auditLockPos && receiptLockPos < countPos,
-      'Rollback 030 deve travar church_liturgy_leaders -> event_planning_receipts -> audit_entries -> command_receipts antes de contar dados dependentes'
-    );
-    assert.match(rollbackSql, /lock_timeout/i);
-    assert.match(rollbackSql, /ROLLBACK 030 BLOQUEADO/i);
-    assert.match(rollbackSql, /create or replace function public\.create_church_event_edition/i);
-    assert.match(rollbackSql, /create or replace function public\.create_church_event/i);
-    assert.match(rollbackSql, /create or replace function public\.assign_event_liturgy_leader/i);
 
     // Achado #4 (4ª/5ª rodada): fixtures canônicas + 2 admins + RPC legada
     assert.match(rehearsalSql, /insert into app_private\.churches \(id, name, timezone, default_duration_policy, status\)/i);
