@@ -503,18 +503,23 @@ describe('Issue #150 — Lista simples de líderes de liturgia da igreja e filtr
       '       ```',
       '       - Esperado: as duas colunas não nulas. Se qualquer uma for nula, parar sem alterar nada. Se a consulta falhar, parar sem alterar nada (a `026` deve ser tratada em janela separada, fora do escopo deste procedimento).',
       '     - b) Conferir `show search_path` na mesma conexão que executará a migração, após qualquer troca de papel (`SET ROLE`), conforme a pré-condição 5 da Seção 2.',
-      '     - c) Aplicar somente `docs/sql/030_church_liturgy_leaders.sql` (não executar a `026` nem a `031`; uma execução bem-sucedida da `030` **não** libera a `031` na mesma janela).',
+      '     - c) Aplicar a migração **apenas pelo `psql`**, na máquina do operador, com o comando (usando `<conexão>` sem credenciais no texto; o editor SQL do Supabase fica **proibido** para aplicar a migração; não executar a `026` nem a `031`, e o sucesso da `030` **não** libera a `031` na mesma janela):',
+      '       ```bash',
+      '       psql "<conexão>" --single-transaction -v ON_ERROR_STOP=1 -f docs/sql/030_church_liturgy_leaders.sql',
+      '       ```',
+      '     - d) **Conferir o código de saída do `psql` antes de rodar o `verify`:** no PowerShell (Windows), executar `echo $LASTEXITCODE` imediatamente após o `psql` e confirmar `0`; no Bash/sh (Linux/macOS), executar `echo $?` e confirmar `0`. Se o código de saída for diferente de `0` (erro), **não** rodar o `verify`, **não** rodar nenhum outro SQL e seguir a Seção 4.',
     ].join('\n');
     assert.ok(sec3.includes(expectedStep2), 'Etapa 2 da Janela A deve corresponder exatamente ao texto aprovado');
 
-    // b) Texto exato da Seção 4 (reprova se perder desfazimento antes do COMMIT, correção para frente após COMMIT, ou não restauração de banco)
+    // b) Texto exato da Seção 4 (reprova se perder desfazimento antes do COMMIT, parada em COMMIT inconclusivo, correção para frente após COMMIT, ou não restauração de banco)
     const expectedSec4 = [
       '## 4. Caminho de volta',
       '',
       '- **(a) Parada por pré-condição antes de qualquer alteração no banco** (por exemplo, falta de confirmação da product owner sobre sessões ativas, atividade recente no banco, `026` ausente ou divergente, ou `search_path` incompatível): encerra a tentativa sem alteração no banco e **sem** restauração.',
       '- **(b) Falha ou problema descoberto no banco após o início da execução nas Janelas A:**',
       '  - **Antes do `COMMIT`:** a migração executa em transação única (`BEGIN`/`COMMIT`); se a falha ocorrer antes do `COMMIT`, a transação é desfeita automaticamente, sem nenhuma ação adicional de restauração.',
-      '  - **Depois do `COMMIT` (ou quando o resultado do `COMMIT` for inconclusivo após conferência de estado):** a correção é para frente — nova migração revisada ou script de reversão, decidido caso a caso. **Não** há restauração de banco como caminho de volta.',
+      '  - **Perda de conexão ou resultado indefinido no `COMMIT` (inconclusivo):** o operador **não executa nenhum SQL** — nem de correção, nem de conferência — até obter **autorização explícita da product owner**. A leitura do estado, quando autorizada, é **somente leitura** e feita por ação autorizada. A decisão entre nova migração e reversão vem **depois** da identificação do estado, da revisão da mudança proposta e de autorização específica para executá-la.',
+      '  - **Depois do `COMMIT` confirmado:** a correção é para frente — nova migração revisada ou script de reversão, decidido caso a caso após revisão e autorização específica. **Não** há restauração de banco como caminho de volta.',
       '  - O dump manual (`pg_dump`) realizado antes de cada janela, com SHA-256 registrado fora do repositório, permanece apenas como seguro extra; este procedimento não afirma que o dump garante o estado anterior.',
       '  - Caso o front-end novo já esteja publicado e incompatível, reverter o front-end para o último build conhecido (`7101b9a`).',
       '- **(c) Falha ou reprovação na Janela B (deploy do front-end):** reimplantar o último build de produção conhecido (commit `7101b9a`) e confirmar. **Não** há restauração de banco, porque a Janela B não altera o banco.',
@@ -525,8 +530,8 @@ describe('Issue #150 — Lista simples de líderes de liturgia da igreja e filtr
     const posJanelaA = sec3.indexOf('### Janela A — Equalização do banco (sem deploy de front)');
     const posPrecondA = sec3.indexOf('Confirmar pré-condições (confirmação da product owner sobre ausência de outras sessões ativas na base piloto, checagem de atividade recente sem atividade, DDL congelado e dump manual da `030` concluído com SHA-256 registrado fora do repositório).');
     const pos026Check = sec3.indexOf('to_regprocedure(\'public.update_event_item(uuid,uuid,uuid,uuid,text,integer,integer,uuid,uuid,timestamptz)\')');
-    const posApply030 = sec3.indexOf('Aplicar somente `docs/sql/030_church_liturgy_leaders.sql`');
-    const posVerify = sec3.indexOf('Rodar `docs/sql/030_verify_church_liturgy_leaders.sql`');
+    const posApply030 = sec3.indexOf('psql "<conexão>" --single-transaction -v ON_ERROR_STOP=1 -f docs/sql/030_church_liturgy_leaders.sql');
+    const posVerify = sec3.indexOf('Somente após confirmar código de saída `0` do `psql`, rodar `docs/sql/030_verify_church_liturgy_leaders.sql`');
     const posJanelaB = sec3.indexOf('### Janela B — Deploy do front-end (banco já na versão nova)');
     const posFront = sec3.indexOf('Fazer o deploy normal do front-end novo correspondente.');
     const posFunc = sec3.indexOf('Executar a verificação funcional imediatamente depois, pela product owner com a própria conta (`authenticated`)');
@@ -590,7 +595,7 @@ describe('Issue #150 — Lista simples de líderes de liturgia da igreja e filtr
   // Verificação integral por SHA-256 do procedimento aprovado:
   // Qualquer alteração em docs/sql/DEPLOY_PROCEDURE_030.md exige nova aprovação e novo registro do hash SHA-256.
   test('Integridade SHA-256 do arquivo inteiro DEPLOY_PROCEDURE_030.md (#150)', () => {
-    const APPROVED_SHA256 = 'a4322a4380fa82a531d577b6972378dcf157b5492cd046229eede6d1f5a28efb';
+    const APPROVED_SHA256 = '0c2dee45f9b1388ca0d3d3a29cd32b12fa8f1a54aed0d0a37269e00a172b08b0';
     const sha256 = (text) => crypto.createHash('sha256').update(text.replace(/\r\n/g, '\n'), 'utf8').digest('hex');
 
     const proc = fs.readFileSync(path.resolve('docs/sql/DEPLOY_PROCEDURE_030.md'), 'utf8');
