@@ -1,0 +1,43 @@
+Registro histórico de laboratório, não vigente.
+=== PR #155 (026 + 031) ===
+DATE: 2026-12-13 11:12:53 -03:00
+DB_OWNER=postgres PSQL_USER=postgres PGRST_DB_SCHEMAS=public
+CREATE_DB_EXIT=0
+INSTALL_026_EXIT=0
+INSTALL_MIG_EXIT=0
+PRE_ROLLBACK_VERIFY_EXIT=0
+--- PRE_ROLLBACK_VERIFY_OUTPUT ---
+ set_config 
+------------
+ public
+(1 row)
+
+DO
+psql:/tmp/pv_ver.sql:433: NOTICE:  VERIFY 031 (#147) APROVADO: 35/35 constraints conferidas por definição, trigger monotônico (tgfoid+tgtype=19), sobrecargas=1, allowlist ACL estrita, RLS, MAINTAIN/escape/PostgREST e universo SECURITY DEFINER (73 funções, 0 com PUBLIC/NULL) conferidos.
+ROLLBACK_EXIT=0
+--- ROLLBACK_OUTPUT ---
+BEGIN
+SET
+SET
+DO
+LOCK TABLE
+LOCK TABLE
+LOCK TABLE
+LOCK TABLE
+DO
+CREATE FUNCTION
+ALTER FUNCTION
+REVOKE
+DROP FUNCTION
+ALTER TABLE
+ALTER TABLE
+COMMIT
+POST_ROLLBACK_VERIFY_EXIT=3
+--- POST_ROLLBACK_VERIFY_OUTPUT ---
+ set_config 
+------------
+ public
+(1 row)
+
+psql:/tmp/pv_ver.sql:433: ERROR:  VERIFY 031 FALHOU: coluna app_private.members.contact_email ausente ou tipo divergente.
+CONTEXT:  PL/pgSQL function inline_code_block line 49 at RAISE

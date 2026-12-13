@@ -38,9 +38,10 @@ export function isDefinitiveServerError(error) {
   // P0023 = membro lidera liturgia em evento ativo
   // P0024 = membro alocado ou nominalmente responsável em evento ativo
   // P0025 = evento expirado sem encerramento formal registrado
+  // P0026 = e-mail travado após validação do membro (Issue #147)
   if ([
-    '42501', '23514', '22004', '23505', 'P0002', 'P0004', 'P0015', 'P0016',
-    'P0018', 'P0019', 'P0020', 'P0021', 'P0022', 'P0023', 'P0024', 'P0025'
+    '42501', '23514', '22004', '22000', '23505', 'P0002', 'P0004', 'P0015', 'P0016',
+    'P0018', 'P0019', 'P0020', 'P0021', 'P0022', 'P0023', 'P0024', 'P0025', 'P0026'
   ].includes(code)) {
     return true;
   }
@@ -82,7 +83,9 @@ export function isDefinitiveServerError(error) {
     msg.includes('responsável nominal') ||
     msg.includes('p0024') ||
     msg.includes('sem encerramento formal') ||
-    msg.includes('p0025')
+    msg.includes('p0025') ||
+    msg.includes('e-mail travado') ||
+    msg.includes('p0026')
   ) {
     return true;
   }
@@ -1470,5 +1473,195 @@ export function createListRequestCoordinator() {
     },
   };
 }
+
+// ============================================================================
+// Issue #147: Edição de dados de membro (nome e e-mail) exclusiva de admin
+// ============================================================================
+
+const SIMPLE_EMAIL_REGEX = /^[^@\s]+@[^@\s]+\.[^@\s]+$/;
+
+/**
+ * Valida e normaliza o e-mail pré-resgate do membro (Issue #147).
+ * Campo em branco ou nulo significa explicitamente "sem alteração" no e-mail
+ * (pois o convite exige e-mail válido e não pode ser limpo).
+ */
+export function validateMemberEmail(rawEmail) {
+  if (rawEmail === null || rawEmail === undefined || String(rawEmail).trim() === '') {
+    return { valid: true, normalized: null, unchanged: true, error: null };
+  }
+  const normalized = String(rawEmail).trim().toLowerCase();
+  if (normalized.length > 254 || !SIMPLE_EMAIL_REGEX.test(normalized)) {
+    return {
+      valid: false,
+      normalized: null,
+      unchanged: false,
+      error: 'Informe um endereço de e-mail válido (máximo de 254 caracteres) ou deixe em branco para manter sem alteração.',
+    };
+  }
+  return { valid: true, normalized, unchanged: false, error: null };
+}
+
+/**
+ * Valida estritamente o recibo retornado por public.update_church_member_admin.
+ * O recibo não carrega e-mail em texto puro — apenas identificadores, versão e indicadores de replay.
+ */
+export function validateMemberUpdateReceipt(data, commandId, churchId, memberId) {
+  if (!Array.isArray(data) || data.length !== 1) return null;
+  const receipt = data[0];
+  if (!receipt || typeof receipt !== 'object') return null;
+  if (receipt.command_id !== commandId) return null;
+  if (receipt.action !== 'update_church_member_admin') return null;
+  if (receipt.church_id !== churchId) return null;
+  if (receipt.result_member_id !== memberId) return null;
+  if (!receipt.created_at || typeof receipt.created_at !== 'string' || Number.isNaN(Date.parse(receipt.created_at))) {
+    return null;
+  }
+  const payload = receipt.result_payload;
+  if (!payload || typeof payload !== 'object' || Array.isArray(payload)) return null;
+  if (
+    payload.member_id !== memberId ||
+    typeof payload.display_name !== 'string' ||
+    !payload.display_name.trim() ||
+    typeof payload.updated_at !== 'string' ||
+    !payload.updated_at.trim() ||
+    typeof payload.email_changed !== 'boolean'
+  ) {
+    return null;
+  }
+  return receipt;
+}
+
+/**
+ * Formata mensagens amigáveis para erros de edição de membro (Issue #147).
+ */
+export function formatMemberUpdateErrorMessage(error) {
+  const code = String(error?.code || '');
+  const msg = String(error?.message || '');
+  const lower = msg.toLowerCase();
+  if (code === '42501' || lower.includes('acesso administrativo não autorizado') || lower.includes('apenas administradores')) {
+    return 'Acesso administrativo não autorizado nesta igreja.';
+  }
+  if (code === 'P0026' || lower.includes('e-mail travado') || lower.includes('conta de usuário associada')) {
+    return msg || 'E-mail travado após resgate do convite (ou conta já associada). Inative o membro e cadastre-o novamente com outro e-mail — atenção: inativar e recadastrar não herda o histórico (funções, escalas e participações). Se for líder de liturgia em evento aberto, remova-o do evento antes de inativar.';
+  }
+  if (code === '23514' || lower.includes('entre 1 e 120')) {
+    return 'O nome do membro é obrigatório e deve ter no máximo 120 caracteres.';
+  }
+  if (code === '22004' && lower.includes('p_expected_updated_at')) {
+    return 'Versão atual do cadastro não informada. Recarregue a lista antes de salvar.';
+  }
+  if (code === '22000' || lower.includes('e-mail inválido')) {
+    return msg || 'Formato de e-mail inválido.';
+  }
+  if (code === '23505') {
+    return msg || 'Comando já utilizado com parâmetros diferentes.';
+  }
+  if (code === 'P0019') {
+    return msg || 'O cadastro do membro foi modificado por outro operador ou está inativo. Recarregue a lista antes de tentar novamente.';
+  }
+  if (code === '28000') {
+    return 'Sessão expirada ou não autenticada. Faça login novamente.';
+  }
+  return msg || 'Não foi possível salvar as alterações do membro no servidor.';
+}
+
+/**
+ * Envia o comando idempotente update_church_member_admin ao servidor (Issue #147).
+ * - Exige precondição otimista de versão (expectedUpdatedAt obrigatório).
+ * - email nulo ou em branco significa explicitamente "sem alteração".
+ * - Nunca altera auth.users; a tela recarrega list_church_members_admin para exibir o estado atual.
+ */
+export async function dispatchMemberUpdate({
+  supabase,
+  churchId,
+  memberId,
+  displayName,
+  email = null,
+  expectedUpdatedAt,
+  commandId,
+}) {
+  if (!supabase || typeof supabase.schema !== 'function') {
+    return {
+      success: false,
+      uncertain: false,
+      errorMessage: 'Cliente Supabase indisponível.',
+    };
+  }
+  if (!expectedUpdatedAt || !String(expectedUpdatedAt).trim()) {
+    return {
+      success: false,
+      uncertain: false,
+      errorMessage: 'Versão atual do cadastro (expectedUpdatedAt) é obrigatória. Recarregue a lista antes de salvar.',
+    };
+  }
+  const nameCheck = validateAndNormalizeMemberName(displayName);
+  if (!nameCheck.valid) {
+    return {
+      success: false,
+      uncertain: false,
+      errorMessage: nameCheck.error,
+    };
+  }
+  const emailCheck = validateMemberEmail(email);
+  if (!emailCheck.valid) {
+    return {
+      success: false,
+      uncertain: false,
+      errorMessage: emailCheck.error,
+    };
+  }
+  const effectiveCommandId = commandId || (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
+    ? crypto.randomUUID()
+    : `cmd-${Date.now()}-${Math.random().toString(16).slice(2)}`);
+
+  try {
+    const { data, error } = await supabase.schema('public').rpc('update_church_member_admin', {
+      p_church_id: churchId,
+      p_command_id: effectiveCommandId,
+      p_member_id: memberId,
+      p_display_name: nameCheck.normalizedName,
+      p_email: emailCheck.normalized,
+      p_expected_updated_at: String(expectedUpdatedAt).trim(),
+    });
+
+    if (error) {
+      return {
+        success: false,
+        uncertain: !isDefinitiveServerError(error),
+        code: error.code,
+        errorMessage: formatMemberUpdateErrorMessage(error),
+        rawError: error,
+      };
+    }
+
+    const receipt = validateMemberUpdateReceipt(data, effectiveCommandId, churchId, memberId);
+    if (!receipt) {
+      return {
+        success: false,
+        uncertain: true,
+        commandId: effectiveCommandId,
+        errorMessage: 'O servidor não retornou um recibo canônico válido para a edição do membro.',
+      };
+    }
+
+    return {
+      success: true,
+      uncertain: false,
+      commandId: effectiveCommandId,
+      receipt,
+      member: receipt.result_payload,
+      errorMessage: null,
+    };
+  } catch (err) {
+    return {
+      success: false,
+      uncertain: true,
+      commandId: effectiveCommandId,
+      errorMessage: formatMemberUpdateErrorMessage(err),
+      rawError: err,
+    };
+  }
+}
+
 
 
