@@ -318,7 +318,7 @@ describe('Issue #147 — Editar dados de membro somente para administrador (pós
     assert.match(JSON.stringify(renderer.toJSON()), /Acesso Restrito/);
   });
 
-  test('Contrato SQL 031, verify, rollback e preflight (#147)', () => {
+  test('Contrato SQL 031, verify e preflight (#147)', () => {
     const sql = fs.readFileSync(path.resolve('docs/sql/031_update_church_member_admin.sql'), 'utf8');
     const verifySql = fs.readFileSync(path.resolve('docs/sql/031_verify_update_church_member_admin.sql'), 'utf8');
     const rehearsalSql = fs.readFileSync(path.resolve('docs/sql/031_rehearsal_update_church_member_admin.sql'), 'utf8');
@@ -389,5 +389,46 @@ describe('Issue #147 — Editar dados de membro somente para administrador (pós
     assert.match(sql, /Precondição de versão \(p_expected_updated_at\) é obrigatória/i);
     assert.match(sql, /c_auth_err constant text := 'Acesso administrativo não autorizado nesta igreja\.'/);
     assert.equal(/'email', case when v_email_changed/i.test(sql), false);
+  });
+
+  test('Contrato de ordem e condições de DEPLOY_PROCEDURE_031.md (#147)', () => {
+    const proc = fs.readFileSync(path.resolve('docs/sql/DEPLOY_PROCEDURE_031.md'), 'utf8');
+    const sec3Start = proc.indexOf('## 3. Sequência');
+    const sec4Start = proc.indexOf('## 4. Caminho de volta');
+    assert.ok(sec3Start > -1 && sec4Start > sec3Start, 'Seções 3 e 4 devem existir em ordem');
+    const sec3 = proc.slice(sec3Start, sec4Start);
+    const step1End = sec3.indexOf('\n2. ');
+    assert.ok(step1End > -1, 'Etapa 1 e Etapa 2 devem existir na Seção 3');
+    const step1 = sec3.slice(0, step1End);
+
+    // a) Conferência da 026 antes de qualquer aplicação de migration
+    const pos026Check = step1.indexOf('pg_get_function_identity_arguments');
+    const posApply031 = step1.indexOf('docs/sql/031_update_church_member_admin.sql');
+    assert.ok(pos026Check > -1 && posApply031 > pos026Check, 'Conferência da 026 deve preceder aplicação da 031');
+
+    // b) Etapa 1 não contém instrução de aplicar a 026
+    assert.equal(/\baplicar\s+(?:a\s+|o\s+)?(?:docs\/sql\/)?026\b/i.test(sec3), false, 'Seção 3 não pode instruir aplicar a 026');
+
+    // c) Parada explícita quando 026 ausente ou divergente
+    assert.match(step1, /\bparar\b/i);
+
+    // d) Etapa 1 aplica somente a 031 (e não o arquivo da 030)
+    assert.ok(posApply031 > -1);
+    assert.equal(step1.includes('030_church_liturgy_leaders.sql'), false);
+
+    // e) Ordem na Seção 3: conferência 026 -> aplicação 031 -> verify 031 -> deploy front-end -> verificação funcional
+    const posVerify = sec3.indexOf('031_verify_update_church_member_admin.sql');
+    const posFront = sec3.indexOf('deploy do front-end');
+    const posFunc = sec3.indexOf('verificação funcional');
+    assert.ok(
+      pos026Check < posApply031 && posApply031 < posVerify && posVerify < posFront && posFront < posFunc,
+      'Seção 3 deve preservar a ordem: conferência 026 -> 031 -> verify 031 -> front-end -> verificação funcional'
+    );
+
+    // f) Seção 3 não contém "restaurar" nem "backup" na pré-condição de parada
+    assert.equal(/\brestaurar\b|\bbackup\b/i.test(sec3), false, 'Restauração/backup pertencem apenas à Seção 4');
+
+    // g) Conferência de search_path aparece na Etapa 1
+    assert.match(step1, /show search_path/i);
   });
 });

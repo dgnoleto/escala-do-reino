@@ -1,3 +1,4 @@
+Registro histórico de laboratório, não vigente.
 === PR #155 (026 + 031) ===
 DATE: 2026-12-13 11:12:53 -03:00
 DB_OWNER=postgres PSQL_USER=postgres PGRST_DB_SCHEMAS=public

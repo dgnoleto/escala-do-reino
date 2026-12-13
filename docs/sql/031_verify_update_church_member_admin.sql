@@ -355,9 +355,9 @@ begin
     raise exception 'VERIFY 031 FALHOU: update_church_member_admin não pode conter UPDATE auth.users.';
   end if;
 
-  -- 9. Cobertura 100% do universo SECURITY DEFINER (Opção A exaustiva, sem filtro textual):
+  -- 9. Cobertura 100% do universo SECURITY DEFINER (exaustiva, sem filtro textual):
   --    Garante que nenhuma função SECURITY DEFINER em public ou app_private possui
-  --    proacl NULL ou EXECUTE concedido a PUBLIC (grantee = 0), precondição do snapshot/suspensão.
+  --    proacl NULL ou EXECUTE concedido a PUBLIC (grantee = 0).
   select
     count(*),
     string_agg(n.nspname || '.' || p.proname || '(' || pg_get_function_identity_arguments(p.oid) || ')', ', ' order by 1)
