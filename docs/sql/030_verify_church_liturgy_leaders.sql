@@ -33,6 +33,13 @@
 --   respectivos scripts de verify do baseline e pelo preflight de catálogo #58).
 -- ============================================================================
 
+\if :{?pgrst_db_schemas}
+\else
+\set pgrst_db_schemas 'public'
+\endif
+
+select set_config('audit.pgrst_db_schemas', :'pgrst_db_schemas', false);
+
 do $$
 declare
   v_oid oid;
@@ -288,6 +295,58 @@ begin
     raise exception 'VERIFY 030 FALHOU: universo SECURITY DEFINER retornou 0 funções.';
   end if;
 
-  raise notice 'VERIFY 030 (#150) APROVADO: 17/17 constraints conferidas por definição, RLS/FORCE RLS, sobrecargas=1, dono, allowlist ACL estrita (postgres / authenticated) e universo SECURITY DEFINER (% funções, 0 com PUBLIC/NULL) conferidos.', v_inventory_count;
+  -- 7. Bloco 4.1 & 4.2: MAINTAIN em relações, padrão escapado '\_audit\_%' e schemas expostos vs PostgREST
+  if not (('a_b_c' not like '\_audit\_%' escape '\') and not ('_audit_tmp' not like '\_audit\_%' escape '\')) then
+    raise exception 'VERIFY 030 FALHOU: filtro escapado \_audit\_%% falhou no autoteste com underscore.';
+  end if;
+
+  declare
+    v_pgrst_raw text;
+    v_pgrst_arr text[];
+    v_scope_exposed text[] := array['public'];
+    v_rel_priv_leaks text;
+  begin
+    select coalesce(
+      (
+        select split_part(cfg, '=', 2)
+        from pg_db_role_setting s
+        join pg_roles r on r.oid = s.setrole,
+             unnest(s.setconfig) as cfg
+        where r.rolname = 'authenticator'
+          and cfg like 'pgrst.db\_schemas=%' escape '\'
+        limit 1
+      ),
+      nullif(btrim(coalesce(current_setting('audit.pgrst_db_schemas', true), '')), '')
+    ) into v_pgrst_raw;
+
+    select array_agg(distinct btrim(x) order by btrim(x))
+      into v_pgrst_arr
+    from unnest(string_to_array(coalesce(v_pgrst_raw, ''), ',')) as x
+    where btrim(x) <> '';
+
+    if v_pgrst_arr is distinct from v_scope_exposed then
+      raise exception 'VERIFY 030 FALHOU: schemas expostos divergem do PostgREST (esperado=%, obtido=%).',
+        v_scope_exposed, v_pgrst_arr;
+    end if;
+
+    select string_agg(n.nspname || '.' || c.relname, ', ' order by 1)
+      into v_rel_priv_leaks
+    from pg_class c
+    join pg_namespace n on n.oid = c.relnamespace
+    where n.nspname = 'app_private'
+      and c.relkind in ('r', 'p', 'v', 'm', 'f')
+      and c.relname not like '\_audit\_%' escape '\'
+      and (
+        has_table_privilege('authenticated', c.oid, 'SELECT, INSERT, UPDATE, DELETE, TRUNCATE, REFERENCES, TRIGGER, MAINTAIN')
+        or has_table_privilege('anon', c.oid, 'SELECT, INSERT, UPDATE, DELETE, TRUNCATE, REFERENCES, TRIGGER, MAINTAIN')
+        or has_table_privilege('public', c.oid, 'SELECT, INSERT, UPDATE, DELETE, TRUNCATE, REFERENCES, TRIGGER, MAINTAIN')
+      );
+
+    if v_rel_priv_leaks is not null then
+      raise exception 'VERIFY 030 FALHOU: privilégio indevido (incl. MAINTAIN) em relação(ões) de app_private: %', v_rel_priv_leaks;
+    end if;
+  end;
+
+  raise notice 'VERIFY 030 (#150) APROVADO: 17/17 constraints conferidas por definição, RLS/FORCE RLS, sobrecargas=1, dono, allowlist ACL estrita (postgres / authenticated), MAINTAIN/escape/PostgREST e universo SECURITY DEFINER (% funções, 0 com PUBLIC/NULL) conferidos.', v_inventory_count;
 end;
 $$;

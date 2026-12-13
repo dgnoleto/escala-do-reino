@@ -448,7 +448,10 @@ describe('Issue #150 — Lista simples de líderes de liturgia da igreja e filtr
     // Revisão pós-7ª rodada — Opção A exaustiva: suspende 100% do universo SECURITY DEFINER + snapshot/restauração exata por aclexplode
     assert.match(admSuspend, /p\.prosecdef = true/);
     assert.match(admSuspend, /PUBLIC_PRECHECK_OK/);
+    assert.match(admSuspend, /ACL_OPERATION_ID/);
     assert.match(admSuspend, /ACL_SNAPSHOT_B64/);
+    assert.match(admSuspend, /MAINTAIN/);
+    assert.match(admSuspend, /not like '\\_audit\\_\%' escape '\\'/i);
     assert.match(admSuspend, /to_regprocedure\(v_fn\.full_sig\)/);
     assert.match(admSuspend, /from authenticated, anon, public/i);
     assert.match(admSuspend, /revoke all on table %s from authenticated, anon, public/i);
@@ -456,9 +459,12 @@ describe('Issue #150 — Lista simples de líderes de liturgia da igreja e filtr
     assert.match(admSuspend, /VERIFY JANELA 030 FALHOU/);
     assert.match(admSuspend, /service_role/i);
     assert.match(admReopen, /snapshot_b64/);
+    assert.match(admReopen, /P00A4/);
+    assert.match(admReopen, /PRE_COMMIT_PRIV_MEASUREMENT/);
     assert.match(admReopen, /aclexplode/);
     assert.match(admReopen, /ACL_COMPARE/);
     assert.match(admReopen, /REOPEN_030_OK/);
+    assert.equal(/grant execute on function/i.test(rollbackSql), false);
     assert.match(rollbackSql, /begin isolation level read committed;/i);
     assert.match(rollbackSql, /transaction_isolation'\) <> 'read committed'/i);
     assert.match(rollbackSql, /BARREIRA DE ADMISSÃO/i);
@@ -523,5 +529,7 @@ describe('Issue #150 — Lista simples de líderes de liturgia da igreja e filtr
     assert.match(verifySql, /aclexplode\(v_proacl\)/i);
     assert.match(verifySql, /aclexplode\(v_effective_relacl\)/i);
     assert.match(verifySql, /universo SECURITY DEFINER/i);
+    assert.match(verifySql, /MAINTAIN/);
+    assert.match(verifySql, /pgrst\.db\\_schemas/i);
   });
 });

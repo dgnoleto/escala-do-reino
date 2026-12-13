@@ -73,7 +73,10 @@
 --      na MESMA transação.
 -- ============================================================================
 
+\if :{?skip_tx_wrapper}
+\else
 begin isolation level read committed;
+\endif
 
 set local lock_timeout = '5s';
 set local statement_timeout = '30s';
@@ -398,8 +401,7 @@ end;
 $function$;
 
 alter function public.create_church_event_edition(uuid, uuid, text, text, timestamptz, timestamptz, uuid, text) owner to postgres;
-revoke all on function public.create_church_event_edition(uuid, uuid, text, text, timestamptz, timestamptz, uuid, text) from public, anon, service_role;
-grant execute on function public.create_church_event_edition(uuid, uuid, text, text, timestamptz, timestamptz, uuid, text) to authenticated;
+revoke all on function public.create_church_event_edition(uuid, uuid, text, text, timestamptz, timestamptz, uuid, text) from public, anon, authenticated, service_role;
 
 -- Restaura public.create_church_event (corpo verbatim de docs/sql/016_member_lifecycle_effective.sql, linhas 2210-2431)
 create or replace function public.create_church_event(
@@ -626,8 +628,7 @@ end;
 $function$;
 
 alter function public.create_church_event(uuid, uuid, text, text, timestamptz, timestamptz, uuid) owner to postgres;
-revoke all on function public.create_church_event(uuid, uuid, text, text, timestamptz, timestamptz, uuid) from public, anon, service_role;
-grant execute on function public.create_church_event(uuid, uuid, text, text, timestamptz, timestamptz, uuid) to authenticated;
+revoke all on function public.create_church_event(uuid, uuid, text, text, timestamptz, timestamptz, uuid) from public, anon, authenticated, service_role;
 
 -- Restaura public.assign_event_liturgy_leader (definição canônica pré-030)
 create or replace function public.assign_event_liturgy_leader(
@@ -769,12 +770,14 @@ end;
 $function$;
 
 alter function public.assign_event_liturgy_leader(uuid, uuid, uuid, uuid, integer) owner to postgres;
-revoke all on function public.assign_event_liturgy_leader(uuid, uuid, uuid, uuid, integer) from public, anon, service_role;
-grant execute on function public.assign_event_liturgy_leader(uuid, uuid, uuid, uuid, integer) to authenticated;
+revoke all on function public.assign_event_liturgy_leader(uuid, uuid, uuid, uuid, integer) from public, anon, authenticated, service_role;
 
 drop function if exists public.remove_church_liturgy_leader(uuid, uuid, uuid);
 drop function if exists public.add_church_liturgy_leader(uuid, uuid, uuid);
 drop function if exists public.list_church_liturgy_leaders(uuid);
 drop table if exists app_private.church_liturgy_leaders;
 
+\if :{?skip_tx_wrapper}
+\else
 commit;
+\endif
