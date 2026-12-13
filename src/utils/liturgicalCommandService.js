@@ -14,6 +14,7 @@
  */
 
 import { isDefinitiveServerError as isDefinitiveMemberServerError } from './memberCommandService.js';
+import { assertNotInMaintenance } from '../lib/maintenanceMode.js';
 
 // Chave canônica para retenção de comandos litúrgicos pendentes na sessão
 export const PENDING_LITURGICAL_COMMAND_KEY = 'escala_pending_liturgical_command_v1';
@@ -272,6 +273,7 @@ export function removePendingLiturgicalCommand(storage, userId, churchId) {
  */
 async function dispatchLiturgicalRpc({ supabase, rpcName, action, churchId, commandId, params }) {
   try {
+    assertNotInMaintenance();
     const { data, error } = await supabase.rpc(rpcName, params);
 
     if (error) {
@@ -980,6 +982,7 @@ export async function replaceEventParticipant({
  */
 export async function fetchChurchTeams({ supabase, churchId }) {
   if (!supabase || !churchId) return [];
+  assertNotInMaintenance();
   const { data, error } = await supabase.rpc('list_church_teams', {
     p_church_id: churchId,
   });
@@ -993,6 +996,7 @@ export async function fetchChurchTeams({ supabase, churchId }) {
  */
 export async function fetchChurchTeamRoles({ supabase, churchId, teamId }) {
   if (!supabase || !churchId || !teamId) return [];
+  assertNotInMaintenance();
   const { data, error } = await supabase.rpc('list_church_team_roles', {
     p_church_id: churchId,
     p_team_id: teamId,
@@ -1007,6 +1011,7 @@ export async function fetchChurchTeamRoles({ supabase, churchId, teamId }) {
  */
 export async function fetchTeamMembers({ supabase, churchId, teamId }) {
   if (!supabase || !churchId || !teamId) return [];
+  assertNotInMaintenance();
   const { data, error } = await supabase.rpc('list_team_members', {
     p_church_id: churchId,
     p_team_id: teamId,
@@ -1021,6 +1026,7 @@ export async function fetchTeamMembers({ supabase, churchId, teamId }) {
  */
 export async function fetchMemberQualifications({ supabase, churchId, memberId }) {
   if (!supabase || !churchId || !memberId) return [];
+  assertNotInMaintenance();
   const { data, error } = await supabase.rpc('list_member_qualifications', {
     p_church_id: churchId,
     p_member_id: memberId,
@@ -1035,6 +1041,7 @@ export async function fetchMemberQualifications({ supabase, churchId, memberId }
  */
 export async function fetchChurchEvents({ supabase, churchId, statusFilter = 'all', limit = 20, offset = 0 }) {
   if (!supabase || !churchId) return { events: [], totalCount: 0 };
+  assertNotInMaintenance();
   const { data, error } = await supabase.rpc('list_church_events', {
     p_church_id: churchId,
     p_status_filter: statusFilter,
@@ -1054,6 +1061,7 @@ export async function fetchChurchEvents({ supabase, churchId, statusFilter = 'al
  */
 export async function fetchEventAssignments({ supabase, churchId, eventId }) {
   if (!supabase || !churchId || !eventId) return [];
+  assertNotInMaintenance();
   const { data, error } = await supabase.rpc('list_event_assignments', {
     p_church_id: churchId,
     p_event_id: eventId,

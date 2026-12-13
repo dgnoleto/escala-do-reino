@@ -3,6 +3,7 @@
  * Regras de validação, normalização e integridade para tipos de evento e atividades padrão (Issue #25).
  * Alinhado ao PRD §4, §5 e §6 (Critérios CA01 a CA04).
  */
+import { assertNotInMaintenance } from '../lib/maintenanceMode.js';
 
 export const MAX_NAME_LENGTH = 100;
 export const MIN_NAME_LENGTH = 1;
@@ -354,6 +355,7 @@ export function eventTypeActivityErrorMessage(error) {
  * Utilitário para executar RPCs compatível com versões recentes do cliente Supabase.
  */
 async function invokeSupabaseRpc(supabaseClient, rpcName, params = {}) {
+  assertNotInMaintenance();
   if (!supabaseClient) {
     throw new Error('Cliente Supabase não fornecido.');
   }

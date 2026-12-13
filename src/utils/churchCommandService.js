@@ -1,10 +1,12 @@
 /**
  * Escala do Reino — churchCommandService.js
+
  *
  * Módulo de cliente para o ciclo de comandos de criação de igreja ("Criar minha igreja").
  * Garante idempotência, retenção de comando em voo, normalização NFC e classificação estrita
  * de respostas entre confirmações válidas, rejeições definitivas e respostas incertas.
  */
+import { assertNotInMaintenance } from '../lib/maintenanceMode.js';
 
 export const STORAGE_KEY_PREFIX = 'church_creation_cmd_';
 const GOOGLE_MAPS_REGEX = /^https:\/\/(maps\.app\.goo\.gl\/|goo\.gl\/maps\/|(www\.)?google\.(com(\.[a-z]{2})?|[a-z]{2})\/maps|maps\.google\.(com(\.[a-z]{2})?|[a-z]{2})\/).*$/i;
@@ -359,6 +361,7 @@ export async function checkChurchCreationEligibility(supabaseClient) {
   }
 
   try {
+    assertNotInMaintenance();
     const { data, error } = await supabaseClient
       .schema('public')
       .rpc('check_church_creation_eligibility');
@@ -434,6 +437,7 @@ export async function checkChurchReceipt({
   }
 
   try {
+    assertNotInMaintenance();
     const { data, error } = await supabaseClient
       .schema('public')
       .rpc('get_create_church_receipt', {
@@ -547,6 +551,7 @@ export async function dispatchChurchCreation({
 
   // 2. Executa a chamada RPC no servidor
   try {
+    assertNotInMaintenance();
     const { data, error } = await supabaseClient
       .schema('public')
       .rpc('create_my_church', {

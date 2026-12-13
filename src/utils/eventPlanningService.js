@@ -12,6 +12,7 @@ import {
   validateLiturgicalReceipt,
   fetchEventAssignments,
 } from './liturgicalCommandService.js';
+import { assertNotInMaintenance } from '../lib/maintenanceMode.js';
 
 export const MAX_TITLE_LENGTH = 200;
 export const MIN_TITLE_LENGTH = 1;
@@ -963,6 +964,7 @@ export function eventPlanningErrorMessage(error) {
  * Utilitário para executar RPCs compatível com versões recentes do cliente Supabase.
  */
 async function invokeSupabaseRpc(supabaseClient, rpcName, params = {}) {
+  assertNotInMaintenance();
   if (!supabaseClient) {
     throw new Error('Cliente Supabase não fornecido.');
   }

@@ -1,3 +1,5 @@
+import { assertNotInMaintenance } from '../lib/maintenanceMode.js';
+
 /**
  * Escala do Reino — memberPermissionService.js
  *
@@ -146,6 +148,7 @@ export async function manageChurchAdmin(supabase, { churchId, targetMemberId, ac
   }
 
   const effectiveCommandId = commandId || crypto.randomUUID();
+  assertNotInMaintenance();
 
   const { data, error } = await supabase.rpc('manage_church_admin', {
     p_church_id: churchId,

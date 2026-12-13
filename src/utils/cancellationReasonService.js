@@ -3,6 +3,7 @@
  * Regras de validação, normalização e integridade para motivos de cancelamento (Issue #26).
  * Alinhado ao PRD §4 e §7.3 (Cenários M11 e M12).
  */
+import { assertNotInMaintenance } from '../lib/maintenanceMode.js';
 
 export const MAX_REASON_LENGTH = 120;
 export const MIN_REASON_LENGTH = 1;
@@ -196,6 +197,7 @@ export function cancellationReasonErrorMessage(error) {
  * Utilitário para executar RPCs compatível com versões recentes do cliente Supabase.
  */
 async function invokeSupabaseRpc(supabaseClient, rpcName, params = {}) {
+  assertNotInMaintenance();
   if (!supabaseClient) {
     throw new Error('Cliente Supabase não fornecido.');
   }

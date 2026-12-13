@@ -1,6 +1,13 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect, useCallback, useRef } from 'react';
 import { AppProvider, useApp } from './context/AppContext';
 import { AuthProvider, useAuth } from './context/AuthContext';
+import {
+  MAINTENANCE_POLL_INTERVAL_MS,
+  fetchMaintenanceStatus,
+  isEmailInBypassList,
+  setMaintenanceState,
+} from './lib/maintenanceMode';
+import MaintenancePage from './components/MaintenancePage';
 import Header from './components/Header';
 import LiveConsole from './components/LiveConsole';
 import ScheduleView from './components/ScheduleView';
@@ -289,71 +296,229 @@ function AppContent() {
  * AppContent usa dados fictícios do AppContext e não deve ser exibido
  * como tela de produção.
  */
-function AuthGate() {
+export function AuthGate({ maintenanceEnabled, onRetryMaintenance }) {
   const {
     authState,
+    session,
+    signOut,
+    reloadChurchAccess,
     pendingInviteToken,
     clearPendingInviteToken,
     isPasswordRecovery,
   } = useAuth();
+  const [showVerificationLogin, setShowVerificationLogin] = useState(false);
 
-  // 1. Verificação inicial de sessão salva
-  if (authState === 'initializing') {
-    return <InitializingPage />;
-  }
+  const userEmail = session?.user?.email ?? null;
+  const hasBypass = maintenanceEnabled && isEmailInBypassList(userEmail);
 
-  // 2. Fluxo prioritário de recuperação/alteração de senha iniciado por link
-  if (isPasswordRecovery) {
-    return <LoginPage />;
-  }
+  // Sincroniza estado global de manutenção/bypass para clientes e serviços
+  useEffect(() => {
+    setMaintenanceState({
+      enabled: maintenanceEnabled,
+      initialized: true,
+      bypassEmail: userEmail,
+    });
+  }, [maintenanceEnabled, userEmail]);
 
-  // 3. Resgate de convite capturado da rota /#/invite?token=... ou retido em sessionStorage
-  // Acessível após inicialização da sessão mesmo sem churchAccess ou se já administra outra igreja
-  if (pendingInviteToken) {
-    if (authState === 'unauthenticated') {
-      return <LoginPage />;
+  // Se o modo de manutenção for desativado durante a sessão, recarrega o vínculo caso ainda não carregado
+  const prevMaintenanceRef = useRef(maintenanceEnabled);
+  useEffect(() => {
+    const wasEnabled = prevMaintenanceRef.current;
+    prevMaintenanceRef.current = maintenanceEnabled;
+    if (wasEnabled && !maintenanceEnabled && session?.user?.id && authState === 'initializing') {
+      reloadChurchAccess();
     }
+    if (!maintenanceEnabled) {
+      setShowVerificationLogin(false);
+    }
+  }, [maintenanceEnabled, session?.user?.id, authState, reloadChurchAccess]);
+
+  // Enquanto manutenção estiver ativa sem bypass autorizado, bloqueia toda a aplicação
+  if (maintenanceEnabled && !hasBypass) {
+    if (showVerificationLogin && authState === 'unauthenticated') {
+      return (
+        <div>
+          <LoginPage />
+          <div style={{ textAlign: 'center', marginTop: '-12px', paddingBottom: '20px' }}>
+            <button
+              type="button"
+              onClick={() => setShowVerificationLogin(false)}
+              style={{
+                background: 'transparent',
+                border: 'none',
+                color: 'var(--text-muted)',
+                fontSize: '12px',
+                cursor: 'pointer',
+                textDecoration: 'underline',
+              }}
+            >
+              Voltar para tela de manutenção
+            </button>
+          </div>
+        </div>
+      );
+    }
+
     return (
-      <InvitationFlowPage
-        token={pendingInviteToken}
-        onClearToken={clearPendingInviteToken}
+      <MaintenancePage
+        onRetry={onRetryMaintenance}
+        onOpenVerificationLogin={
+          authState === 'unauthenticated' ? () => setShowVerificationLogin(true) : undefined
+        }
+        showUnauthorizedNotice={Boolean(session?.user?.id)}
+        onSignOut={session?.user?.id ? signOut : undefined}
       />
     );
   }
 
-  switch (authState) {
-    case 'unauthenticated':
+  const renderAuthContent = () => {
+    // 1. Verificação inicial de sessão salva
+    if (authState === 'initializing') {
+      return <InitializingPage />;
+    }
+
+    // 2. Fluxo prioritário de recuperação/alteração de senha iniciado por link
+    if (isPasswordRecovery) {
       return <LoginPage />;
+    }
 
-    case 'checking_access':
-      return <CheckingAccessPage />;
-
-    case 'access_pending':
-      return <AccessPendingPage />;
-
-    case 'access_granted':
+    // 3. Resgate de convite capturado da rota /#/invite?token=... ou retido em sessionStorage
+    // Acessível após inicialização da sessão mesmo sem churchAccess ou se já administra outra igreja
+    if (pendingInviteToken) {
+      if (authState === 'unauthenticated') {
+        return <LoginPage />;
+      }
       return (
-        <AppProvider allowMemoryFallback={false}>
-          <ChurchHomePage />
-        </AppProvider>
+        <InvitationFlowPage
+          token={pendingInviteToken}
+          onClearToken={clearPendingInviteToken}
+        />
       );
+    }
 
-    case 'access_error':
-      return <AccessErrorPage />;
+    switch (authState) {
+      case 'unauthenticated':
+        return <LoginPage />;
 
-    case 'select_church':
-      return <SelectChurchPage />;
+      case 'checking_access':
+        return <CheckingAccessPage />;
 
-    default:
-      // Estado desconhecido — não exibir dados, retornar ao login.
-      return <LoginPage />;
+      case 'access_pending':
+        return <AccessPendingPage />;
+
+      case 'access_granted':
+        return (
+          <AppProvider allowMemoryFallback={false}>
+            <ChurchHomePage />
+          </AppProvider>
+        );
+
+      case 'access_error':
+        return <AccessErrorPage />;
+
+      case 'select_church':
+        return <SelectChurchPage />;
+
+      default:
+        // Estado desconhecido — não exibir dados, retornar ao login.
+        return <LoginPage />;
+    }
+  };
+
+  return (
+    <>
+      {hasBypass && (
+        <div
+          role="status"
+          style={{
+            background: '#fef3c7',
+            color: '#92400e',
+            borderBottom: '1px solid #f59e0b',
+            padding: '8px 16px',
+            fontSize: '12px',
+            fontWeight: 600,
+            textAlign: 'center',
+          }}
+        >
+          Modo de manutenção ativo (acesso autorizado para verificação).
+        </div>
+      )}
+      {renderAuthContent()}
+    </>
+  );
+}
+
+export function MaintenanceController({
+  fetchImpl = globalThis.fetch,
+  pollIntervalMs = MAINTENANCE_POLL_INTERVAL_MS,
+  children,
+}) {
+  const [maintenanceChecked, setMaintenanceChecked] = useState(false);
+  const [maintenanceEnabled, setMaintenanceEnabled] = useState(false);
+  const lastKnownEnabledRef = useRef(false);
+
+  const checkMaintenance = useCallback(async () => {
+    const result = await fetchMaintenanceStatus(fetchImpl, lastKnownEnabledRef.current);
+    lastKnownEnabledRef.current = result.enabled;
+    setMaintenanceState({ enabled: result.enabled, initialized: true });
+    setMaintenanceEnabled(result.enabled);
+    setMaintenanceChecked(true);
+  }, [fetchImpl]);
+
+  useEffect(() => {
+    let active = true;
+
+    const runCheck = async () => {
+      const result = await fetchMaintenanceStatus(fetchImpl, lastKnownEnabledRef.current);
+      if (!active) return;
+      lastKnownEnabledRef.current = result.enabled;
+      setMaintenanceState({ enabled: result.enabled, initialized: true });
+      setMaintenanceEnabled(result.enabled);
+      setMaintenanceChecked(true);
+    };
+
+    runCheck();
+
+    const intervalId = setInterval(runCheck, pollIntervalMs);
+    const handleRevalidate = () => {
+      runCheck();
+    };
+
+    if (typeof window !== 'undefined') {
+      window.addEventListener('focus', handleRevalidate);
+      window.addEventListener('online', handleRevalidate);
+    }
+
+    return () => {
+      active = false;
+      clearInterval(intervalId);
+      if (typeof window !== 'undefined') {
+        window.removeEventListener('focus', handleRevalidate);
+        window.removeEventListener('online', handleRevalidate);
+      }
+    };
+  }, [fetchImpl, pollIntervalMs]);
+
+  if (!maintenanceChecked) {
+    return <InitializingPage />;
   }
+
+  return typeof children === 'function'
+    ? children({ maintenanceEnabled, onRetryMaintenance: checkMaintenance })
+    : children;
 }
 
 export default function App() {
   return (
-    <AuthProvider>
-      <AuthGate />
-    </AuthProvider>
+    <MaintenanceController>
+      {({ maintenanceEnabled, onRetryMaintenance }) => (
+        <AuthProvider>
+          <AuthGate
+            maintenanceEnabled={maintenanceEnabled}
+            onRetryMaintenance={onRetryMaintenance}
+          />
+        </AuthProvider>
+      )}
+    </MaintenanceController>
   );
 }

@@ -1,5 +1,6 @@
 import React, { createContext, useContext, useState, useEffect, useRef, useCallback } from 'react';
 import { supabase, isSupabaseConfigured } from '../lib/supabaseClient';
+import { isMaintenanceBlocked, syncMaintenanceBypassEmail } from '../lib/maintenanceMode.js';
 import {
   determineAuthTransition,
   clearAllMemberCommandStorage,
@@ -172,6 +173,13 @@ export function AuthProvider({ children }) {
    * @param {object} options - { isBackground: boolean, preferredChurchId: string|null }
    */
   const fetchChurchAccess = useCallback(async (expectedUserId, { isBackground = false, preferredChurchId = null } = {}) => {
+    if (isMaintenanceBlocked()) {
+      if (!isBackground) {
+        setChurchAccess(null);
+        setAvailableAccesses([]);
+      }
+      return { success: false, maintenance: true, error: 'Sistema em manutenção programada.' };
+    }
     if (!supabase || !expectedUserId) return { success: false, error: 'Supabase ou usuário não configurado.' };
 
     // Registra a geração da sessão e a sequência desta requisição
@@ -394,8 +402,10 @@ export function AuthProvider({ children }) {
       }
 
       setSession(newSession);
+      syncMaintenanceBypassEmail(newSession?.user?.email ?? null);
 
       if (transition.type === 'LOGOUT' || transition.type === 'UNAUTHENTICATED') {
+        syncMaintenanceBypassEmail(null);
         sessionIdRef.current += 1;
         currentUserIdRef.current = null;
         creationConfirmationRef.current = null;
