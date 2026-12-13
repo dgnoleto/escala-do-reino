@@ -10,7 +10,10 @@ Escopo aprovado pela product owner (opção 1): deploy em janela de manutenção
   - Janela B agendada (obrigatória antes de iniciar a Janela A): `[janela B agendada pelo operador]`.
 - **Regras fixas:**
   - A `030` e a `031` **nunca** entram na mesma janela. Se uma das duas falhar, a outra não entra.
-  - A Janela B **não** pode ocorrer sem a Janela A aprovada.
+  - A Janela A da `030` acontece primeiro; a Janela A da `031` só começa depois que a da `030` estiver aprovada.
+  - As duas Janelas A ocorrem na mesma semana e antes da Janela B.
+  - Cada Janela A tem seu próprio backup ou PITR marcado antes de qualquer escrita, de modo que a restauração de uma não afete a outra.
+  - A Janela B só começa com as duas Janelas A aprovadas.
   - Restauração de backup/PITR só ocorre depois de alteração efetiva (`COMMIT` confirmado ou inconclusivo), conforme a Seção 4.
 
 ## 2. Pré-condições
@@ -44,7 +47,7 @@ Escopo aprovado pela product owner (opção 1): deploy em janela de manutenção
   2. Rodar `docs/sql/031_verify_update_church_member_admin.sql` e exigir `exit 0` com `APROVADO` (`VERIFY 031 (#147) APROVADO`). Se falhar, **parar** e seguir a Seção 4 (restauração condicionada ao `COMMIT`).
   3. Registrar a checagem de catálogo pós-migração. **Não** fazer deploy de front-end nesta janela.
 - **Critério de encerramento da Janela A:** `verify` aprovado (`APROVADO`). Se não aprovado, seguir a Seção 4 (restauração condicionada ao `COMMIT`).
-- **Estado autorizado entre as janelas:** banco na versão nova e front antigo no ar. (Observação do intervalo referente à `030`: enquanto a lista de líderes da `030` estiver vazia, criar evento com líder falha com `P0020` no front antigo; nesse intervalo, o operador deve comunicar a equipe e **não** cadastrar nem alterar evento com líder até a Janela B, ou seguir o texto que o responsável definir.)
+- **Estado autorizado entre as janelas:** banco na versão nova e front antigo no ar, com compatibilidade verificada por leitura estática do front (`list_church_members_admin` mantém assinatura e retorno, e as chamadas em `MembersPage.jsx` e `TeamsPage.jsx` seguem válidas), ficando a verificação funcional com o front antigo marcada como pendente.
 
 ### Janela B — Deploy do front-end (banco já na versão nova)
 
