@@ -1,4 +1,4 @@
-<#
+﻿<#
 .SYNOPSIS
   Harness executável da ordem inversa das 3 variantes de concorrência de convites (Migration 031 — Issue #147).
 .DESCRIPTION
@@ -435,6 +435,7 @@ declare
   v_ver0 text; v_my_pid integer := pg_backend_pid();
   v_waiter_count integer := 0; v_waiter_pid integer;
   v_lock_type text; v_lock_mode text; v_lock_target text;
+  v_blocking_before_commit integer[];
   v_eff_role text; v_attempts integer := 0;
 begin
   select to_char(updated_at at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"') into v_ver0 from app_private.members where id = v_target_mid;
@@ -453,7 +454,7 @@ begin
   );
 
   execute 'reset role';
-  raise notice 'INV_REV_V3_B_READY pid=% role=% ver0=% sqlstate=00000', v_my_pid, v_eff_role, v_ver0;
+  raise notice 'INV_REV_V3_B_READY b_pid=% role=% ver0=% sqlstate=00000', v_my_pid, v_eff_role, v_ver0;
 
   loop
     perform pg_stat_clear_snapshot();
@@ -466,15 +467,26 @@ begin
     perform pg_sleep(0.2);
   end loop;
 
+  perform pg_stat_clear_snapshot();
+  v_blocking_before_commit := pg_blocking_pids(v_waiter_pid);
   select l.locktype, l.mode, coalesce(l.relation::regclass::text, format('advisory(%s,%s,objsubid=%s)', l.classid, l.objid, l.objsubid))
     into v_lock_type, v_lock_mode, v_lock_target
   from pg_locks l where l.pid = v_waiter_pid and l.granted = false limit 1;
-  raise notice 'WAIT_OBSERVED variant=inverse_redeem waiter_pid=% blocker_pid=% lock_type=% lock_mode=% lock_target=%',
-    v_waiter_pid, v_my_pid, v_lock_type, v_lock_mode, v_lock_target;
+  raise notice 'WAIT_OBSERVED variant=inverse_redeem b_confirmed_first_pid=% a_waited_pid=% a_pg_blocking_pids_before_b_commit=% lock_type=% lock_mode=% lock_target=%',
+    v_my_pid, v_waiter_pid, v_blocking_before_commit, v_lock_type, v_lock_mode, v_lock_target;
 end;
 $$;
 commit;
-do $$ begin raise notice 'PASS_INV_REV_V3_B_COMMITTED_FIRST'; end; $$;
+do $$
+declare
+  v_b_pid integer := pg_backend_pid();
+  v_b_blocking_after integer[];
+begin
+  perform pg_stat_clear_snapshot();
+  v_b_blocking_after := pg_blocking_pids(v_b_pid);
+  raise notice 'PASS_INV_REV_V3_B_COMMITTED_FIRST b_pid=% b_pg_blocking_pids_after_commit=%', v_b_pid, v_b_blocking_after;
+end;
+$$;
 '@
       $secondSql = @'
 \set ON_ERROR_STOP on
@@ -500,6 +512,8 @@ declare
   v_invitee_uid uuid := '00000000-0000-4000-8314-000000000013';
   v_target_mid uuid := '00000000-0000-4000-8314-000000000031';
   v_raw_token text; v_eff_role text; v_sqlstate text; v_msg text;
+  v_a_pid integer := pg_backend_pid();
+  v_a_blocking_after integer[];
   v_m record; v_i record; v_acc int; v_re int; v_ri int; v_rr int; v_auth_email text;
 begin
   select raw_token into v_raw_token from public._tmp_v3_inv_token limit 1;
@@ -524,8 +538,13 @@ begin
     end if;
   end;
 
+  perform pg_stat_clear_snapshot();
+  v_a_blocking_after := pg_blocking_pids(v_a_pid);
+
+  -- Leitura explícita que A enxerga APÓS o COMMIT de B (prova de snapshot atualizado sob READ COMMITTED)
   select display_name, contact_email, (updated_at > created_at) as ver_adv into v_m from app_private.members where id = v_target_mid;
-  select recipient_email, (redeemed_at is not null) as redeemed into v_i from app_private.access_invitations where church_id = v_church_id and member_id = v_target_mid and revoked_at is null;
+  select id, recipient_email, (redeemed_at is not null) as redeemed, (revoked_at is not null) as revoked
+    into v_i from app_private.access_invitations where church_id = v_church_id and member_id = v_target_mid and revoked_at is null;
   select count(*) into v_acc from app_private.church_access where church_id = v_church_id and member_id = v_target_mid;
   select count(*) into v_re from app_private.command_receipts where church_id = v_church_id and action = 'update_church_member_admin';
   select count(*) into v_ri from app_private.command_receipts where church_id = v_church_id and action = 'issue_invitation';
@@ -538,8 +557,10 @@ begin
     raise exception 'FALHA INVARIANTES V3 INVERSA';
   end if;
 
-  raise notice 'PASS_INV_REV_V3_A_42501 role=% sqlstate=% msg=% | member_name=% contact=% ver_advanced=t invite_recipient=% redeemed=f access=0 receipts_edit=1 receipts_issue=1 receipts_redeem=0 auth_email_intact=%',
-    v_eff_role, v_sqlstate, v_msg, v_m.display_name, v_m.contact_email, v_i.recipient_email, v_auth_email;
+  raise notice 'A_POST_B_COMMIT_READ a_pid=% a_pg_blocking_pids_after_b_commit=% invitation_id=% recipient_seen_by_a=% redeemed=% revoked=% a_auth_email=% read_new_state=%',
+    v_a_pid, v_a_blocking_after, v_i.id, v_i.recipient_email, v_i.redeemed, v_i.revoked, v_auth_email, (v_i.recipient_email = 'editado.antes.resgate@exemplo.com');
+  raise notice 'PASS_INV_REV_V3_A_42501 a_pid=% role=% sqlstate=% msg=% | member_name=% contact=% ver_advanced=t invite_recipient=% redeemed=f access=0 receipts_edit=1 receipts_issue=1 receipts_redeem=0 auth_email_intact=%',
+    v_a_pid, v_eff_role, v_sqlstate, v_msg, v_m.display_name, v_m.contact_email, v_i.recipient_email, v_auth_email;
 end;
 $$;
 rollback;
