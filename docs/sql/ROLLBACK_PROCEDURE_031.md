@@ -16,7 +16,11 @@ Escopo aprovado pela product owner (opção 2): janela de manutenção com conge
 
 ## 2. Conferência antes da execução
 
-Executar consultas simples de existência (sem comparação de ACL automatizada):
+1. **Pré-verificação (`verify`) antes do rollback:**
+   - Executar `docs/sql/031_verify_update_church_member_admin.sql` na base onde o `026` e a migração `031` já estão instalados.
+   - **Esperado:** `exit 0` e a mensagem `APROVADO` do `verify` (`VERIFY 031 (#147) APROVADO`).
+   - **Bloqueio:** se o `verify` não passar, o rollback **não** deve ser executado.
+2. **Consultas simples de existência (sem comparação de ACL automatizada):**
 
 ```sql
 select
