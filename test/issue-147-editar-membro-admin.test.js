@@ -407,7 +407,26 @@ describe('Issue #147 — Editar dados de membro somente para administrador (pós
     assert.ok(pos026Check > -1 && posApply031 > pos026Check, 'Conferência da 026 deve preceder aplicação da 031');
 
     // b) Etapa 1 não contém instrução de aplicar a 026
-    assert.equal(/\baplicar\s+(?:a\s+|o\s+)?(?:docs\/sql\/)?026\b/i.test(sec3), false, 'Seção 3 não pode instruir aplicar a 026');
+    const instructsApply026 = (text) => text
+      .split(/\r?\n/)
+      .map(line => line.replace(/(?:não|nao)\s+(?:executar|reaplicar|aplicar)[^)\r\n]*\)?/gi, ''))
+      .some(line => /\baplicar\b/i.test(line) && /(?:^|[\s`/]|(?:\b(?:a|o)\s+))026(?!\d)/i.test(line));
+    assert.equal(instructsApply026(sec3), false, 'Seção 3 não pode instruir aplicar a 026');
+    for (const forbidden of [
+      '1. Aplicar `docs/sql/026_event_program_editing.sql` e `docs/sql/030_church_liturgy_leaders.sql`.',
+      'Aplicar 026 e 030.',
+      'Aplicar a 026.',
+      'Aplicar o 026 antes da 030.',
+    ]) {
+      assert.equal(instructsApply026(forbidden), true, `Deveria detectar instrução proibida: ${forbidden}`);
+    }
+    for (const allowed of [
+      '- c) Aplicar somente docs/sql/030_church_liturgy_leaders.sql (não executar a 026 nem a 031).',
+      'Conferir que o 026 está presente sem reaplicá-lo.',
+      'Se não estiver, parar: o `026` deve ser aplicado em janela separada.',
+    ]) {
+      assert.equal(instructsApply026(allowed), false, `Não deveria rejeitar texto permitido: ${allowed}`);
+    }
 
     // c) Parada explícita quando 026 ausente ou divergente
     assert.match(step1, /\bparar\b/i);
