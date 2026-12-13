@@ -20,4 +20,4 @@ begin
 end
 $$;
 
-\i docs/sql/030_church_liturgy_leaders.sql
+\ir 030_church_liturgy_leaders.sql

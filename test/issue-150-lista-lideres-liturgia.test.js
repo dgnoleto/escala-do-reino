@@ -502,11 +502,11 @@ describe('Issue #150 — Lista simples de líderes de liturgia da igreja e filtr
       '         to_regprocedure(\'public.remove_event_item(uuid,uuid,uuid,uuid,timestamptz)\') as remove_event_item;',
       '       ```',
       '       - Esperado: as duas colunas não nulas. Se qualquer uma for nula, parar sem alterar nada. Se a consulta falhar, parar sem alterar nada (a `026` deve ser tratada em janela separada, fora do escopo deste procedimento).',
-      '     - b) **Execução única (checagem + aplicação) pelo `psql` na máquina do operador via runner `docs/sql/run_030.sql`:** usar uma única invocação do `psql` em conexão dedicada que se encerra ao fim do comando, sem `SET ROLE` nem `SET search_path` fora do runner (usando `<conexão>` sem credenciais no texto; o editor SQL do Supabase fica **proibido** para aplicar a migração; não executar a `026` nem a `031`, e o sucesso da `030` **não** libera a `031` na mesma janela):',
+      '     - b) **Execução única (checagem + aplicação) pelo `psql` na máquina do operador via runner `docs/sql/run_030.sql`:** executar a partir da **raiz do checkout revisado**, usando uma única invocação do `psql` exclusivamente com a **conexão direta ao banco** (`db.<ref>.supabase.co`, porta `5432`) que se encerra ao fim do comando, sem `SET ROLE` nem `SET search_path` fora do runner. Pooler, em qualquer modo (sessão ou transação, nem porta `6543`), é **proibido** para este procedimento, porque checagem e aplicação precisam estar na mesma sessão PostgreSQL. Usar `<conexão>` sem credenciais no texto; o editor SQL do Supabase fica **proibido** para aplicar a migração; não executar a `026` nem a `031`, e o sucesso da `030` **não** libera a `031` na mesma janela:',
       '       ```bash',
       '       psql "<conexão>" -v ON_ERROR_STOP=1 -f docs/sql/run_030.sql',
       '       ```',
-      '       - Conteúdo esperado de `docs/sql/run_030.sql` (arquivo de procedimento, sem credenciais nem dados): `\\set ON_ERROR_STOP on`, bloco `DO $$ ... $$` que valida `current_user = \'postgres\'` e `search_path` (incluindo `public` e sem `auth`), abortando com `RAISE EXCEPTION` antes de qualquer alteração caso divergente, seguido de `\\i docs/sql/030_church_liturgy_leaders.sql`.',
+      '       - Conteúdo esperado de `docs/sql/run_030.sql` (arquivo de procedimento, sem credenciais nem dados): `\\set ON_ERROR_STOP on`, bloco `DO $$ ... $$` que valida `current_user = \'postgres\'` e `search_path` (incluindo `public` e sem `auth`), abortando com `RAISE EXCEPTION` antes de qualquer alteração caso divergente, seguido de `\\ir 030_church_liturgy_leaders.sql` (caminho relativo ao próprio runner).',
       '       - A migração mantém seus próprios `BEGIN` e `COMMIT` (sem `--single-transaction`): uma falha antes do `COMMIT` interrompe o arquivo e o encerramento da conexão descarta a transação não confirmada; nenhum SQL é executado depois do `COMMIT` na mesma invocação.',
       '     - c) **Conferir o código de saída do `psql` antes de rodar o `verify`:** no PowerShell (Windows), executar `echo $LASTEXITCODE` imediatamente após o `psql` e confirmar `0`; no Bash/sh (Linux/macOS), executar `echo $?` e confirmar `0`. Se o código de saída for diferente de `0` (erro), **não** rodar o `verify`, **não** rodar nenhum outro SQL e seguir a Seção 4.',
     ].join('\n');
@@ -544,21 +544,47 @@ describe('Issue #150 — Lista simples de líderes de liturgia da igreja e filtr
     // d) Seção 3 não contém a migração do outro PR (reprova se 031 aparecer como script na Seção 3)
     assert.equal(sec3.includes('docs/sql/031_update_church_member_admin.sql'), false, 'Seção 3 do 030 não pode conter o script da 031');
 
-    // e) Runner docs/sql/run_030.sql existe, valida current_user e search_path com RAISE EXCEPTION antes de incluir 030, e não há SQL após \i nem --single-transaction no comando
+    // e) Runner docs/sql/run_030.sql existe, valida exatamente os predicados de current_user e search_path seguidos de RAISE EXCEPTION antes de \ir 030, sem SQL após \ir e sem --single-transaction no comando
+    const rolePredicate = "if v_user <> 'postgres' then";
+    const roleRaise = "raise exception 'Papel executor inesperado: current_user=% (esperado: postgres). Abortando antes de qualquer alteracao.', v_user;";
+    const searchPathPredicate = "if 'auth' = any(current_schemas(false)) or not ('public' = any(current_schemas(false))) then";
+    const searchPathRaise = "raise exception 'search_path incompativel na conexao executora: search_path=% (esperado: incluir public e nao incluir auth). Abortando antes de qualquer alteracao.', v_search_path;";
+    const includeLine = '\\ir 030_church_liturgy_leaders.sql';
+    const hasValidRunnerGuards = (text) => {
+      const posOnErrorStop = text.indexOf('\\set ON_ERROR_STOP on');
+      const posRolePred = text.indexOf(rolePredicate);
+      const posRoleRaise = text.indexOf(roleRaise);
+      const posSpPred = text.indexOf(searchPathPredicate);
+      const posSpRaise = text.indexOf(searchPathRaise);
+      const posInclude = text.indexOf(includeLine);
+      if (
+        posOnErrorStop === -1 ||
+        posRolePred <= posOnErrorStop ||
+        posRoleRaise <= posRolePred ||
+        posSpPred <= posRoleRaise ||
+        posSpRaise <= posSpPred ||
+        posInclude <= posSpRaise
+      ) {
+        return false;
+      }
+      return text.slice(posInclude + includeLine.length).trim() === '';
+    };
     const runner030 = fs.readFileSync(path.resolve('docs/sql/run_030.sql'), 'utf8').replace(/\r\n/g, '\n');
-    const posOnErrorStop = runner030.indexOf('\\set ON_ERROR_STOP on');
-    const posUserCheck = runner030.indexOf('current_user');
-    const posSearchPathCheck = runner030.indexOf('current_schemas(false)');
-    const posRaise = runner030.indexOf('raise exception');
-    const posInclude030 = runner030.indexOf('\\i docs/sql/030_church_liturgy_leaders.sql');
-    assert.ok(
-      posOnErrorStop > -1 && posUserCheck > posOnErrorStop && posSearchPathCheck > posOnErrorStop && posRaise > posUserCheck && posInclude030 > posRaise,
-      'docs/sql/run_030.sql deve configurar ON_ERROR_STOP, validar current_user e search_path com RAISE EXCEPTION e só depois incluir 030'
+    assert.equal(
+      hasValidRunnerGuards(runner030),
+      true,
+      'docs/sql/run_030.sql deve configurar ON_ERROR_STOP, validar predicados exatos de current_user e search_path com seus RAISE EXCEPTION e incluir 030 via \\ir sem SQL posterior'
+    );
+    // Testes negativos em memória (sem alterar arquivo em disco): desativar qualquer guarda deve reprovar
+    assert.equal(
+      hasValidRunnerGuards(runner030.replace(rolePredicate, 'if false then')),
+      false,
+      'Teste negativo: desativar guarda de papel com if false then deve reprovar'
     );
     assert.equal(
-      runner030.slice(posInclude030 + '\\i docs/sql/030_church_liturgy_leaders.sql'.length).trim(),
-      '',
-      'docs/sql/run_030.sql não pode executar SQL após \\i docs/sql/030_church_liturgy_leaders.sql'
+      hasValidRunnerGuards(runner030.replace(searchPathPredicate, 'if false then')),
+      false,
+      'Teste negativo: desativar guarda de search_path com if false then deve reprovar'
     );
     assert.equal(
       sec3.includes('psql "<conexão>" --single-transaction'),
@@ -614,7 +640,8 @@ describe('Issue #150 — Lista simples de líderes de liturgia da igreja e filtr
   // Verificação integral por SHA-256 do procedimento aprovado:
   // Qualquer alteração em docs/sql/DEPLOY_PROCEDURE_030.md exige nova aprovação e novo registro do hash SHA-256.
   test('Integridade SHA-256 do arquivo inteiro DEPLOY_PROCEDURE_030.md (#150)', () => {
-    const APPROVED_SHA256 = '73ea6fc40b85521288a10791ef4b8281f58f39d20deb1548ae0c1dfbb7ac457b';
+    const APPROVED_SHA256 = '22e63ffbf510b63442141a2d93e85ae50fa995333def06f56206c0914e1018a2';
+    const APPROVED_RUNNER_SHA256 = 'bf44a11817b27291ec3af30ba25188d4d412cd99b2a8f8e7aa7cd2c43d72610c';
     const sha256 = (text) => crypto.createHash('sha256').update(text.replace(/\r\n/g, '\n'), 'utf8').digest('hex');
 
     const proc = fs.readFileSync(path.resolve('docs/sql/DEPLOY_PROCEDURE_030.md'), 'utf8');
@@ -622,6 +649,12 @@ describe('Issue #150 — Lista simples de líderes de liturgia da igreja e filtr
       sha256(proc),
       APPROVED_SHA256,
       'DEPLOY_PROCEDURE_030.md diverge do hash SHA-256 aprovado; qualquer alteração exige nova aprovação e atualização do hash'
+    );
+    const runner = fs.readFileSync(path.resolve('docs/sql/run_030.sql'), 'utf8');
+    assert.equal(
+      sha256(runner),
+      APPROVED_RUNNER_SHA256,
+      'docs/sql/run_030.sql diverge do hash SHA-256 aprovado; qualquer alteração exige nova aprovação e atualização do hash'
     );
   });
 });
