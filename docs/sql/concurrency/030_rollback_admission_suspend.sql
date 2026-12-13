@@ -50,6 +50,8 @@ declare
   v_rel record;
   v_col record;
   v_snap jsonb;
+  v_snap_b64 text;
+  v_snap_sha256 text;
   v_fn_cnt integer := 0;
   v_rel_cnt integer := 0;
   v_col_cnt integer := 0;
@@ -250,7 +252,10 @@ begin
     ), '[]'::jsonb)
   );
 
-  raise notice 'ACL_SNAPSHOT_B64|%', replace(encode(convert_to(v_snap::text, 'UTF8'), 'base64'), E'\n', '');
+  v_snap_b64 := replace(encode(convert_to(v_snap::text, 'UTF8'), 'base64'), E'\n', '');
+  v_snap_sha256 := encode(pg_catalog.sha256(convert_to(v_snap_b64, 'UTF8')), 'hex');
+  raise notice 'ACL_SNAPSHOT_B64|%', v_snap_b64;
+  raise notice 'ACL_SNAPSHOT_SHA256|%', v_snap_sha256;
 
   -- Parte A.1 + A.2: Revoga EXECUTE de authenticated, anon e PUBLIC em 100% do universo SECURITY DEFINER
   for v_fn in

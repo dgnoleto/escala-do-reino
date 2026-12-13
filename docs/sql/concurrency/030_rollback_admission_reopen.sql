@@ -19,6 +19,11 @@
 \set snapshot_b64 `tr -d '\r\n' < /tmp/iso_snap.b64`
 \endif
 
+\if :{?snapshot_sha256}
+\else
+\set snapshot_sha256 `tr -d '\r\n' < /tmp/iso_snap.sha256`
+\endif
+
 \if :{?rollback_mode}
 \else
 \set rollback_mode 'aborted'
@@ -28,11 +33,15 @@ begin;
 
 select
   set_config('audit.snapshot_b64', :'snapshot_b64', true),
+  set_config('audit.snapshot_sha256', :'snapshot_sha256', true),
   set_config('audit.rollback_mode', :'rollback_mode', true);
 
 do $$
 declare
-  v_snap jsonb := convert_from(decode(current_setting('audit.snapshot_b64', true), 'base64'), 'UTF8')::jsonb;
+  v_b64 text := btrim(coalesce(current_setting('audit.snapshot_b64', true), ''));
+  v_expected_sha256 text := lower(btrim(coalesce(current_setting('audit.snapshot_sha256', true), '')));
+  v_actual_sha256 text;
+  v_snap jsonb;
   v_mode text := current_setting('audit.rollback_mode', true);
   v_all_schemas text[];
   v_expected_030_drops text[] := array[
@@ -64,6 +73,31 @@ begin
     raise exception 'REABERTURA 030 ABORTADA: rollback_mode inválido (%) — use aborted ou committed.', v_mode
       using errcode = 'P0001';
   end if;
+
+  -- Item 3 (fail-closed): valida presença, SHA-256 e decodificação ANTES de qualquer GRANT ou REVOKE
+  if v_b64 = '' then
+    raise exception 'REABERTURA 030 FAIL-CLOSED (snapshot ausente): snapshot_b64 vazio. Nenhuma ACL foi alterada.'
+      using errcode = 'P00A1';
+  end if;
+
+  if v_expected_sha256 = '' then
+    raise exception 'REABERTURA 030 FAIL-CLOSED (hash ausente): snapshot_sha256 obrigatório. Nenhuma ACL foi alterada.'
+      using errcode = 'P00A2';
+  end if;
+
+  v_actual_sha256 := encode(pg_catalog.sha256(convert_to(v_b64, 'UTF8')), 'hex');
+  if v_actual_sha256 <> v_expected_sha256 then
+    raise exception 'REABERTURA 030 FAIL-CLOSED (hash SHA-256 divergente): esperado=%, obtido=%. Nenhuma ACL foi alterada.',
+      v_expected_sha256, v_actual_sha256
+      using errcode = 'P00A2';
+  end if;
+
+  begin
+    v_snap := convert_from(decode(v_b64, 'base64'), 'UTF8')::jsonb;
+  exception when others then
+    raise exception 'REABERTURA 030 FAIL-CLOSED (snapshot inválido): %. Nenhuma ACL foi alterada.', sqlerrm
+      using errcode = 'P00A3';
+  end;
 
   select array_agg(x)
     into v_all_schemas

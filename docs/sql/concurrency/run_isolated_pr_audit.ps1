@@ -69,10 +69,14 @@ function Copy-And-RunFile($localPath, $remoteName, $psqlVars = @()) {
   & docker cp $localPath "${Container}:/tmp/$remoteName" 2>&1 | Out-Null
   $argList = @('exec', $Container, 'psql', '-U', 'postgres', '-d', $Database, '-v', 'ON_ERROR_STOP=1')
   foreach ($v in $psqlVars) {
-    if ($v -match '^snapshot_b64=(.+)$') {
+    if ($v -match '^snapshot_b64=(.*)$') {
       $snapLocal = Join-Path $tmpDir 'iso_snap.b64'
       [System.IO.File]::WriteAllText($snapLocal, $Matches[1], $utf8NoBom)
       & docker cp $snapLocal "${Container}:/tmp/iso_snap.b64" 2>&1 | Out-Null
+    } elseif ($v -match '^snapshot_sha256=(.*)$') {
+      $shaLocal = Join-Path $tmpDir 'iso_snap.sha256'
+      [System.IO.File]::WriteAllText($shaLocal, $Matches[1], $utf8NoBom)
+      & docker cp $shaLocal "${Container}:/tmp/iso_snap.sha256" 2>&1 | Out-Null
     } else {
       $argList += '-v'; $argList += $v
     }
@@ -398,11 +402,26 @@ try {
       (Join-Path $RepoRoot 'docs/sql/concurrency/030_concurrency_session_a.sql') `
       (Join-Path $RepoRoot 'docs/sql/concurrency/030_concurrency_session_b.sql') `
       'escala_conc_030_session_a'
+    Log "`n[NAO APLICAVEL AO #154] Variantes de convite (ordem direta e inversa) pertencem a SQL 031 (nao instalada no #154)."
   } else {
     Run-ParallelPair 'PR #155 (026+031, sem 030): 031 Sessions A & B (update_church_member_admin -> P0019)' `
       (Join-Path $RepoRoot 'docs/sql/concurrency/031_concurrency_session_a.sql') `
       (Join-Path $RepoRoot 'docs/sql/concurrency/031_concurrency_session_b.sql') `
       'escala_conc_031_session_a'
+    foreach ($invVar in @(
+      @{ Label = 'V1 DIRETA (Edicao x Emissao)'; A = '031_concurrency_invite_issue_a.sql'; B = '031_concurrency_invite_issue_b.sql'; App = 'escala_conc_031_inv_issue_a' },
+      @{ Label = 'V2 DIRETA (Edicao x Reemissao)'; A = '031_concurrency_invite_reissue_a.sql'; B = '031_concurrency_invite_reissue_b.sql'; App = 'escala_conc_031_inv_reissue_a' },
+      @{ Label = 'V3 DIRETA (Edicao x Resgate)'; A = '031_concurrency_invite_redeem_a.sql'; B = '031_concurrency_invite_redeem_b.sql'; App = 'escala_conc_031_inv_redeem_a' }
+    )) {
+      Drop-DisposableDb
+      Reset-DisposableDb
+      Copy-And-RunFile $sql026Path 'iso_026_d.sql' | Out-Null
+      Copy-And-RunFile $migrPath 'iso_migr_d.sql' | Out-Null
+      Run-ParallelPair "PR #155 (sem 030): $($invVar.Label)" `
+        (Join-Path $RepoRoot "docs/sql/concurrency/$($invVar.A)") `
+        (Join-Path $RepoRoot "docs/sql/concurrency/$($invVar.B)") `
+        $invVar.App
+    }
     Drop-DisposableDb
     Log "`n--- PR #155 (sem 030): Convites ordem inversa (todas variantes: issue, reissue, redeem com V3) ---"
     $v3Out = & powershell -NoProfile -ExecutionPolicy Bypass -File (Join-Path $RepoRoot 'docs/sql/concurrency/031_concurrency_invite_inverse.ps1') -Variant all -Container $Container -Database $Database -BaseDatabase $BaseDatabase 2>&1
@@ -620,7 +639,12 @@ commit;
     throw "Snapshot de ACL (ACL_SNAPSHOT_B64) nao encontrado na saida da suspensao!"
   }
   $snapB64 = $Matches[1]
-  Log "ACL_SNAPSHOT_CAPTURED b64_len=$($snapB64.Length)"
+  $shaLine = ($rSus.Output -split "`n" | Where-Object { $_ -match 'ACL_SNAPSHOT_SHA256\|' } | Select-Object -First 1)
+  if (-not ($shaLine -match 'ACL_SNAPSHOT_SHA256\|([0-9a-f]{64})')) {
+    throw "Hash SHA-256 do snapshot (ACL_SNAPSHOT_SHA256) nao encontrado na saida da suspensao!"
+  }
+  $snapSha256 = $Matches[1]
+  Log "ACL_SNAPSHOT_CAPTURED b64_len=$($snapB64.Length) sha256=$snapSha256"
 
   # C1 + C2: Universo sem filtro (Parte D.1: classificacao 'removida na suspensao')
   $univSql = @'
@@ -1191,13 +1215,52 @@ order by 1;
   Write-And-RunSql "drop table if exists public._audit_univ_before, public._audit_monitored_tables, public._audit_ids, public._audit_transitivity, public._audit_call_results;" 'iso_drop_tmp.sql' | Out-Null
 
   # ---------------------------------------------------------------------------
-  # F. Parte C (Reabertura exata: abortado + guarda de funcao nova + confirmado)
+  # F. Parte C + Item 3 (Fail-closed) + Item 1 (R3a/R3b) + Item 5 (default ACL)
   # ---------------------------------------------------------------------------
-  Log "`n[SECAO F] REABERTURA EXATA POR SNAPSHOT (ROLLBACK ABORTADO, GUARDA DE FUNCAO NOVA E ROLLBACK CONFIRMADO)"
+  Log "`n[SECAO F] FAIL-CLOSED DE SNAPSHOT, REABERTURA EXATA, ROLLBACK R3a/R3b E DEFAULT PRIVILEGES"
+
+  function Get-AclDigest {
+    $rAcl = Write-And-RunSql @'
+select md5(coalesce(string_agg(row_s, '|' order by row_s), ''))
+from (
+  select 'F:' || n.nspname || '.' || p.proname || ':' || coalesce(array_to_string(p.proacl, ','), 'NULL') as row_s
+  from pg_proc p join pg_namespace n on n.oid = p.pronamespace
+  where n.nspname in ('public', 'app_private') and p.prosecdef = true
+  union all
+  select 'R:' || n.nspname || '.' || c.relname || ':' || coalesce(array_to_string(c.relacl, ','), 'NULL') as row_s
+  from pg_class c join pg_namespace n on n.oid = c.relnamespace
+  where n.nspname in ('public', 'app_private') and c.relkind in ('r','p','v','m','S','f') and c.relname not like '_audit_%'
+  union all
+  select 'S:' || n.nspname || ':' || coalesce(array_to_string(n.nspacl, ','), 'NULL') as row_s
+  from pg_namespace n where n.nspname in ('public', 'app_private')
+) t;
+'@ 'iso_acl_digest.sql'
+    return ($rAcl.Output -split "`n" | Where-Object { $_ -match '^[0-9a-f]{32}$' } | Select-Object -First 1)
+  }
+
+  # F0: 3 casos negativos do snapshot (Item 3: ausente, truncado, alterado)
+  Log "--- F0. Casos negativos de integridade do snapshot (fail-closed) ---"
+  $aclDigestBeforeNeg = Get-AclDigest
+  $alteredB64 = $(if ($snapB64[0] -eq 'A') { 'B' } else { 'A' }) + $snapB64.Substring(1)
+  $negCases = @(
+    @{ Name = 'SNAPSHOT_AUSENTE';  B64 = '';                       Sha = $snapSha256; ExpCode = 'P00A1' },
+    @{ Name = 'SNAPSHOT_TRUNCADO'; B64 = $snapB64.Substring(0,100); Sha = $snapSha256; ExpCode = 'P00A2' },
+    @{ Name = 'SNAPSHOT_ALTERADO'; B64 = $alteredB64;              Sha = $snapSha256; ExpCode = 'P00A2' }
+  )
+  foreach ($nc in $negCases) {
+    $rNeg = Copy-And-RunFile $reopenPath 'iso_reopen_neg.sql' @("snapshot_b64=$($nc.B64)", "snapshot_sha256=$($nc.Sha)", 'rollback_mode=aborted')
+    $aclAfterNeg = Get-AclDigest
+    $errLine = ($rNeg.Output -split "`n" | Where-Object { $_ -match 'ERROR:' } | Select-Object -First 1)
+    $unchanged = ($aclDigestBeforeNeg -eq $aclAfterNeg)
+    Log ("NEG_SNAP | {0,-18} | exit={1} | expected_sqlstate={2} | acl_unchanged={3} | {4}" -f $nc.Name, $rNeg.Code, $nc.ExpCode, $unchanged, $errLine)
+    if ($rNeg.Code -eq 0 -or -not $unchanged) {
+      throw "Caso negativo $($nc.Name) falhou: exit=$($rNeg.Code) unchanged=$unchanged"
+    }
+  }
 
   # F1: Rollback abortado (reabertura exata sobre a mesma base da janela)
-  $rReopenAborted = Copy-And-RunFile $reopenPath 'iso_reopen_aborted.sql' @("snapshot_b64=$snapB64", 'rollback_mode=aborted')
-  Log "--- F1. Reabertura apos rollback ABORTADO ---"
+  $rReopenAborted = Copy-And-RunFile $reopenPath 'iso_reopen_aborted.sql' @("snapshot_b64=$snapB64", "snapshot_sha256=$snapSha256", 'rollback_mode=aborted')
+  Log "`n--- F1. Reabertura apos rollback ABORTADO ---"
   Log "REOPEN_ABORTED_CODE=$($rReopenAborted.Code)"
   ($rReopenAborted.Output -split "`n" | Where-Object { $_ -match 'NOTICE:|ERROR:|ACL_|REOPEN_' }) | ForEach-Object { Log $_ }
   if ($rReopenAborted.Code -ne 0 -or $rReopenAborted.Output -notmatch 'acl_mismatches=0') {
@@ -1207,11 +1270,12 @@ order by 1;
   # F2: Guarda de funcao nova fora do snapshot (Parte B.4)
   Log "`n--- F2. Guarda de funcao nova fora do snapshot (Parte B.4) ---"
   $rSus2 = Copy-And-RunFile $suspendPath 'iso_sus2.sql' @('exposed_schemas=public')
-  $snapLine2 = ($rSus2.Output -split "`n" | Where-Object { $_ -match 'ACL_SNAPSHOT_B64\|' } | Select-Object -First 1)
-  $null = $snapLine2 -match 'ACL_SNAPSHOT_B64\|([A-Za-z0-9+/=]+)'
+  $null = ($rSus2.Output -split "`n" | Where-Object { $_ -match 'ACL_SNAPSHOT_B64\|' } | Select-Object -First 1) -match 'ACL_SNAPSHOT_B64\|([A-Za-z0-9+/=]+)'
   $snapB64_2 = $Matches[1]
+  $null = ($rSus2.Output -split "`n" | Where-Object { $_ -match 'ACL_SNAPSHOT_SHA256\|' } | Select-Object -First 1) -match 'ACL_SNAPSHOT_SHA256\|([0-9a-f]{64})'
+  $snapSha_2 = $Matches[1]
   Write-And-RunSql "create function public._audit_unexpected_fn() returns void language sql security definer set search_path = '' as 'select 1'; revoke all on function public._audit_unexpected_fn() from public, authenticated, anon;" 'iso_add_unexpected.sql' | Out-Null
-  $rReopenUnexp = Copy-And-RunFile $reopenPath 'iso_reopen_unexp.sql' @("snapshot_b64=$snapB64_2", 'rollback_mode=aborted')
+  $rReopenUnexp = Copy-And-RunFile $reopenPath 'iso_reopen_unexp.sql' @("snapshot_b64=$snapB64_2", "snapshot_sha256=$snapSha_2", 'rollback_mode=aborted')
   $chkPrivUnexp = Invoke-SqlAdmin $Database "select has_function_privilege('authenticated', 'public._audit_unexpected_fn()'::regprocedure, 'EXECUTE');"
   Log "REOPEN_UNEXPECTED_CODE=$($rReopenUnexp.Code) AUTH_HAS_EXEC_ON_NEW_FN=$($chkPrivUnexp.Output.Trim())"
   ($rReopenUnexp.Output -split "`n" | Where-Object { $_ -match 'ERROR:|REABERTURA|ACL_' }) | ForEach-Object { Log $_ }
@@ -1219,7 +1283,7 @@ order by 1;
     throw "Secao F2 falhou: reabertura deveria abortar diante de funcao nova fora do snapshot sem conceder EXECUTE!"
   }
   Write-And-RunSql "drop function public._audit_unexpected_fn();" 'iso_drop_unexpected.sql' | Out-Null
-  $rReopenClean2 = Copy-And-RunFile $reopenPath 'iso_reopen_clean2.sql' @("snapshot_b64=$snapB64_2", 'rollback_mode=aborted')
+  $rReopenClean2 = Copy-And-RunFile $reopenPath 'iso_reopen_clean2.sql' @("snapshot_b64=$snapB64_2", "snapshot_sha256=$snapSha_2", 'rollback_mode=aborted')
   if ($rReopenClean2.Code -ne 0) { throw "Reabertura limpa pos-F2 falhou!" }
 
   # F3: Rollback confirmado (base limpa -> instala -> suspend -> rollback COMMIT -> reopen committed)
@@ -1228,18 +1292,110 @@ order by 1;
   Copy-And-RunFile $sql026Path 'iso_026_c.sql' | Out-Null
   Copy-And-RunFile $migrPath 'iso_migr_c.sql' | Out-Null
   $rSusC = Copy-And-RunFile $suspendPath 'iso_sus_c.sql' @('exposed_schemas=public')
-  $snapLineC = ($rSusC.Output -split "`n" | Where-Object { $_ -match 'ACL_SNAPSHOT_B64\|' } | Select-Object -First 1)
-  $null = $snapLineC -match 'ACL_SNAPSHOT_B64\|([A-Za-z0-9+/=]+)'
+  $null = ($rSusC.Output -split "`n" | Where-Object { $_ -match 'ACL_SNAPSHOT_B64\|' } | Select-Object -First 1) -match 'ACL_SNAPSHOT_B64\|([A-Za-z0-9+/=]+)'
   $snapB64_C = $Matches[1]
+  $null = ($rSusC.Output -split "`n" | Where-Object { $_ -match 'ACL_SNAPSHOT_SHA256\|' } | Select-Object -First 1) -match 'ACL_SNAPSHOT_SHA256\|([0-9a-f]{64})'
+  $snapSha_C = $Matches[1]
   $rRb = Copy-And-RunFile $rollbackPath 'iso_rb_commit.sql'
   Log "ROLLBACK_COMMIT_CODE=$($rRb.Code)"
   if ($rRb.Code -ne 0) { Log $rRb.Output; throw "Rollback confirmado falhou!" }
-  $rReopenCommitted = Copy-And-RunFile $reopenPath 'iso_reopen_committed.sql' @("snapshot_b64=$snapB64_C", 'rollback_mode=committed')
+  $rReopenCommitted = Copy-And-RunFile $reopenPath 'iso_reopen_committed.sql' @("snapshot_b64=$snapB64_C", "snapshot_sha256=$snapSha_C", 'rollback_mode=committed')
   Log "REOPEN_COMMITTED_CODE=$($rReopenCommitted.Code)"
   ($rReopenCommitted.Output -split "`n" | Where-Object { $_ -match 'NOTICE:|ERROR:|ACL_|REOPEN_' }) | ForEach-Object { Log $_ }
   if ($rReopenCommitted.Code -ne 0 -or $rReopenCommitted.Output -notmatch 'acl_mismatches=0') {
     throw "Secao F3 (reabertura apos rollback confirmado) falhou!"
   }
+
+  # F4: Parte F completa — R3a (P0001) e R3b (55P03) sobre a nova suspensao exaustiva
+  Log "`n--- F4. Parte F — Rollback R3a (P0001) e R3b (55P03) sobre suspensao exaustiva ---"
+  $writerFile = if ($is154) { Join-Path $RepoRoot 'docs/sql/concurrency/030_rollback_concurrency_writer.sql' } else { Join-Path $RepoRoot 'docs/sql/concurrency/031_rollback_concurrency_writer.sql' }
+  $writerApp = if ($is154) { 'escala_rb_030_writer' } else { 'escala_rb_031_writer' }
+  $runnerApp = if ($is154) { 'escala_rb_030_runner' } else { 'escala_rb_031_runner' }
+  foreach ($rScen in @(
+    @{ Name = 'R3a (espera -> P0001)'; Hold = 2; ExpCode = 3; ExpState = 'P0001' },
+    @{ Name = 'R3b (timeout -> 55P03)'; Hold = 7; ExpCode = 3; ExpState = '55P03' }
+  )) {
+    Reset-DisposableDb
+    Copy-And-RunFile $sql026Path 'iso_026_r.sql' | Out-Null
+    Copy-And-RunFile $migrPath 'iso_migr_r.sql' | Out-Null
+
+    $wContent = "select set_config('escala.hold_seconds', '$($rScen.Hold)', false);`n" + [System.IO.File]::ReadAllText($writerFile, [System.Text.Encoding]::UTF8)
+    $wLocal = Join-Path $tmpDir 'iso_rb_w.sql'
+    [System.IO.File]::WriteAllText($wLocal, $wContent, $utf8NoBom)
+    & docker cp $wLocal "${Container}:/tmp/iso_rb_w.sql" 2>&1 | Out-Null
+    & docker cp $rollbackPath "${Container}:/tmp/iso_rb_r.sql" 2>&1 | Out-Null
+    $oW = Join-Path $tmpDir 'rb_w.out'; $eW = Join-Path $tmpDir 'rb_w.err'
+    $oR = Join-Path $tmpDir 'rb_r.out'; $eR = Join-Path $tmpDir 'rb_r.err'
+    Remove-Item $oW, $eW, $oR, $eR -ErrorAction SilentlyContinue
+
+    # 1. Escritor ja admitido entra em voo e segura lock antes da suspensao fechar novas admissoes
+    $pW = Start-Process -FilePath 'docker' -ArgumentList @('exec', $Container, 'psql', '-U', 'postgres', '-d', $Database, '-v', 'ON_ERROR_STOP=1', '-v', "hold_seconds=$($rScen.Hold)", '-f', '/tmp/iso_rb_w.sql') -NoNewWindow -PassThru -RedirectStandardOutput $oW -RedirectStandardError $eW
+    $null = $pW.Handle
+    $wReady = $false
+    for ($i = 0; $i -lt 100; $i++) {
+      if ($pW.HasExited) { break }
+      if ((Test-Path $eW) -and ((Get-Content $eW -Raw) -match 'RB_WRITER_READY')) { $wReady = $true; break }
+      Start-Sleep -Milliseconds 100
+    }
+    if (-not $wReady) { $pW.WaitForExit(10000) | Out-Null; throw "$($rScen.Name): writer nao ficou pronto: $(Get-Content $eW -Raw)" }
+
+    # 2. Suspensao exaustiva fecha novas admissoes e captura snapshot enquanto o escritor em voo segura o lock
+    $rSusR = Copy-And-RunFile $suspendPath 'iso_sus_r.sql' @('exposed_schemas=public')
+    $null = ($rSusR.Output -split "`n" | Where-Object { $_ -match 'ACL_SNAPSHOT_B64\|' } | Select-Object -First 1) -match 'ACL_SNAPSHOT_B64\|([A-Za-z0-9+/=]+)'
+    $sB64R = $Matches[1]
+    $null = ($rSusR.Output -split "`n" | Where-Object { $_ -match 'ACL_SNAPSHOT_SHA256\|' } | Select-Object -First 1) -match 'ACL_SNAPSHOT_SHA256\|([0-9a-f]{64})'
+    $sShaR = $Matches[1]
+
+    $swRb = [System.Diagnostics.Stopwatch]::StartNew()
+    $pR = Start-Process -FilePath 'docker' -ArgumentList @('exec', '-e', "PGAPPNAME=$runnerApp", $Container, 'psql', '-U', 'postgres', '-d', $Database, '-v', 'ON_ERROR_STOP=1', '-f', '/tmp/iso_rb_r.sql') -NoNewWindow -PassThru -RedirectStandardOutput $oR -RedirectStandardError $eR
+    $null = $pR.Handle
+    $pR.WaitForExit(30000) | Out-Null
+    $swRb.Stop()
+    $pW.WaitForExit(30000) | Out-Null
+    $pW.Refresh(); $pR.Refresh()
+
+    $wErr = Get-Content $eW -Raw
+    $rErr = Get-Content $eR -Raw
+    $hasDeadlock = ($wErr -match '40P01' -or $rErr -match '40P01')
+    $hasExpState = (
+      ($rScen.ExpState -eq 'P0001' -and $rErr -match 'ROLLBACK 03[01] BLOQUEADO') -or
+      ($rScen.ExpState -eq '55P03' -and $rErr -match 'lock timeout')
+    )
+    Log ("RB_CONC | {0} | hold={1}s | writer_exit={2} | rb_exit={3} | rb_wait_ms={4} | exp_state_ok={5} | deadlock_40P01={6}" -f $rScen.Name, $rScen.Hold, $pW.ExitCode, $pR.ExitCode, $swRb.ElapsedMilliseconds, $hasExpState, $hasDeadlock)
+    Log "  WRITER_ERR: $($wErr.Trim())"
+    Log "  ROLLBACK_ERR: $($rErr.Trim())"
+    if ($pW.ExitCode -ne 0 -or $pR.ExitCode -eq 0 -or -not $hasExpState -or $hasDeadlock) {
+      throw "$($rScen.Name) falhou!"
+    }
+    $rReopenR = Copy-And-RunFile $reopenPath 'iso_reopen_r.sql' @("snapshot_b64=$sB64R", "snapshot_sha256=$sShaR", 'rollback_mode=aborted')
+    if ($rReopenR.Code -ne 0 -or $rReopenR.Output -notmatch 'acl_mismatches=0') {
+      throw "Reabertura pos-$($rScen.Name) falhou!"
+    }
+    Log "  REOPEN_POS_$($rScen.ExpState)=OK (acl_mismatches=0)"
+  }
+
+  # F5: Item 5.3 — Default privileges (pg_default_acl) em objetos criados apos reabertura
+  Log "`n--- F5. Default privileges (pg_default_acl) em objetos criados apos reabertura ---"
+  $rDefCheck = Write-And-RunSql @'
+select coalesce(n.nspname, '(global)') as sch, pg_get_userbyid(d.defaclrole) as role, d.defaclobjtype, d.defaclacl::text
+from pg_default_acl d
+left join pg_namespace n on n.oid = d.defaclnamespace
+where n.nspname in ('public', 'app_private')
+order by 1, 2, 3;
+
+begin;
+create table app_private._audit_defpriv_tbl (id int);
+create function app_private._audit_defpriv_fn() returns int language sql security definer set search_path = '' as 'select 1';
+select
+  has_table_privilege('authenticated', 'app_private._audit_defpriv_tbl', 'SELECT') as app_tbl_auth,
+  has_table_privilege('anon', 'app_private._audit_defpriv_tbl', 'SELECT') as app_tbl_anon,
+  has_table_privilege('public', 'app_private._audit_defpriv_tbl', 'SELECT') as app_tbl_public,
+  has_function_privilege('authenticated', 'app_private._audit_defpriv_fn()', 'EXECUTE') as app_fn_auth,
+  has_function_privilege('anon', 'app_private._audit_defpriv_fn()', 'EXECUTE') as app_fn_anon;
+rollback;
+'@ 'iso_defpriv.sql'
+  Log ($rDefCheck.Output)
+  if ($rDefCheck.Code -ne 0) { throw "Secao F5 falhou!" }
 
   Log "`nISOLATED_AUDIT_PR_${TargetPR}_OK"
 } finally {
