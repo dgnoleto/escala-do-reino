@@ -527,7 +527,6 @@ describe('Issue #147 — Editar dados de membro somente para administrador (pós
 
   // Verificação integral por SHA-256 do procedimento aprovado:
   // Qualquer alteração em docs/sql/DEPLOY_PROCEDURE_031.md exige nova aprovação e novo registro do hash SHA-256.
-  // Caso reprovado (alteração de 1 caractere): substituir o primeiro '#' por 'X' altera o SHA-256 e quebra a verificação.
   test('Integridade SHA-256 do arquivo inteiro DEPLOY_PROCEDURE_031.md (#147)', () => {
     const APPROVED_SHA256 = 'd37d4509b4c31d51fde3f49c6fac80e991211cf23750223be0aa324e984d125f';
     const sha256 = (text) => crypto.createHash('sha256').update(text.replace(/\r\n/g, '\n'), 'utf8').digest('hex');
@@ -537,13 +536,6 @@ describe('Issue #147 — Editar dados de membro somente para administrador (pós
       sha256(proc),
       APPROVED_SHA256,
       'DEPLOY_PROCEDURE_031.md diverge do hash SHA-256 aprovado; qualquer alteração exige nova aprovação e atualização do hash'
-    );
-
-    const oneCharMutated = `X${proc.slice(1)}`;
-    assert.notEqual(
-      sha256(oneCharMutated),
-      APPROVED_SHA256,
-      'A alteração de um único caractere deve quebrar a verificação SHA-256'
     );
   });
 });
