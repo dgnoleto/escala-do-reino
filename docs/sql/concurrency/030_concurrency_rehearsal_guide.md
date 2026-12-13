@@ -152,29 +152,29 @@ Registrar **Status HTTP** e **código/SQLSTATE do corpo da resposta** em colunas
 
 ---
 
-## 5. Auditoria isolada automatizada do PR #154 (`run_isolated_pr_audit.ps1`) — OPÇÃO A EXAUSTIVA (13/12/2026)
+## 5. Auditoria isolada automatizada do PR #154 (`run_isolated_pr_audit.ps1`) — OPÇÃO A (13/12/2026)
 
 Script versionado neste repositório: `docs/sql/concurrency/run_isolated_pr_audit.ps1` (SHA-256: `7CF0D34118BD0C6A3A53AD71614C228D4937BAA4EED1BB95DB6878B27ECBF0A9`).
 
-### 5.1 Comando de execução e modelo de suspensão/reabertura (Opção A exaustiva)
+### 5.1 Comando de execução e modelo de suspensão/reabertura (Opção A: superfície exposta pela API e `app_private`)
 
 ```powershell
 powershell -NoProfile -ExecutionPolicy Bypass -File "docs/sql/concurrency/run_isolated_pr_audit.ps1" -TargetPR 154 -OutLogPath "docs/sql/concurrency/2026-12-13-auditoria-log-bruto-030.txt"
 ```
 
-- **Suspensão exaustiva (`030_rollback_admission_suspend.sql`):** revoga `EXECUTE` de `authenticated`, `anon` e `PUBLIC` em **100% das funções `SECURITY DEFINER`** dos schemas expostos pela API (`db_schema = public`) e de `app_private` (`75` funções no universo `026+030`), sem filtro textual de escritoras, além de revogar todos os privilégios de tabelas, views, sequências e colunas (`24` relações).
+- **Escopo da garantia (`030_rollback_admission_suspend.sql`):** suspensão exaustiva sobre a superfície exposta pela API (`PGRST_DB_SCHEMAS = public`) e sobre `app_private`; objetos de schemas de plataforma (`extensions`, `supabase_functions`, `auth`, `storage`) são listados com justificativa e fora do alcance declarado. Revoga `EXECUTE` de `authenticated`, `anon` e `PUBLIC` em **100% das funções `SECURITY DEFINER`** dos schemas expostos pela API (`PGRST_DB_SCHEMAS = public`) e de `app_private` (`75` funções no universo `026+030`), sem filtro textual de escritoras, além de revogar todos os privilégios de tabelas, views, sequências e colunas (`24` relações).
 - **Indisponibilidade de leituras durante a janela:** chamadas autenticadas/anon de leitura também retornam `42501` na janela (decisão aceita pelo responsável em 13/12/2026).
 - **Caminhos fora da suspensão:** `service_role`, dono das funções (`postgres`/`supabase_admin`) e integrações externas (jobs, Edge Functions, conexões de dono) não são cobertos pelo `REVOKE` e exigem pausa e drenagem operacional antes da janela.
 - **Armazenamento e guarda operacional do snapshot de ACL (sem objeto no banco):**
   1. **Emissão e guarda:** durante a suspensão (`030_rollback_admission_suspend.sql`), após confirmar `PUBLIC_PRECHECK_OK`, o script emite `ACL_SNAPSHOT_B64|<base64>` e `ACL_SNAPSHOT_SHA256|<sha256>`. O operador responsável pela janela deve salvar ambos os valores em artefato local fora do banco (ex.: arquivo temporário protegido na estação de operação ou log da sessão de manutenção) antes de iniciar o rollback.
   2. **Validação fail-closed na reabertura (`030_rollback_admission_reopen.sql`):** antes de qualquer `GRANT` ou `REVOKE`, o script exige `snapshot_b64` não vazio (`P00A1` se ausente), confere o SHA-256 (`P00A2` se divergente ou ausente) e valida a decodificação JSON (`P00A3` se inválida). Testado nos 3 casos negativos (`SNAPSHOT_AUSENTE`, `SNAPSHOT_TRUNCADO`, `SNAPSHOT_ALTERADO`) com `acl_unchanged=True`.
   3. **Regra em caso de perda do snapshot:** **falha fechada (não reabrir)**. Se o snapshot ou seu SHA-256 forem perdidos, é proibido recalcular permissões pelo corpo das funções ou conceder acesso manualmente sem conferência; o operador deve manter a janela fechada e escalar ao DBA/responsável pelo produto para reconstrução auditada a partir do backup/catálogo. Alternativa considerada e descartada: tabela permanente em `app_private`, evitando qualquer novo objeto de banco.
-- **Schemas expostos e `pg_default_acl`:** `PGRST_DB_SCHEMAS=public` no laboratório; schemas internos gerenciados do Supabase (`auth`, `extensions`, `storage`, `supabase_functions`) não são expostos em `PGRST_DB_SCHEMAS` nem alterados pela suspensão. Em `app_private`, `pg_default_acl` não possui entradas concedendo privilégios a `authenticated`/`anon`/`PUBLIC` (tabelas criadas após reabertura nascem inacessíveis; funções exigem `REVOKE ALL FROM PUBLIC` explícito conforme padrão do repositório).
+- **Schemas fora do alcance e `pg_default_acl`:** no laboratório, `PGRST_DB_SCHEMAS = public` (confirmado no contêiner PostgREST `supabase_rest_escala-convites-http-lab` e sem `pgrst.db_schemas` em `pg_settings`/`pg_db_role_setting`). Os objetos de plataforma acessíveis a `authenticated`/`anon`/`PUBLIC` fora de `public` e `app_private` não são alcançáveis pela API e ficam fora do escopo da suspensão: `extensions.pg_stat_statements` e `extensions.pg_stat_statements_info` (views da extensão `pg_stat_statements` `1.11`, dono `supabase_admin`, `SELECT` para `PUBLIC`, somente leitura) e `supabase_functions.http_request()` (função `RETURNS trigger`, dono `supabase_functions_admin`, `EXECUTE` para `anon`/`authenticated`/`service_role`/`postgres`, gatilho de webhooks da plataforma e não invocável como RPC). `auth` e `storage` têm `rel_accessible=0` e `secdef=0`. Em `app_private`, `pg_default_acl` não possui entradas concedendo privilégios a `authenticated`/`anon`/`PUBLIC` (tabelas criadas após reabertura nascem inacessíveis; funções exigem `REVOKE ALL FROM PUBLIC` explícito conforme padrão do repositório).
 - **Reabertura exata e Parte F (`030_rollback_admission_reopen.sql`):**
   - **Rollback abortado:** `REOPEN_030_OK mode=aborted fns_restored=75 rels_restored=24 fns_dropped_by_rollback=0 acl_mismatches=0`.
   - **Guarda de função nova:** `REOPEN_UNEXPECTED_CODE=3 AUTH_HAS_EXEC_ON_NEW_FN=f`.
   - **Rollback confirmado (`COMMIT`):** `REOPEN_030_OK mode=committed fns_restored=72 rels_restored=23 fns_dropped_by_rollback=3 acl_mismatches=0`.
-  - **Parte F R3a/R3b sobre suspensão exaustiva:** `R3a` (`hold=2s`, `rb_wait_ms=2275`, `P0001`, sem `40P01`, `REOPEN_POS_P0001=OK`); `R3b` (`hold=7s`, `rb_wait_ms=5144`, `55P03`, sem `40P01`, `REOPEN_POS_55P03=OK`). Variantes de convite não se aplicam ao `#154` (pertencem à SQL `031`).
+  - **Parte F R3a/R3b sobre a suspensão acima:** `R3a` (`hold=2s`, `rb_wait_ms=2275`, `P0001`, sem `40P01`, `REOPEN_POS_P0001=OK`); `R3b` (`hold=7s`, `rb_wait_ms=5144`, `55P03`, sem `40P01`, `REOPEN_POS_55P03=OK`). Variantes de convite não se aplicam ao `#154` (pertencem à SQL `031`).
 
 ### 5.2 Conjunto monitorado, controle positivo e janela (`026 + 030`, sem `031`)
 
