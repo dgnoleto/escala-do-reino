@@ -10,8 +10,6 @@
 --      para líder de equipe fora da lista e membro comum, P0020 para alvo fora
 --      da lista e replay pós-remoção da lista retornando 42501).
 --   - Conflito concorrente de versão em duas sessões independentes fica nos
---     scripts dedicados docs/sql/concurrency/030_concurrency_session_a.sql e
---     030_concurrency_session_b.sql.
 -- ============================================================================
 
 begin;
