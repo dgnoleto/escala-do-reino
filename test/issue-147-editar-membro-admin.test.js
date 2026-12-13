@@ -420,15 +420,15 @@ describe('Issue #147 — Editar dados de membro somente para administrador (pós
       '  - A `030` e a `031` **nunca** entram na mesma janela. Se uma das duas falhar, a outra não entra.',
       '  - A Janela A da `030` acontece primeiro; a Janela A da `031` só começa depois que a da `030` estiver aprovada.',
       '  - As duas Janelas A ocorrem na mesma semana e antes da Janela B.',
-      '  - Cada Janela A tem seu próprio backup ou PITR marcado antes de qualquer escrita, de modo que a restauração de uma não afete a outra.',
+      '  - Cada Janela A tem seu próprio backup ou PITR marcado antes de qualquer escrita, garantindo pontos de recuperação independentes.',
       '  - A Janela B só começa com as duas Janelas A aprovadas.',
-      '  - Restauração de backup/PITR só ocorre depois de alteração efetiva (`COMMIT` confirmado ou inconclusivo), conforme a Seção 4.',
+      '  - O caminho de volta por backup/PITR segue estritamente a Seção 4 (somente após `COMMIT` confirmado ou inconclusivo nas Janelas A).',
     ].join('\n');
     assert.ok(sec1.includes(expectedSec1), 'Seção 1 deve corresponder exatamente ao texto aprovado');
 
-    // a) Texto exato da Seção 3, Etapa 1 da Janela A (reprova se 026 voltar a ser aplicada ou to_regprocedure mudar)
-    const expectedStep1 = [
-      '  1. **Conferência da 026 e aplicação exclusiva da 031** *(evidência: `026 confirmado aplicado no piloto em 2026-12-13 por consulta de leitura`)*:',
+    // a) Texto exato da Seção 3, Etapa 2 da Janela A (reprova se 026 voltar a ser aplicada ou to_regprocedure mudar)
+    const expectedStep2 = [
+      '  2. **Conferência da 026 e aplicação exclusiva da 031** *(evidência: `026 confirmado aplicado no piloto em 2026-12-13 por consulta de leitura`)*:',
       '     - a) Conferir no alvo que a `026` está presente com resolução positiva das duas assinaturas usando `to_regprocedure`:',
       '       ```sql',
       '       select',
@@ -439,44 +439,51 @@ describe('Issue #147 — Editar dados de membro somente para administrador (pós
       '     - b) Conferir `show search_path` na mesma conexão que executará a migração, após qualquer troca de papel (`SET ROLE`), conforme a pré-condição 4 da Seção 2.',
       '     - c) Aplicar somente `docs/sql/031_update_church_member_admin.sql` (não executar a `026` nem a `030`; uma execução bem-sucedida da `031` **não** libera a `030` na mesma janela).',
     ].join('\n');
-    assert.ok(sec3.includes(expectedStep1), 'Etapa 1 da Janela A deve corresponder exatamente ao texto aprovado');
+    assert.ok(sec3.includes(expectedStep2), 'Etapa 2 da Janela A deve corresponder exatamente ao texto aprovado');
 
-    // b) Texto exato da Seção 4 (reprova se perder a regra de COMMIT ou a restauração condicionada)
+    // b) Texto exato da Seção 4 (reprova se perder a regra de COMMIT, escolha do ponto de recuperação ou não restauração na Janela B)
     const expectedSec4 = [
       '## 4. Caminho de volta',
       '',
       '- **(a) Parada por pré-condição antes de qualquer alteração no banco** (por exemplo, `026` ausente ou divergente, ou `search_path` incompatível): encerra a tentativa e **não** restaura backup ou PITR.',
-      '- **(b) Falha depois de alteração efetiva no banco** (a restauração de backup/PITR só vale se a migração tiver feito `COMMIT`, ou se o resultado do `COMMIT` for inconclusivo):',
+      '- **(b) Falha ou problema descoberto no banco após as Janelas A** (a restauração de backup/PITR só vale se a migração tiver feito `COMMIT`, ou se o resultado do `COMMIT` for inconclusivo):',
       '  - Se a migração falhar antes do `COMMIT`, a transação é desfeita e o banco não muda: encerrar a tentativa sem restaurar backup ou PITR.',
       '  - Quando o resultado do `COMMIT` for inconclusivo, fazer a conferência de estado antes de decidir.',
-      '  - Confirmado o `COMMIT` (ou falha no `verify`, no deploy do front-end ou na verificação funcional após `COMMIT`), **não** tentar reverter por SQL: restaurar o backup ou PITR anterior ao deploy, reverter o front-end para a versão anterior e encerrar a manutenção somente depois de o operador confirmar que o aplicativo antigo funciona normalmente com o banco restaurado.',
+      '  - Ponto de recuperação a escolher caso seja necessário restaurar:',
+      '    - Para retirar apenas a `031` (mantendo a `030`): restaurar o ponto de backup/PITR marcado imediatamente antes da Janela A da `031`.',
+      '    - Para retirar a `030` (ou ambas `030` e `031`): restaurar o ponto de backup/PITR marcado imediatamente antes da Janela A da `030`.',
+      '  - Após qualquer restauração de banco, as aprovações das Janelas A afetadas devem ser refeitas antes de prosseguir.',
+      '  - **Não** tentar reverter por SQL; reverter o front-end caso já esteja publicado e encerrar a manutenção somente depois de o operador confirmar que o aplicativo compatível funciona normalmente com o banco restaurado.',
+      '- **(c) Falha ou reprovação na Janela B (deploy do front-end):** reimplantar o front-end anterior, com manutenção ativa durante a reimplantação. **Não** restaurar backup, porque a Janela B não altera o banco.',
     ].join('\n');
     assert.ok(sec4.includes(expectedSec4), 'Seção 4 deve corresponder exatamente ao texto aprovado');
 
-    // c) Ordem das etapas da Seção 3 por índice: Janela A -> 026 -> 031 -> verify -> Janela B -> deploy front -> verificação funcional
+    // c) Ordem das etapas da Seção 3 por índice: Janela A -> manutenção #156 -> 026 -> 031 -> verify -> desativar manutenção -> Janela B -> deploy front -> verificação funcional
     const posJanelaA = sec3.indexOf('### Janela A — Equalização do banco (sem deploy de front)');
+    const posMaintA = sec3.indexOf('Ativar o modo de manutenção no front-end (`#156`) antes de qualquer alteração no banco.');
     const pos026Check = sec3.indexOf('to_regprocedure(\'public.update_event_item(uuid,uuid,uuid,uuid,text,integer,integer,uuid,uuid,timestamptz)\')');
     const posApply031 = sec3.indexOf('Aplicar somente `docs/sql/031_update_church_member_admin.sql`');
     const posVerify = sec3.indexOf('Rodar `docs/sql/031_verify_update_church_member_admin.sql`');
+    const posMaintEndA = sec3.indexOf('Desativar o modo de manutenção no front-end ao fim da Janela A');
     const posJanelaB = sec3.indexOf('### Janela B — Deploy do front-end (banco já na versão nova)');
     const posFront = sec3.indexOf('Fazer o deploy do front-end novo correspondente.');
     const posFunc = sec3.indexOf('Executar a verificação funcional com papel real de `authenticated`');
     assert.ok(
-      posJanelaA > -1 && pos026Check > posJanelaA && posApply031 > pos026Check && posVerify > posApply031 && posJanelaB > posVerify && posFront > posJanelaB && posFunc > posFront,
-      'Seção 3 deve preservar a ordem: Janela A -> conferência 026 -> aplicação 031 -> verify 031 -> Janela B -> deploy front -> verificação funcional'
+      posJanelaA > -1 && posMaintA > posJanelaA && pos026Check > posMaintA && posApply031 > pos026Check && posVerify > posApply031 && posMaintEndA > posVerify && posJanelaB > posMaintEndA && posFront > posJanelaB && posFunc > posFront,
+      'Seção 3 deve preservar a ordem completa da Janela A e da Janela B'
     );
 
-    // d) Seção 3 não contém a migração do outro PR (reprova se 030 aparecer como script na Seção 3)
+    // d) Seção 3 não contém a migração do outro PR como ação (reprova se 030 aparecer como script na Seção 3)
     assert.equal(sec3.includes('docs/sql/030_church_liturgy_leaders.sql'), false, 'Seção 3 do 031 não pode conter o script da 030');
 
-    // Estado autorizado entre as janelas da Seção 3 (reprova se mencionar P0020/líderes ou omitir compatibilidade estática da 031)
-    const expectedInterWindowState = '- **Estado autorizado entre as janelas:** banco na versão nova e front antigo no ar, com compatibilidade verificada por leitura estática do front (`list_church_members_admin` mantém assinatura e retorno, e as chamadas em `MembersPage.jsx` e `TeamsPage.jsx` seguem válidas), ficando a verificação funcional com o front antigo marcada como pendente.';
+    // Estado autorizado entre as janelas da Seção 3 (reprova se mencionar P0020/líderes ou omitir compatibilidade estática da 031 e referência à 030)
+    const expectedInterWindowState = '- **Estado autorizado entre as janelas:** banco na versão nova e front antigo no ar, com compatibilidade verificada por leitura estática do front (`list_church_members_admin` mantém assinatura e retorno, e as chamadas em `MembersPage.jsx` e `TeamsPage.jsx` seguem válidas), ficando a verificação funcional com o front antigo marcada como pendente. A `030` permanece instalada durante a Janela A da `031`, mantendo-se vigente a restrição de eventos definida em `docs/sql/DEPLOY_PROCEDURE_030.md`.';
     assert.ok(sec3.includes(expectedInterWindowState), 'Estado autorizado entre as janelas da 031 deve corresponder ao texto aprovado');
     assert.equal(proc.includes('P0020'), false, 'DEPLOY_PROCEDURE_031.md não deve mencionar P0020');
 
-    // e) Etapa 1 contém show search_path antes da aplicação, por índice (reprova se search_path vier depois da aplicação)
+    // e) Etapa 2 contém show search_path antes da aplicação, por índice (reprova se search_path vier depois da aplicação)
     const posSearchPath = sec3.indexOf('show search_path');
-    assert.ok(posSearchPath > -1 && posSearchPath < posApply031, 'show search_path deve preceder a aplicação da 031 na Etapa 1');
+    assert.ok(posSearchPath > -1 && posSearchPath < posApply031, 'show search_path deve preceder a aplicação da 031');
   });
 
   // Reprova se a Janela B aparecer antes da Janela A no documento DEPLOY_PROCEDURE_031.md
@@ -514,6 +521,79 @@ describe('Issue #147 — Editar dados de membro somente para administrador (pós
       hasValidWindowOrder('A Janela B só começa com as duas Janelas A aprovadas. ... A Janela A da `030` ... a Janela A da `031`'),
       false,
       'Deve reprovar se Janela B aparecer antes de qualquer das duas Janelas A'
+    );
+  });
+
+  // Guardas globais no documento inteiro de DEPLOY_PROCEDURE_031.md (achado 4)
+  // Caso reprovado (a): "## 5. Risco residual\n- Aplicar `docs/sql/026_event_program_editing.sql`."
+  test('Guarda global (a): reprova instrução de aplicar 026 em qualquer parte de DEPLOY_PROCEDURE_031.md (#147)', () => {
+    const hasForbiddenApply026 = (docText) => docText.split(/\r?\n/).some((line) => {
+      const cleaned = line.replace(/(?:não|nao)\s+(?:executar|reaplicar|aplicar)[^)\r\n]*\)?/gi, '');
+      return /\baplicar\b/i.test(cleaned) && /(?:^|[\s`\/]|o\s+|a\s+)026(?!\d)/i.test(cleaned);
+    });
+    const proc = fs.readFileSync(path.resolve('docs/sql/DEPLOY_PROCEDURE_031.md'), 'utf8');
+    assert.equal(hasForbiddenApply026(proc), false, 'DEPLOY_PROCEDURE_031.md não pode conter instrução de aplicar 026');
+    assert.equal(
+      hasForbiddenApply026('## 5. Risco residual\n- Aplicar `docs/sql/026_event_program_editing.sql`.'),
+      true,
+      'Deve reprovar inserção de "Aplicar 026" fora dos blocos protegidos'
+    );
+  });
+
+  // Caso reprovado (b): "### Janela B — Deploy do front-end\nSe falhar, restaurar backup."
+  test('Guarda global (b): reprova "restaurar" ou "restauração" fora da Seção 4 em DEPLOY_PROCEDURE_031.md (#147)', () => {
+    const hasRestoreOutsideSec4 = (docText) => {
+      const normalized = docText.replace(/\r\n/g, '\n');
+      const withoutSec4 = normalized.replace(/## 4\. Caminho de volta[\s\S]*?(?=## 5\. Risco residual|$)/, '');
+      const withoutResidual = withoutSec4.replace(
+        '- Perdas possíveis: escritas realizadas entre a marca de tempo do backup/PITR e a restauração.',
+        ''
+      );
+      return /\brestaurar\b|\brestaura[cç][aã]o\b/i.test(withoutResidual);
+    };
+    const proc = fs.readFileSync(path.resolve('docs/sql/DEPLOY_PROCEDURE_031.md'), 'utf8');
+    assert.equal(hasRestoreOutsideSec4(proc), false, 'Não pode haver "restaurar" ou "restauração" fora da Seção 4');
+    assert.equal(
+      hasRestoreOutsideSec4('### Janela B — Deploy do front-end\nSe falhar, restaurar backup.'),
+      true,
+      'Deve reprovar "restaurar" fora da Seção 4'
+    );
+  });
+
+  // Caso reprovado (c): pré-condições de Janela A ou Janela B sem "#156"
+  test('Guarda global (c): exige "#156" em todas as pré-condições de janela de DEPLOY_PROCEDURE_031.md (#147)', () => {
+    const allPreconditionsHave156 = (docText) => {
+      const normalized = docText.replace(/\r\n/g, '\n');
+      const sec2 = normalized.slice(normalized.indexOf('## 2. Pré-condições\n'), normalized.indexOf('## 3. Sequência\n'));
+      const preA = normalized.slice(normalized.indexOf('- **Pré-condições da Janela A:**'), normalized.indexOf('- **Sequência da Janela A:**'));
+      const preB = normalized.slice(normalized.indexOf('- **Pré-condições da Janela B:**'), normalized.indexOf('- **Sequência da Janela B:**'));
+      return [sec2, preA, preB].every((block) => block.length > 0 && block.includes('#156'));
+    };
+    const proc = fs.readFileSync(path.resolve('docs/sql/DEPLOY_PROCEDURE_031.md'), 'utf8');
+    assert.equal(allPreconditionsHave156(proc), true, 'Todas as pré-condições de janela devem exigir #156');
+    assert.equal(
+      allPreconditionsHave156(proc.replace('Modo de manutenção do front-end (issue `#156`) implementado e testado.', 'Manutenção manual.')),
+      false,
+      'Deve reprovar ausência de #156 em pré-condição de janela'
+    );
+  });
+
+  // Caso reprovado (d): "### Janela B — Deploy do front-end\n- Se reprovada, restaurar backup.\n## 4. Caminho de volta"
+  test('Guarda global (d): reprova "restaurar backup" associado à Janela B em DEPLOY_PROCEDURE_031.md (#147)', () => {
+    const hasRestoreBackupInJanelaB = (docText) => {
+      const normalized = docText.replace(/\r\n/g, '\n');
+      const idxB = normalized.indexOf('### Janela B');
+      const idxSec4 = normalized.indexOf('## 4. Caminho de volta');
+      if (idxB === -1 || idxSec4 === -1 || idxSec4 <= idxB) return false;
+      const janelaB = normalized.slice(idxB, idxSec4);
+      return /restaurar\s+(?:o\s+)?backup/i.test(janelaB);
+    };
+    const proc = fs.readFileSync(path.resolve('docs/sql/DEPLOY_PROCEDURE_031.md'), 'utf8');
+    assert.equal(hasRestoreBackupInJanelaB(proc), false, 'Janela B não pode mencionar restaurar backup');
+    assert.equal(
+      hasRestoreBackupInJanelaB('### Janela B — Deploy do front-end\n- Se reprovada, restaurar backup.\n## 4. Caminho de volta'),
+      true,
+      'Deve reprovar "restaurar backup" associado à Janela B'
     );
   });
 });
