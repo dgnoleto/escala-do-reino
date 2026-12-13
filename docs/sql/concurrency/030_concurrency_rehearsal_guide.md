@@ -154,7 +154,7 @@ Registrar **Status HTTP** e **código/SQLSTATE do corpo da resposta** em colunas
 
 ## 5. Auditoria isolada automatizada do PR #154 (`run_isolated_pr_audit.ps1`) — CONCLUÍDA NO LAB (13/12/2026)
 
-Script versionado neste repositório: `docs/sql/concurrency/run_isolated_pr_audit.ps1` (SHA-256: `C1FDE8A12816CB27609F36704D2FC4ACA84C509736D9EC2CA259A348B942232B`).
+Script versionado neste repositório: `docs/sql/concurrency/run_isolated_pr_audit.ps1` (SHA-256: `EDB200F1259AE84E2C802BE26DEB2E6B168CE706DF86AFA5A8F297B74DACB8FD`).
 
 ### 5.1 Comando de execução
 
@@ -166,21 +166,25 @@ Configuração isolada aplicada sobre `escala_rehearsal_086c` em base descartáv
 - `docs/sql/026_event_program_editing.sql`
 - `docs/sql/030_church_liturgy_leaders.sql`
 - **Sem** `031_update_church_member_admin.sql` (`has_031_update_member = f`).
+- Coleta de estatísticas confirmada antes das provas: `track_counts = on`.
 
-### 5.2 Controle positivo do instrumento de escrita e espera ativa de flush
+### 5.2 Conjunto monitorado derivado do catálogo e controle positivo por tabela
 
-Antes e depois da janela de suspensão, o script executa escritas controladas como dono da base descartável (`UPDATE app_private.members` em campo de texto + `INSERT app_private.audit_entries`), substituindo qualquer `sleep` fixo por consulta ativa (polling) em `pg_stat_user_tables` até o delta esperado aparecer, com timeout explícito de `5000ms` (falha e invalida a prova se expirar):
+O conjunto monitorado é gerado dinamicamente por consulta ao catálogo (sem enumeração manual): todas as tabelas de `app_private` alvo de escrita pelo inventário `SECURITY DEFINER` (`24` tabelas), mais `auth.users` (`1` tabela), mais tabelas de `public` (`0` tabelas) = **`25` tabelas monitoradas**. Para `auth.users`, o MD5 determinístico cobre todas as linhas ordenadas por `id` com `(id, email, updated_at, md5(encrypted_password), raw_app_meta_data, raw_user_meta_data)` sem expor hash de senha em claro.
 
-- **Antes da janela (`ANTES_DA_JANELA`):** `POS_CTRL_OK`, `flush_wait_ms=276ms` (`polls=1`, `timeout=5000ms`); `app_private.members`: `n_tup_upd 1->2 (+1)`, MD5 `446f862f... -> ac5d7ac9...` (`changed=True`); `app_private.audit_entries`: `n_tup_ins 18->19 (+1)`, MD5 `952ba907... -> 94aff5b4...` (`changed=True`).
-- **Depois da janela (`DEPOIS_DA_JANELA`):** `POS_CTRL_OK`, `flush_wait_ms=243ms` (`polls=1`, `timeout=5000ms`); `app_private.members`: `n_tup_upd 2->3 (+1)`, MD5 `ac5d7ac9... -> 02a9545e...` (`changed=True`); `app_private.audit_entries`: `n_tup_ins 19->20 (+1)`, MD5 `94aff5b4... -> 4acab301...` (`changed=True`).
+Em cada tabela monitorada (incluindo `auth.users` na linha de teste dedicada `pos.ctrl.test@exemplo.com`, nunca em conta real), o controle positivo executa escrita controlada como dono (`postgres`) antes e depois da janela, aguardando por polling ativo em `pg_stat_user_tables` (timeout `5000ms`):
 
-### 5.3 Transitividade por análise textual explícita (não prova de catálogo)
+- **Antes da janela (`ANTES_DA_JANELA`):** **`25/25` `VALIDADA`**, `flush_wait_ms=271ms` (`polls=1`, `timeout=5000ms`).
+- **Depois da janela (`DEPOIS_DA_JANELA`):** **`25/25` `VALIDADA`**, `flush_wait_ms=263ms` (`polls=1`, `timeout=5000ms`).
+- **Integridade de `auth.users` durante a janela:** `rows=4->4`, `n_tup_ins=4->4 (d=0)`, `n_tup_upd=1->1 (d=0)`, `n_tup_del=0->0 (d=0)`, `md5_before=8ead14e83969360954d71ef6ef902f81`, `md5_after=8ead14e83969360954d71ef6ef902f81`, `intact=True`.
 
-- **Método rotulado explicitamente como análise textual** (não prova de catálogo): extração sobre `prosrc` (sem comentários nem literais de string) pela expressão regular `([a-z_][a-z0-9_]*\.)?([a-z_][a-z0-9_]*)\s*\(`, resolvida recursivamente contra o catálogo inteiro (`pg_proc` em `public`, `app_private`, `auth` e `pg_catalog`), com verificação de ausência de DML, de `EXECUTE` dinâmico (`format()` + `EXECUTE`) e de identificadores não resolvidos.
+### 5.3 Transitividade por análise textual com resolução por assinatura
+
+- **Método rotulado explicitamente como análise textual** (não prova de catálogo): extração sobre `prosrc` (sem comentários nem literais de string) pela expressão regular `([a-z_][a-z0-9_]*\.)?([a-z_][a-z0-9_]*)\s*\(`, resolvida por assinatura completa (`regprocedure` / `pg_get_function_identity_arguments` / `oidvectortypes`) contra `pg_proc` em `public`, `app_private`, `auth` e `pg_catalog`, listando todas as sobrecargas candidatas e o motivo da escolha, com verificação de ausência de DML, de `EXECUTE` dinâmico (`format()` + `EXECUTE`) e de identificadores não resolvidos.
 - **`pg_depend`** é registrado apenas como **informação complementar (não suficiente para PL/pgSQL)**.
-- **Resultado (`026 + 030`, sem `031`):** universo sem filtro de **75** funções `SECURITY DEFINER` (`45` escritoras revogadas no inventário, `26` chamáveis não escritoras, `4` não chamáveis); **26/26** aprovadas na análise textual (lista candidata completa e folhas `pg_catalog`, `auth.uid()` e helpers `app_private.*` publicadas no log); **26/26** executadas como `authenticated` sob suspensão com `d_ins=0, d_upd=0, d_del=0, md5_diff=0` nas 24 tabelas de `app_private`; **9/9** escritas diretas sob `USAGE` temporário recusadas com `42501` (`permission denied for table ...`) e `USAGE` revogado (`f`) antes do descarte.
+- **Resultado (`026 + 030`, sem `031`):** universo sem filtro de **75** funções `SECURITY DEFINER` (`45` escritoras revogadas no inventário, `26` chamáveis não escritoras, `4` não chamáveis); **`26/26` aprovadas** na transitividade por assinatura e reexecutadas como `authenticated` sob suspensão com `sqlstate=00000`, `rows >= 1` e `d_ins=0, d_upd=0, d_del=0, md5_diff=0` nas `25` tabelas monitoradas (tabela consolidada por linha na seção D3 do log); **9/9** escritas diretas sob `USAGE` temporário recusadas com `42501` (`permission denied for table ...`) e `USAGE` revogado (`f`) antes do descarte.
 
 ### 5.4 Evidência bruta própria do PR #154
 
 - Arquivo UTF-8 (sem BOM): `docs/sql/concurrency/2026-12-13-auditoria-log-bruto-030.txt`
-- SHA-256: `102D2B3BF56FF7336580F8D91CB823A3CD645859E35EA60B8C5B820D7486E240`
+- SHA-256: `5AE0DDF8C1CB89989D4470925061EC48C8FC5A02FC1F93536747C7F59FC65AF4`

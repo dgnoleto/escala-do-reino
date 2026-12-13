@@ -1,17 +1,22 @@
 ﻿<#
 .SYNOPSIS
-  Harness executável de auditoria isolada para PR #154 (026+030, sem 031) ou PR #155 (026+031, sem 030).
+  Harness executavel de auditoria isolada para PR #154 (026+030, sem 031) ou PR #155 (026+031, sem 030).
 .DESCRIPTION
-  Executa na base descartável do laboratório local (PostgreSQL 17):
-    - Seção A: Instalação isolada (026+030 ou 026+031) e verify canônico.
-    - Seção B: Prova de serialização própria do PR na configuração isolada.
-    - Seção C: Universo SECURITY DEFINER sem filtro + análise textual recursiva de transitividade
-               contra o catálogo inteiro (public, app_private, auth, pg_catalog) com lista candidata completa.
-    - Seção D: Controle positivo ANTES da janela (espera ativa em pg_stat_user_tables com timeout),
-               prova de escrita zero para TODAS as funções chamáveis não escritoras (pg_stat_user_tables + MD5),
-               e controle positivo DEPOIS da janela.
-    - Seção E: Prova de escrita direta com USAGE temporário isolado em app_private, consulta explícita
-               de tabelas em public e revogação do USAGE antes do descarte.
+  Executa na base descartavel do laboratorio local (PostgreSQL 17):
+    - Confirmacao de track_counts = on e metadados de reprodutibilidade (data, commit, SQLs, base, comando).
+    - Secao A: Instalacao isolada (026+030 ou 026+031) e verify canonico.
+    - Secao B: Prova de serializacao propria do PR na configuracao isolada.
+    - Secao C: Conjunto monitorado derivado do catalogo (tabelas de escrita do inventario em app_private
+               + auth.users + public), controle positivo em TODAS as tabelas monitoradas ANTES da janela
+               (polling ativo em pg_stat_user_tables, timeout 5000ms), suspensao, universo SECURITY DEFINER
+               sem filtro e transitividade por analise textual com resolucao por assinatura (regprocedure)
+               e registro completo de sobrecargas e lista candidata.
+    - Secao D: Chamada autenticada de TODAS as funcoes chamaveis nao escritoras durante a janela
+               (sqlstate=00000, rows>=1), prova de escrita zero por tabela monitorada (incluindo auth.users)
+               e tabela consolidada por linha com todos os campos exigidos.
+    - Secao E: Prova de escrita direta com USAGE temporario isolado em app_private, consulta explicita
+               de tabelas em public, revogacao do USAGE e controle positivo em TODAS as tabelas monitoradas
+               DEPOIS da janela.
   Grava o log diretamente em UTF-8 (sem BOM) quando -OutLogPath for informado.
 .EXAMPLE
   powershell -NoProfile -ExecutionPolicy Bypass -File docs/sql/concurrency/run_isolated_pr_audit.ps1 -TargetPR 154 -OutLogPath docs/sql/concurrency/2026-12-13-auditoria-log-bruto-030.txt
@@ -106,77 +111,180 @@ do $$
 declare
   v_r record;
   v_md5 text;
+  v_rows bigint;
   v_ins bigint;
   v_upd bigint;
   v_del bigint;
 begin
   for v_r in
-    select n.nspname as sch, c.relname as tbl, n.nspname || '.' || c.relname as fq
-    from pg_class c join pg_namespace n on n.oid = c.relnamespace
-    where n.nspname in ('app_private', 'public') and c.relkind = 'r'
-      and c.relname not like '_audit_%'
-    order by 1, 2
+    select fq, schema_name as sch, table_name as tbl
+    from public._audit_monitored_tables
+    order by fq
   loop
     select coalesce(s.n_tup_ins, 0), coalesce(s.n_tup_upd, 0), coalesce(s.n_tup_del, 0)
       into v_ins, v_upd, v_del
     from pg_stat_user_tables s
     where s.schemaname = v_r.sch and s.relname = v_r.tbl;
 
-    execute format(
-      'select md5(coalesce(string_agg(row_to_json(t)::text, ''|'' order by row_to_json(t)::text), '''')) from %I.%I t',
-      v_r.sch, v_r.tbl
-    ) into v_md5;
+    if v_r.fq = 'auth.users' then
+      -- Conjunto deterministico completo de auth.users sem expor encrypted_password em claro
+      select
+        count(*),
+        md5(coalesce(string_agg(
+          json_build_object(
+            'id', id,
+            'email', email,
+            'updated_at', updated_at,
+            'encrypted_password_md5', md5(coalesce(encrypted_password, '')),
+            'raw_app_meta_data', raw_app_meta_data,
+            'raw_user_meta_data', raw_user_meta_data
+          )::text,
+          '|' order by id
+        ), ''))
+      into v_rows, v_md5
+      from auth.users;
+    else
+      execute format(
+        'select count(*), md5(coalesce(string_agg(row_to_json(t)::text, ''|'' order by row_to_json(t)::text), '''')) from %I.%I t',
+        v_r.sch, v_r.tbl
+      ) into v_rows, v_md5;
+    end if;
 
-    raise notice 'STATROW|%|%|%|%|%', v_r.fq, coalesce(v_ins, 0), coalesce(v_upd, 0), coalesce(v_del, 0), v_md5;
+    raise notice 'STATROW|%|%|%|%|%|%', v_r.fq, coalesce(v_ins, 0), coalesce(v_upd, 0), coalesce(v_del, 0), v_md5, coalesce(v_rows, 0);
   end loop;
 end;
 $$;
 '@
   $r = Write-And-RunSql $sql 'iso_snap.sql'
+  if ($r.Code -ne 0) { throw "Read-StatsAndChecksums falhou: $($r.Output)" }
   $map = @{}
   foreach ($line in ($r.Output -split "`n")) {
-    if ($line -match 'STATROW\|([^|]+)\|(\d+)\|(\d+)\|(\d+)\|([0-9a-f]+)') {
-      $map[$Matches[1]] = @{ Ins = [long]$Matches[2]; Upd = [long]$Matches[3]; Del = [long]$Matches[4]; Md5 = $Matches[5] }
+    if ($line -match 'STATROW\|([^|]+)\|(\d+)\|(\d+)\|(\d+)\|([0-9a-f]+)\|(\d+)') {
+      $map[$Matches[1]] = @{ Ins = [long]$Matches[2]; Upd = [long]$Matches[3]; Del = [long]$Matches[4]; Md5 = $Matches[5]; Rows = [long]$Matches[6] }
     }
   }
   return $map
 }
 
 function Invoke-PositiveControl($phaseLabel, $markerText) {
-  Log "`n--- CONTROLE POSITIVO ($phaseLabel): UPDATE app_private.members + INSERT app_private.audit_entries ---"
+  Log "`n--- CONTROLE POSITIVO POR TABELA ($phaseLabel) ---"
   $before = Read-StatsAndChecksums
-  if ($before.Count -lt 23) { throw "Controle positivo abortado: apenas $($before.Count) tabelas lidas." }
-
-  $bMemUpd = $before['app_private.members'].Upd
-  $bMemMd5 = $before['app_private.members'].Md5
-  $bAudIns = $before['app_private.audit_entries'].Ins
-  $bAudMd5 = $before['app_private.audit_entries'].Md5
+  if ($before.Count -lt 24) { throw "Controle positivo abortado: apenas $($before.Count) tabelas monitoradas lidas." }
 
   $writeSql = @"
 begin;
 do `$`$
-declare v_ids record;
+declare
+  v_ids record;
+  v_r record;
+  v_ts timestamptz;
+  v_has_upd boolean;
+  v_has_cre boolean;
+  v_has_exp boolean;
+  v_ctid tid;
+  v_op text;
+  v_err text;
 begin
   select * into v_ids from public._audit_ids limit 1;
-  update app_private.members
-     set display_name = 'Admin Isolado $markerText'
-   where id = v_ids.admin_mid;
-  insert into app_private.audit_entries (
-    church_id, action, actor_user_id, actor_source, maintenance_operator,
-    target_type, target_id, details, occurred_at
-  ) values (
-    v_ids.church_id, 'positive_control_$markerText', v_ids.admin_uid, 'application', null,
-    'member', v_ids.admin_mid, jsonb_build_object('phase', '$phaseLabel'), clock_timestamp()
-  );
+  for v_r in
+    select fq, schema_name as sch, table_name as tbl
+    from public._audit_monitored_tables
+    order by fq
+  loop
+    v_op := '';
+    v_err := '';
+    begin
+      if v_r.fq = 'auth.users' then
+        -- Atualiza somente a linha de teste criada para a prova, nunca conta real do baseline
+        update auth.users
+           set updated_at = clock_timestamp(),
+               raw_user_meta_data = coalesce(raw_user_meta_data, '{}'::jsonb) || jsonb_build_object('pos_ctrl', '$markerText')
+         where id = v_ids.pos_uid;
+        if not found then
+          raise exception 'Linha de teste pos_uid nao encontrada em auth.users';
+        end if;
+        v_op := 'UPDATE(auth.users pos_uid)';
+      elsif v_r.fq = 'app_private.access_invitations' then
+        v_ts := clock_timestamp();
+        update app_private.access_invitations
+           set recipient_email = 'pos.ctrl.' || substr(md5(v_ts::text), 1, 8) || '@exemplo.com'
+         where id = (
+           select id from app_private.access_invitations
+           where recipient_email like 'pos.ctrl.%'
+           limit 1
+         );
+        if found then
+          v_op := 'UPDATE(access_invitations pos)';
+        else
+          insert into app_private.access_invitations (
+            id, church_id, member_id, recipient_email, token_digest,
+            issued_by_user_id, issued_at, expires_at
+          ) values (
+            gen_random_uuid(), v_ids.church_id, v_ids.admin_mid,
+            'pos.ctrl.' || substr(md5(v_ts::text), 1, 8) || '@exemplo.com',
+            pg_catalog.sha256(gen_random_uuid()::text::bytea),
+            v_ids.admin_uid, v_ts, v_ts + interval '72 hours'
+          );
+          v_op := 'INSERT(access_invitations pos)';
+        end if;
+      elsif v_r.fq = 'app_private.audit_entries' then
+        insert into app_private.audit_entries (
+          church_id, action, actor_user_id, actor_source, maintenance_operator,
+          target_type, target_id, details, occurred_at
+        ) values (
+          v_ids.church_id, 'positive_control_$markerText', v_ids.admin_uid, 'application', null,
+          'member', v_ids.admin_mid, jsonb_build_object('phase', '$phaseLabel'), clock_timestamp()
+        );
+        v_op := 'INSERT(audit_entries)';
+      else
+        select
+          exists (select 1 from information_schema.columns c where c.table_schema = v_r.sch and c.table_name = v_r.tbl and c.column_name = 'updated_at'),
+          exists (select 1 from information_schema.columns c where c.table_schema = v_r.sch and c.table_name = v_r.tbl and c.column_name = 'created_at'),
+          exists (select 1 from information_schema.columns c where c.table_schema = v_r.sch and c.table_name = v_r.tbl and c.column_name = 'expires_at')
+        into v_has_upd, v_has_cre, v_has_exp;
+
+        execute format('select max(ctid) from %I.%I', v_r.sch, v_r.tbl) into v_ctid;
+        if v_ctid is null then
+          raise exception 'Tabela % sem linha de teste para controle positivo', v_r.fq;
+        end if;
+
+        if v_has_upd then
+          execute format('update %I.%I set updated_at = clock_timestamp() where ctid = `$1', v_r.sch, v_r.tbl) using v_ctid;
+          v_op := 'UPDATE(updated_at)';
+        elsif v_has_cre then
+          execute format('update %I.%I set created_at = created_at + interval ''1 millisecond'' where ctid = `$1', v_r.sch, v_r.tbl) using v_ctid;
+          v_op := 'UPDATE(created_at)';
+        elsif v_has_exp then
+          execute format('update %I.%I set expires_at = expires_at - interval ''1 millisecond'' where ctid = `$1', v_r.sch, v_r.tbl) using v_ctid;
+          v_op := 'UPDATE(expires_at)';
+        else
+          raise exception 'Sem coluna de controle suportada em %', v_r.fq;
+        end if;
+      end if;
+      raise notice 'POS_WRITE|%|OK|%', v_r.fq, v_op;
+    exception when others then
+      v_err := sqlstate || ':' || sqlerrm;
+      raise notice 'POS_WRITE|%|ERR|%', v_r.fq, v_err;
+    end;
+  end loop;
   perform pg_stat_force_next_flush();
 end;
 `$`$;
 commit;
 "@
   $rW = Write-And-RunSql $writeSql 'iso_posctrl.sql'
-  if ($rW.Code -ne 0) { throw "Controle positivo ($phaseLabel) falhou na escrita: $($rW.Output)" }
+  if ($rW.Code -ne 0) { throw "Controle positivo ($phaseLabel) falhou na transacao: $($rW.Output)" }
 
-  # Espera ativa consultando pg_stat_user_tables ate ambos os deltas aparecerem (sem sleep fixo cego)
+  $writeOps = @{}
+  $writeFailed = $false
+  foreach ($line in ($rW.Output -split "`n")) {
+    if ($line -match 'POS_WRITE\|([^|]+)\|([^|]+)\|(.*)') {
+      $writeOps[$Matches[1]] = @{ State = $Matches[2]; Detail = $Matches[3] }
+      if ($Matches[2] -ne 'OK') { $writeFailed = $true }
+    }
+  }
+
+  # Espera ativa consultando pg_stat_user_tables ate TODAS as tabelas monitoradas mostrarem delta >= 1
   $sw = [System.Diagnostics.Stopwatch]::StartNew()
   $flushed = $false
   $after = $null
@@ -184,9 +292,12 @@ commit;
   while ($sw.ElapsedMilliseconds -lt $FlushTimeoutMs) {
     $polls++
     $after = Read-StatsAndChecksums
-    $dMemUpd = $after['app_private.members'].Upd - $bMemUpd
-    $dAudIns = $after['app_private.audit_entries'].Ins - $bAudIns
-    if ($dMemUpd -ge 1 -and $dAudIns -ge 1) {
+    $allMoved = $true
+    foreach ($tbl in $before.Keys) {
+      $d = ($after[$tbl].Ins - $before[$tbl].Ins) + ($after[$tbl].Upd - $before[$tbl].Upd)
+      if ($d -lt 1) { $allMoved = $false; break }
+    }
+    if ($allMoved) {
       $flushed = $true
       break
     }
@@ -194,23 +305,26 @@ commit;
   }
   $sw.Stop()
 
-  if (-not $flushed) {
-    throw "CONTROLE POSITIVO ($phaseLabel) INVALIDO: timeout de ${FlushTimeoutMs}ms atingido sem flush em pg_stat_user_tables (polls=$polls)."
+  $allValid = $true
+  foreach ($tbl in ($before.Keys | Sort-Object)) {
+    $b = $before[$tbl]; $a = $after[$tbl]
+    $dIns = $a.Ins - $b.Ins
+    $dUpd = $a.Upd - $b.Upd
+    $md5Chg = ($b.Md5 -ne $a.Md5)
+    $wInfo = $writeOps[$tbl]
+    $opDesc = if ($wInfo) { $wInfo.Detail } else { 'SEM_ESCRITA' }
+    $tblOk = ($wInfo -and $wInfo.State -eq 'OK' -and ($dIns + $dUpd) -ge 1 -and $md5Chg)
+    $status = if ($tblOk) { 'VALIDADA' } else { 'NAO_VALIDADA' }
+    if (-not $tblOk) { $allValid = $false }
+    Log ("POS_CTRL_TBL | {0,-48} | op={1,-28} | d_ins=+{2} d_upd=+{3} | md5:{4}->{5}(chg={6}) | {7}" -f $tbl, $opDesc, $dIns, $dUpd, $b.Md5.Substring(0, 8), $a.Md5.Substring(0, 8), $md5Chg, $status)
   }
 
-  $aMemMd5 = $after['app_private.members'].Md5
-  $aAudMd5 = $after['app_private.audit_entries'].Md5
-  $memMd5Changed = ($bMemMd5 -ne $aMemMd5)
-  $audMd5Changed = ($bAudMd5 -ne $aAudMd5)
+  Log ("POS_CTRL_SUMMARY phase={0} tables={1} flush_wait_ms={2} timeout_ms={3} polls={4} flushed={5} all_valid={6}" -f $phaseLabel, $before.Count, $sw.ElapsedMilliseconds, $FlushTimeoutMs, $polls, $flushed, ($allValid -and -not $writeFailed))
 
-  Log ("POS_CTRL_OK phase={0} flush_wait_ms={1} timeout_ms={2} polls={3}" -f $phaseLabel, $sw.ElapsedMilliseconds, $FlushTimeoutMs, $polls)
-  Log ("  members       : n_tup_upd {0}->{1} (delta=+{2}) | md5 {3} -> {4} (changed={5})" -f $bMemUpd, $after['app_private.members'].Upd, ($after['app_private.members'].Upd - $bMemUpd), $bMemMd5, $aMemMd5, $memMd5Changed)
-  Log ("  audit_entries : n_tup_ins {0}->{1} (delta=+{2}) | md5 {3} -> {4} (changed={5})" -f $bAudIns, $after['app_private.audit_entries'].Ins, ($after['app_private.audit_entries'].Ins - $bAudIns), $bAudMd5, $aAudMd5, $audMd5Changed)
-
-  if (-not $memMd5Changed -or -not $audMd5Changed) {
-    throw "CONTROLE POSITIVO ($phaseLabel) FALHOU: MD5 nao mudou apos escrita controlada!"
+  if (-not $flushed -or -not $allValid -or $writeFailed) {
+    throw "STOP RULE ($phaseLabel): Controle positivo falhou ou nao validou todas as tabelas monitoradas (flushed=$flushed, allValid=$allValid, writeFailed=$writeFailed)."
   }
-  return @{ FlushMs = $sw.ElapsedMilliseconds; AfterSnapshot = $after }
+  return @{ FlushMs = $sw.ElapsedMilliseconds; AfterSnapshot = $after; TableCount = $before.Count }
 }
 
 $is154 = ($TargetPR -eq '154')
@@ -227,19 +341,26 @@ if ($is154) {
   $suspendPath = Join-Path $RepoRoot 'docs/sql/concurrency/031_rollback_admission_suspend.sql'
 }
 
+$headCommit = (git -C $RepoRoot rev-parse HEAD 2>$null)
+if ([string]::IsNullOrWhiteSpace($headCommit)) { $headCommit = '(desconhecido)' } else { $headCommit = $headCommit.Trim() }
+$runDateStr = (Get-Date).ToString('dd/MM/yyyy HH:mm:ss zzz')
+$cmdUsed = "powershell -NoProfile -ExecutionPolicy Bypass -File `"docs/sql/concurrency/run_isolated_pr_audit.ps1`" -TargetPR $TargetPR" + $(if ($OutLogPath) { " -OutLogPath `"$OutLogPath`"" } else { '' })
+
 try {
   Log "==============================================================================="
   Log "AUDITORIA ISOLADA: $prLabel"
-  Log "Data: 13/12/2026 | Contêiner: $Container | Base descartável: $Database (de $BaseDatabase)"
+  Log "Data: $runDateStr | Commit HEAD na execucao: $headCommit"
+  Log "Contêiner: $Container | Base descartável: $Database (de $BaseDatabase)"
+  Log "Comando: $cmdUsed"
   Log "SQLs instaladas sobre baseline: $($sqlList -join ', ')"
   if ($is154) { Log "Confirmacao: Migration 031 NAO instalada nesta configuracao." }
   else { Log "Confirmacao: Migration 030 NAO instalada nesta configuracao." }
   Log "==============================================================================="
 
   # ---------------------------------------------------------------------------
-  # A. Instalacao isolada + VERIFY
+  # A. Instalacao isolada + VERIFY + track_counts
   # ---------------------------------------------------------------------------
-  Log "`n[SECAO A] INSTALACAO ISOLADA E VERIFY"
+  Log "`n[SECAO A] INSTALACAO ISOLADA, VERIFY E CONFIGURACAO DE ESTATISTICAS"
   Reset-DisposableDb
   $r026 = Copy-And-RunFile $sql026Path 'iso_026.sql'
   $rMig = Copy-And-RunFile $migrPath 'iso_migr.sql'
@@ -248,8 +369,13 @@ try {
   Log ($rVer.Output.Trim())
   if ($r026.Code -ne 0 -or $rMig.Code -ne 0 -or $rVer.Code -ne 0) { throw "Secao A falhou" }
 
+  $rTrack = Invoke-SqlAdmin $Database "SHOW track_counts;"
+  $trackVal = $rTrack.Output.Trim()
+  Log "TRACK_COUNTS=$trackVal"
+  if ($trackVal -ne 'on') { throw "STOP RULE: track_counts nao esta 'on' ($trackVal)" }
+
   # ---------------------------------------------------------------------------
-  # B. Prova de serializacao propria do PR na mesma configuracao isolada
+  # B. Prova de serializacao propria do PR na configuracao isolada
   # ---------------------------------------------------------------------------
   Log "`n[SECAO B] PROVA DE SERIALIZACAO PROPRIA DO PR (CONFIGURACAO ISOLADA)"
   if ($is154) {
@@ -272,10 +398,10 @@ try {
   Drop-DisposableDb
 
   # ---------------------------------------------------------------------------
-  # C. Universo sem filtro + Seed + Controle Positivo ANTES + Suspensao +
-  #    Analise Textual Recursiva de Transitividade (Ponto 2)
+  # C. Conjunto Monitorado (via catalogo), Seed, Controle Positivo ANTES, Suspensao,
+  #    Universo SECURITY DEFINER e Transitividade por Resolucao de Assinatura
   # ---------------------------------------------------------------------------
-  Log "`n[SECAO C] UNIVERSO SECURITY DEFINER SEM FILTRO E ANALISE TEXTUAL DE TRANSITIVIDADE"
+  Log "`n[SECAO C] CONJUNTO MONITORADO, CONTROLE POSITIVO ANTES, SUSPENSAO E TRANSITIVIDADE POR ASSINATURA"
   Reset-DisposableDb
   Copy-And-RunFile $sql026Path 'iso_026.sql' | Out-Null
   Copy-And-RunFile $migrPath 'iso_migr.sql' | Out-Null
@@ -297,6 +423,7 @@ select
   oidvectortypes(p.proargtypes) as arg_types,
   n.nspname || '.' || p.proname || '(' || oidvectortypes(p.proargtypes) || ')' as sig,
   p.provolatile,
+  p.prosrc,
   has_function_privilege('authenticated', p.oid, 'EXECUTE') as auth_before,
   has_function_privilege('anon', p.oid, 'EXECUTE') as anon_before
 from pg_proc p
@@ -304,8 +431,57 @@ join pg_namespace n on n.oid = p.pronamespace
 where n.nspname in ('public', 'app_private')
   and p.prosecdef = true;
 select count(*) as total_secdef_unfiltered from public._audit_univ_before;
+
+-- Ponto 1: Conjunto monitorado derivado por consulta ao catalogo
+create table public._audit_monitored_tables as
+with public_bodies as (
+  select coalesce(string_agg(p.prosrc, E'\n'), '') as all_src
+  from pg_proc p
+  join pg_namespace n on n.oid = p.pronamespace
+  where n.nspname = 'public'
+),
+writer_inventory as (
+  select b.oid, b.sig, b.prosrc
+  from public._audit_univ_before b
+  cross join public_bodies pb
+  where (
+    b.schema_name = 'public'
+    or (b.schema_name = 'app_private' and pb.all_src ~* ('app_private\.' || b.fn_name || '\y'))
+  )
+    and b.prosrc ~* '(insert[[:space:]]+into|update[[:space:]]+(only[[:space:]]+)?|delete[[:space:]]+from)[[:space:]]*(app_private\.)?[a-z_][a-z0-9_]*'
+),
+extracted_targets as (
+  select distinct lower(m[1]) as target_tbl
+  from writer_inventory w
+  cross join lateral regexp_matches(w.prosrc, '(?:insert\s+into|update\s+(?:only\s+)?|delete\s+from)\s+(?:app_private\.)?([a-z_][a-z0-9_]*)', 'gi') as m
+)
+select
+  n.nspname || '.' || c.relname as fq,
+  n.nspname as schema_name,
+  c.relname as table_name,
+  case
+    when n.nspname = 'auth' and c.relname = 'users' then 'auth.users (exigencia contratual: intacta)'
+    when n.nspname = 'public' then 'tabela em public (relkind=r)'
+    else 'alvo de escrita do inventario SECURITY DEFINER'
+  end as origem_catalogo
+from pg_class c
+join pg_namespace n on n.oid = c.relnamespace
+where c.relkind = 'r'
+  and (
+    (n.nspname = 'app_private' and exists (select 1 from extracted_targets et where et.target_tbl = c.relname))
+    or (n.nspname = 'auth' and c.relname = 'users')
+    or (n.nspname = 'public' and c.relname not like '_audit_%')
+  )
+order by 1;
 '@ 'iso_univ_before.sql'
   Log ($beforeUniv.Output)
+  if ($beforeUniv.Code -ne 0) { throw "Montagem de universo e conjunto monitorado falhou" }
+
+  $monListOut = Write-And-RunSql @'
+select fq as tabela_monitorada, origem_catalogo from public._audit_monitored_tables order by fq;
+select count(*) as total_tabelas_monitoradas from public._audit_monitored_tables;
+'@ 'iso_mon_list.sql'
+  Log "--- C0. CONJUNTO MONITORADO DERIVADO DO CATALOGO (INCLUINDO auth.users) ---`n$($monListOut.Output)"
 
   $extra030Seed = if ($is154) {
     "perform * from public.add_church_liturgy_leader(v_church_id, '00000000-0000-4000-8500-000000000099'::uuid, v_admin_mid);"
@@ -319,6 +495,7 @@ declare
   v_admin_uid uuid := '00000000-0000-4000-8500-000000000011';
   v_req_uid   uuid := '00000000-0000-4000-8500-000000000012';
   v_inv_uid   uuid := '00000000-0000-4000-8500-000000000013';
+  v_pos_uid   uuid := '00000000-0000-4000-8500-000000000014';
   v_church_id uuid; v_admin_mid uuid; v_m2_id uuid; v_m3_id uuid; v_m4_id uuid;
   v_team_id uuid; v_role_id uuid; v_et_id uuid; v_tpl_id uuid; v_event_id uuid; v_item_id uuid;
   v_tok_open text; v_tok_req text; v_m4_ver text;
@@ -330,7 +507,8 @@ begin
   insert into auth.users (instance_id, id, aud, role, email, encrypted_password, email_confirmed_at, raw_app_meta_data, raw_user_meta_data, created_at, updated_at) values
     ('00000000-0000-0000-0000-000000000000', v_admin_uid, 'authenticated', 'authenticated', 'iso.admin@exemplo.com', 'hash', v_now, '{"provider":"email","providers":["email"]}'::jsonb, '{}'::jsonb, v_now, v_now),
     ('00000000-0000-0000-0000-000000000000', v_req_uid,   'authenticated', 'authenticated', 'iso.req@exemplo.com',   'hash', v_now, '{"provider":"email","providers":["email"]}'::jsonb, '{}'::jsonb, v_now, v_now),
-    ('00000000-0000-0000-0000-000000000000', v_inv_uid,   'authenticated', 'authenticated', 'iso.inv@exemplo.com',   'hash', v_now, '{"provider":"email","providers":["email"]}'::jsonb, '{}'::jsonb, v_now, v_now);
+    ('00000000-0000-0000-0000-000000000000', v_inv_uid,   'authenticated', 'authenticated', 'iso.inv@exemplo.com',   'hash', v_now, '{"provider":"email","providers":["email"]}'::jsonb, '{}'::jsonb, v_now, v_now),
+    ('00000000-0000-0000-0000-000000000000', v_pos_uid,   'authenticated', 'authenticated', 'pos.ctrl.test@exemplo.com', 'hash', v_now, '{"provider":"email","providers":["email"]}'::jsonb, '{"purpose":"positive_control"}'::jsonb, v_now, v_now);
 
   perform set_config('request.jwt.claim.sub', v_admin_uid::text, true);
   perform set_config('request.jwt.claim.role', 'authenticated', true);
@@ -384,14 +562,21 @@ begin
   perform * from public.redeem_invitation_propose_name('00000000-0000-4000-8500-000000000117'::uuid, v_tok_req, 'Nome Proposto Audit');
   execute 'reset role';
 
+  -- Linhas de teste para tabelas que iniciam vazias no seed de RPCs (permite controle positivo em 100% do conjunto)
+  insert into app_private.member_permission_receipts (user_id, command_id, church_id, params, result, created_at)
+  values (v_admin_uid, '00000000-0000-4000-8500-000000000118'::uuid, v_church_id, '{"seed":true}'::jsonb, '{"ok":true}'::jsonb, v_now);
+
+  insert into app_private.service_template_parallel_services (church_id, template_id, team_id, service_name, prep_required_minutes, is_default_active, display_order, created_at, updated_at)
+  values (v_church_id, v_tpl_id, v_team_id::text, 'Paralelo Audit Seed', 10, true, 1, v_now, v_now);
+
   create table public._audit_ids (
-    church_id uuid, admin_uid uuid, req_uid uuid, inv_uid uuid,
+    church_id uuid, admin_uid uuid, req_uid uuid, inv_uid uuid, pos_uid uuid,
     admin_mid uuid, team_id uuid, tpl_id uuid, event_id uuid,
     cmd_create_church uuid, cmd_create_member uuid, cmd_issue_inv uuid, cmd_deact_member uuid,
     tok_open text
   );
   insert into public._audit_ids values (
-    v_church_id, v_admin_uid, v_req_uid, v_inv_uid,
+    v_church_id, v_admin_uid, v_req_uid, v_inv_uid, v_pos_uid,
     v_admin_mid, v_team_id, v_tpl_id, v_event_id,
     v_cmd_create_church, v_cmd_create_member, v_cmd_issue_inv, v_cmd_deact_member,
     v_tok_open
@@ -405,7 +590,7 @@ commit;
   Log "SEED_CODE=$($rSeed.Code)"
   if ($rSeed.Code -ne 0) { Log $rSeed.Output; throw "Seed falhou" }
 
-  # PONTO 1 (ANTES DA JANELA): Controle positivo como dono da base descartavel
+  # PONTO 2 (ANTES DA JANELA): Controle positivo em TODAS as tabelas monitoradas
   $posBefore = Invoke-PositiveControl 'ANTES_DA_JANELA' 'POS_CTRL_BEFORE'
 
   # Ativa suspensao propria do PR
@@ -414,9 +599,9 @@ commit;
   ($rSus.Output -split "`n" | Where-Object { $_ -match 'COMMIT_READY' }) | ForEach-Object { Log $_ }
   if ($rSus.Code -ne 0) { throw "Suspend falhou" }
 
-  # C1 + C2: Universo sem filtro; C3: Analise Textual Explicita contra o catalogo inteiro (public, app_private, auth, pg_catalog)
+  # C1 + C2: Universo sem filtro
   $univSql = @'
-\echo --- C1. UNIVERSO COMPLETO SECURITY DEFINER SEM FILTRO (ANTES E DEPOIS DA SUSPENSAO) ---
+\echo '--- C1. UNIVERSO COMPLETO SECURITY DEFINER SEM FILTRO (ANTES E DEPOIS DA SUSPENSAO) ---'
 select
   b.sig,
   b.provolatile as vol_indicio,
@@ -450,9 +635,12 @@ order by 1;
     throw "Secao C1/C2 (universo) falhou com exit=$($rUniv.Code)"
   }
 
-  Log "--- C3. TRANSITIVIDADE POR ANALISE TEXTUAL EXPLICITA CONTRA CATALOGO INTEIRO (public, app_private, auth, pg_catalog) ---"
-  Log "METODO: Analise textual (NAO prova de catalogo). Regex: ([a-z_][a-z0-9_]*\.)?([a-z_][a-z0-9_]*)\s*\( sobre prosrc sem comentarios/literais, resolvido recursivamente contra pg_proc em (public, app_private, auth, pg_catalog) + verificacao de EXECUTE dinamico e format()+EXECUTE. pg_depend listado apenas como informacao complementar (NAO suficiente para PL/pgSQL)."
+  # C3: Transitividade por Analise Textual com Resolucao por Assinatura (regprocedure / oidvectortypes)
+  Log "--- C3. TRANSITIVIDADE POR ANALISE TEXTUAL COM RESOLUCAO POR ASSINATURA (public, app_private, auth, pg_catalog) ---"
+  Log "METODO: Analise textual (NAO prova de catalogo). Regex: ([a-z_][a-z0-9_]*\.)?([a-z_][a-z0-9_]*)\s*\( sobre prosrc sem comentarios/literais, resolvida por regprocedure / pg_get_function_identity_arguments / oidvectortypes contra pg_proc em (public, app_private, auth, pg_catalog), com registro de todas as sobrecargas candidatas e motivo da escolha. pg_depend listado apenas como informacao complementar (NAO suficiente para PL/pgSQL)."
   $transSql = @'
+drop table if exists public._audit_transitivity;
+create table public._audit_transitivity as
 with recursive
 catalog_procs as (
   select
@@ -460,10 +648,14 @@ catalog_procs as (
     n.nspname as schema_name,
     p.proname as proc_name,
     n.nspname || '.' || p.proname as qname,
+    p.oid::regprocedure::text as full_sig,
+    pg_get_function_identity_arguments(p.oid) as id_args,
+    oidvectortypes(p.proargtypes) as oid_args,
+    p.pronargs,
+    p.provariadic,
     p.prosecdef,
     p.provolatile,
     p.prosrc,
-    -- Remove comentarios (-- e /* */) e literais de string ('...') antes de extrair identificadores seguidos de '('
     regexp_replace(
       regexp_replace(
         regexp_replace(coalesce(p.prosrc, ''), '/\*[\s\S]*?\*/', ' ', 'g'),
@@ -497,11 +689,11 @@ roots as (
   where has_function_privilege('authenticated', b.oid, 'EXECUTE')
      or has_function_privilege('anon', b.oid, 'EXECUTE')
 ),
--- Extrai TODOS os identificadores seguidos de '(' (com ou sem schema) de qualquer funcao do catalogo (raizes e filhos)
 extracted_raw as (
-  select
+  select distinct
     cp.oid as caller_oid,
     cp.qname as caller_qname,
+    cp.full_sig as caller_sig,
     lower(coalesce(m[1], '')) as raw_schema_dot,
     lower(m[2]) as raw_name,
     lower(coalesce(m[1], '') || m[2]) as raw_token
@@ -509,80 +701,139 @@ extracted_raw as (
   cross join lateral regexp_matches(cp.clean_src, '([a-z_][a-z0-9_]*\.)?([a-z_][a-z0-9_]*)\s*\(', 'gi') as m
   where cp.schema_name in ('public', 'app_private', 'auth')
 ),
--- Classifica cada candidato contra o catalogo inteiro (public, app_private, auth, pg_catalog)
-resolved_edges as (
-  select distinct
+candidate_matches as (
+  select
     e.caller_oid,
     e.caller_qname,
+    e.caller_sig,
+    e.raw_schema_dot,
+    e.raw_name,
     e.raw_token,
-    case
-      when e.raw_schema_dot = '' and exists (select 1 from sql_syntax_words s where s.w = e.raw_name) then 'SQL_SYNTAX'
-      when e.raw_schema_dot <> '' then
-        coalesce((
-          select min(t.schema_name) from catalog_procs t
-          where t.schema_name = rtrim(e.raw_schema_dot, '.') and t.proc_name = e.raw_name
-        ), 'UNRESOLVED')
-      else
-        coalesce((
-          select t.schema_name from catalog_procs t
-          where t.proc_name = e.raw_name
-          order by case t.schema_name when 'app_private' then 1 when 'public' then 2 when 'auth' then 3 when 'pg_catalog' then 4 end
-          limit 1
-        ), 'UNRESOLVED')
-    end as resolved_schema,
-    e.raw_name as resolved_name
+    (e.raw_schema_dot = '' and exists (select 1 from sql_syntax_words s where s.w = e.raw_name)) as is_syntax,
+    t.oid as target_oid,
+    t.schema_name as target_schema,
+    t.proc_name as target_name,
+    t.full_sig as target_sig
   from extracted_raw e
+  left join catalog_procs t
+    on not (e.raw_schema_dot = '' and exists (select 1 from sql_syntax_words s where s.w = e.raw_name))
+   and (
+     (e.raw_schema_dot <> '' and t.schema_name = rtrim(e.raw_schema_dot, '.') and t.proc_name = e.raw_name)
+     or
+     (e.raw_schema_dot = '' and t.proc_name = e.raw_name)
+   )
 ),
--- Recursao: segue cada funcao resolvida em public, app_private ou auth ate as folhas
+resolved_edges as (
+  select
+    cm.caller_oid,
+    cm.caller_qname,
+    cm.caller_sig,
+    cm.raw_token,
+    cm.is_syntax,
+    count(cm.target_oid) as cand_count,
+    coalesce(string_agg(cm.target_sig, ', ' order by
+      case cm.target_schema when 'app_private' then 1 when 'public' then 2 when 'auth' then 3 when 'pg_catalog' then 4 end,
+      cm.target_sig
+    ), '') as cand_sigs,
+    case
+      when cm.is_syntax then 'SQL_SYNTAX'
+      when count(cm.target_oid) = 0 then 'UNRESOLVED'
+      else (
+        select cm2.target_schema
+        from candidate_matches cm2
+        where cm2.caller_oid = cm.caller_oid and cm2.raw_token = cm.raw_token and cm2.target_oid is not null
+        order by
+          case cm2.target_schema when 'app_private' then 1 when 'public' then 2 when 'auth' then 3 when 'pg_catalog' then 4 end,
+          case when cm2.target_sig ~* '\(text' or cm2.target_sig ~* '\(timestamp' or cm2.target_sig ~* '\(jsonb' then 0 else 1 end,
+          cm2.target_oid
+        limit 1
+      )
+    end as resolved_schema,
+    case
+      when cm.is_syntax then null::oid
+      when count(cm.target_oid) = 0 then null::oid
+      else (
+        select cm2.target_oid
+        from candidate_matches cm2
+        where cm2.caller_oid = cm.caller_oid and cm2.raw_token = cm.raw_token and cm2.target_oid is not null
+        order by
+          case cm2.target_schema when 'app_private' then 1 when 'public' then 2 when 'auth' then 3 when 'pg_catalog' then 4 end,
+          case when cm2.target_sig ~* '\(text' or cm2.target_sig ~* '\(timestamp' or cm2.target_sig ~* '\(jsonb' then 0 else 1 end,
+          cm2.target_oid
+        limit 1
+      )
+    end as chosen_oid,
+    case
+      when cm.is_syntax then 'palavra_chave_sintatica_sql'
+      when count(cm.target_oid) = 0 then 'NAO_RESOLVIDO_NO_CATALOGO'
+      else (
+        select cm2.target_sig
+        from candidate_matches cm2
+        where cm2.caller_oid = cm.caller_oid and cm2.raw_token = cm.raw_token and cm2.target_oid is not null
+        order by
+          case cm2.target_schema when 'app_private' then 1 when 'public' then 2 when 'auth' then 3 when 'pg_catalog' then 4 end,
+          case when cm2.target_sig ~* '\(text' or cm2.target_sig ~* '\(timestamp' or cm2.target_sig ~* '\(jsonb' then 0 else 1 end,
+          cm2.target_oid
+        limit 1
+      )
+    end as chosen_sig,
+    -- Verifica se ha alguma sobrecarga em schema nao-pg_catalog quando ha mais de 1 candidata (risco de ambiguidade)
+    count(cm.target_oid) filter (where cm.target_schema <> 'pg_catalog') as non_sys_cand_count
+  from candidate_matches cm
+  group by cm.caller_oid, cm.caller_qname, cm.caller_sig, cm.raw_token, cm.is_syntax
+),
 walk as (
   select
     r.oid as root_oid,
-    r.fn_name as root_name,
-    r.arg_types as root_args,
-    re.caller_qname,
+    r.sig as root_sig,
+    re.caller_sig,
     re.raw_token,
     re.resolved_schema,
-    re.resolved_name,
+    re.chosen_oid,
+    re.chosen_sig,
+    re.cand_count,
+    re.cand_sigs,
+    re.non_sys_cand_count,
     0 as depth,
     array[r.oid] as visited
   from roots r
   join resolved_edges re on re.caller_oid = r.oid
-  where re.resolved_schema <> 'SQL_SYNTAX'
+  where not re.is_syntax
 
   union all
 
   select
     w.root_oid,
-    w.root_name,
-    w.root_args,
-    re.caller_qname,
+    w.root_sig,
+    re.caller_sig,
     re.raw_token,
     re.resolved_schema,
-    re.resolved_name,
+    re.chosen_oid,
+    re.chosen_sig,
+    re.cand_count,
+    re.cand_sigs,
+    re.non_sys_cand_count,
     w.depth + 1,
     w.visited || child.oid
   from walk w
   join catalog_procs child
-    on child.schema_name = w.resolved_schema
-   and child.proc_name = w.resolved_name
+    on child.oid = w.chosen_oid
    and child.schema_name in ('public', 'app_private', 'auth')
    and not (child.oid = any(w.visited))
   join resolved_edges re on re.caller_oid = child.oid
-  where re.resolved_schema <> 'SQL_SYNTAX'
+  where not re.is_syntax
     and w.depth < 6
 ),
 pg_depend_info as (
   select
     r.oid as root_oid,
-    coalesce(string_agg(distinct (dn.nspname || '.' || dp.proname), ', ' order by (dn.nspname || '.' || dp.proname)), '(nenhuma em pg_depend — complementar, NAO suficiente)') as dep_info
+    coalesce(string_agg(distinct dp.oid::regprocedure::text, ', ' order by dp.oid::regprocedure::text), '(nenhuma em pg_depend — complementar, NAO suficiente)') as dep_info
   from roots r
   left join pg_depend d on d.objid = r.oid and d.refclassid = 'pg_proc'::regclass
   left join pg_proc dp on dp.oid = d.refobjid
-  left join pg_namespace dn on dn.oid = dp.pronamespace
   group by r.oid
 ),
 dynamic_and_dml_check as (
-  -- Verifica no proprio corpo da raiz e em TODOS os nos alcancados em public/app_private/auth se ha DML ou EXECUTE dinamico ou format()+EXECUTE
   select
     r.oid as root_oid,
     bool_or(
@@ -593,93 +844,101 @@ dynamic_and_dml_check as (
   left join walk w on w.root_oid = r.oid and w.resolved_schema in ('public', 'app_private', 'auth')
   join catalog_procs cp
     on cp.oid = r.oid
-    or (cp.schema_name = w.resolved_schema and cp.proc_name = w.resolved_name)
+    or cp.oid = w.chosen_oid
   group by r.oid
 ),
 summary as (
   select
     r.fn_name,
-    r.arg_types,
-    -- Lista candidata COMPLETA (todas as capturas da regex na raiz, resolvidas, SQL_SYNTAX ou UNRESOLVED)
+    r.sig as assinatura_completa,
     coalesce((
-      select string_agg(distinct (re.raw_token || '=>' || re.resolved_schema), ', ' order by (re.raw_token || '=>' || re.resolved_schema))
+      select string_agg(distinct (re.raw_token || '=>' || coalesce(re.chosen_sig, re.resolved_schema)), ', ' order by (re.raw_token || '=>' || coalesce(re.chosen_sig, re.resolved_schema)))
       from resolved_edges re
       where re.caller_oid = r.oid
     ), '(nenhuma)') as lista_candidata_completa,
-    pdi.dep_info as pg_depend_complementar,
-    -- Chamadas indiretas (depth > 0)
-    coalesce((
-      select string_agg(distinct (w.caller_qname || ' -> ' || w.resolved_schema || '.' || w.resolved_name), ' ; ' order by (w.caller_qname || ' -> ' || w.resolved_schema || '.' || w.resolved_name))
-      from walk w
-      where w.root_oid = r.oid and w.depth > 0
-    ), '(sem indiretas alem das folhas diretas)') as chamadas_indiretas,
-    -- Lista explicita de folhas pg_catalog
-    coalesce((
-      select string_agg(distinct ('pg_catalog.' || w.resolved_name), ', ' order by ('pg_catalog.' || w.resolved_name))
-      from walk w
-      where w.root_oid = r.oid and w.resolved_schema = 'pg_catalog'
-    ), '(nenhuma)') as folhas_pg_catalog,
-    -- Folhas de dominio/auth/nao-resolvidas
     coalesce((
       select string_agg(distinct
         case
-          when w.resolved_schema = 'auth' and w.resolved_name = 'uid' then 'auth.uid() [leitura JWT]'
-          when w.resolved_schema = 'app_private' then (
-            select format('app_private.%s [prosecdef=%s, provolatile=%s, has_dml_or_dyn=%s]',
-              cp.proc_name, cp.prosecdef, cp.provolatile,
-              (cp.clean_src ~* '\m(insert\s+into|update\s+(only\s+)?|delete\s+from|truncate|execute)\M'))
-            from catalog_procs cp where cp.schema_name = 'app_private' and cp.proc_name = w.resolved_name limit 1
-          )
-          when w.resolved_schema = 'UNRESOLVED' then format('UNRESOLVED(%s)', w.raw_token)
-          else format('%s.%s [OUTRA]', w.resolved_schema, w.resolved_name)
+          when w.resolved_schema = 'UNRESOLVED' then format('%s => UNRESOLVED', w.raw_token)
+          when w.cand_count = 1 then format('%s => %s [unica no catalogo]', w.raw_token, w.chosen_sig)
+          else format('%s => escolhida=%s | candidatas(%s)=[%s] | motivo=busca (app_private>public>auth>pg_catalog) e assinatura textual/padrao; todas pg_catalog=%s',
+            w.raw_token, w.chosen_sig, w.cand_count, w.cand_sigs, (w.non_sys_cand_count = 0))
         end,
         ' ; '
       )
       from walk w
-      where w.root_oid = r.oid and w.resolved_schema <> 'pg_catalog'
-    ), '(apenas pg_catalog)') as folhas_nao_sistema,
+      where w.root_oid = r.oid
+    ), '(sem chamadas)') as resolucao_assinaturas,
+    pdi.dep_info as pg_depend_complementar,
+    coalesce((
+      select string_agg(distinct
+        case
+          when w.resolved_schema = 'pg_catalog' then w.chosen_sig
+          when w.chosen_sig = 'auth.uid()' then 'auth.uid() [leitura JWT]'
+          when w.resolved_schema = 'app_private' then (
+            select format('%s [prosecdef=%s, provolatile=%s, dml_ou_dyn=%s]',
+              cp.full_sig, cp.prosecdef, cp.provolatile,
+              ((cp.clean_src ~* '\m(insert\s+into|update\s+(only\s+)?|delete\s+from|truncate|execute)\M') or (cp.clean_src ~* '\mformat\s*\(' and cp.clean_src ~* '\mexecute\M')))
+            from catalog_procs cp where cp.oid = w.chosen_oid
+          )
+          when w.resolved_schema = 'UNRESOLVED' then format('UNRESOLVED(%s)', w.raw_token)
+          else format('%s [OUTRA]', coalesce(w.chosen_sig, w.raw_token))
+        end,
+        ' ; '
+      )
+      from walk w
+      where w.root_oid = r.oid
+    ), '(nenhuma)') as folhas_classificadas,
     ddc.any_dml_or_dyn_exec,
     exists (
       select 1 from walk w
       where w.root_oid = r.oid
-        and w.resolved_schema not in ('pg_catalog', 'app_private')
-        and not (w.resolved_schema = 'auth' and w.resolved_name = 'uid')
-    ) as has_unresolved_or_other
+        and (
+          (w.resolved_schema not in ('pg_catalog', 'app_private') and w.chosen_sig <> 'auth.uid()')
+          or (w.cand_count > 1 and w.non_sys_cand_count > 1)
+        )
+    ) as has_unresolved_or_ambiguous
   from roots r
   join pg_depend_info pdi on pdi.root_oid = r.oid
   join dynamic_and_dml_check ddc on ddc.root_oid = r.oid
 )
 select
   fn_name,
-  arg_types as assinatura,
+  assinatura_completa,
   lista_candidata_completa,
+  resolucao_assinaturas,
   pg_depend_complementar,
-  chamadas_indiretas,
-  folhas_pg_catalog,
-  folhas_nao_sistema,
+  folhas_classificadas,
   case
     when any_dml_or_dyn_exec then 'FALHA (DML ou EXECUTE dinamico detectado)'
-    when has_unresolved_or_other then 'FALHA (identificador nao resolvido ou fora da lista permitida)'
-    else 'APROVADA (analise textual: 0 DML, 0 EXECUTE dinamico, 0 nao-resolvidos)'
+    when has_unresolved_or_ambiguous then 'FALHA (identificador nao resolvido, sobrecarga ambigua ou fora da lista permitida)'
+    else 'APROVADA (analise textual por assinatura: 0 DML, 0 EXECUTE dinamico, 0 nao-resolvidos)'
   end as resultado
 from summary
+order by fn_name;
+
+select
+  fn_name,
+  assinatura_completa,
+  resolucao_assinaturas,
+  folhas_classificadas,
+  resultado
+from public._audit_transitivity
 order by fn_name;
 '@
   $rTrans = Write-And-RunSql $transSql 'iso_trans.sql'
   Log $rTrans.Output
   if ($rTrans.Code -ne 0) {
-    throw "Secao C3 (transitividade textual) falhou com exit=$($rTrans.Code)"
+    throw "Secao C3 (transitividade por assinatura) falhou com exit=$($rTrans.Code)"
   }
-
-  # Check if ANY function failed transitivity check
   if ($rTrans.Output -match 'FALHA \(') {
-    throw "TRANSITIVIDADE TEXTUAL REPORTOU FALHA — PARANDO SEM CORRIGIR!"
+    throw "TRANSITIVIDADE TEXTUAL POR ASSINATURA REPORTOU FALHA — PARANDO SEM CORRIGIR!"
   }
 
   # ---------------------------------------------------------------------------
-  # D. PONTO 1 + PONTO 2: Prova de escrita por estatisticas + MD5 para TODAS as chamaveis
+  # D. Chamadas autenticadas (sqlstate=00000, rows>=1) + Deltas por tabela monitorada
   # ---------------------------------------------------------------------------
-  Log "`n[SECAO D] PROVA DE ESCRITA POR ESTATISTICAS (pg_stat_user_tables + CHECKSUM MD5) COM CONTROLE POSITIVO"
+  Log "`n[SECAO D] PROVA DE ESCRITA POR ESTATISTICAS (pg_stat_user_tables + MD5, INCL. auth.users) PARA TODAS AS CHAMAVEIS"
   Log "Latencia de flush comprovada no controle positivo ANTES da janela: $($posBefore.FlushMs)ms (timeout=${FlushTimeoutMs}ms)."
 
   $fnCalls = @(
@@ -716,10 +975,13 @@ order by fn_name;
   )
 
   $overallBefore = Read-StatsAndChecksums
-  if ($overallBefore.Count -lt 23) { throw "FALHA: Read-StatsAndChecksums retornou apenas $($overallBefore.Count) tabelas!" }
-  Log "Total de funcoes chamaveis testadas nesta configuracao: $($fnCalls.Count) | Tabelas monitoradas: $($overallBefore.Count)"
+  if ($overallBefore.Count -lt 24) { throw "FALHA: Read-StatsAndChecksums retornou apenas $($overallBefore.Count) tabelas!" }
+  Log "Total de funcoes chamaveis testadas nesta configuracao: $($fnCalls.Count) | Tabelas monitoradas (incl. auth.users): $($overallBefore.Count)"
 
-  $anyMutation = $false
+  # Guarda resultados da chamada para consolidar na tabela completa por linha (Ponto 3)
+  Write-And-RunSql "drop table if exists public._audit_call_results; create table public._audit_call_results (fn_name text primary key, eff_role text, sqlstate text, rows_ret bigint, tables_checked integer, d_ins_total bigint, d_upd_total bigint, d_del_total bigint, md5_diff_total integer, status text);" 'iso_cr_init.sql' | Out-Null
+
+  $anyFailure = $false
   foreach ($fc in $fnCalls) {
     $snapB = Read-StatsAndChecksums
     $subField = $fc.RoleSub
@@ -765,29 +1027,58 @@ commit;
       }
     }
     $callLine = ($rCall.Output -split "`n" | Where-Object { $_ -match 'CALLRES\|' } | Select-Object -First 1)
-    $parts = if ($callLine -match 'CALLRES\|([^|]+)\|([^|]+)\|([^|]+)\|([^|]+)\|(.*)') { @($Matches[1], $Matches[2], $Matches[3], $Matches[4], $Matches[5]) } else { @($fc.Name, '?', 'ERR', '0', $rCall.Output.Trim()) }
-    $status = if ($parts[2] -eq '00000' -and $dIns -eq 0 -and $dUpd -eq 0 -and $dDel -eq 0 -and $md5Diffs -eq 0) { 'PASS_ZERO_WRITE' } else { 'ALERT' }
-    Log ("FN_STAT | {0,-35} | role={1} | sqlstate={2} | rows={3} | d_ins={4} d_upd={5} d_del={6} md5_diff={7} | {8}" -f $parts[0], $parts[1], $parts[2], $parts[3], $dIns, $dUpd, $dDel, $md5Diffs, $status)
-    if ($dIns -ne 0 -or $dUpd -ne 0 -or $dDel -ne 0 -or $md5Diffs -ne 0) {
-      Log "  MUTACAO DETECTADA EM $($fc.Name): $($diffTables -join ', ')"
-      $anyMutation = $true
+    $parts = if ($callLine -match 'CALLRES\|([^|]+)\|([^|]+)\|([^|]+)\|([^|]+)\|(.*)') { @($Matches[1], $Matches[2], $Matches[3], [long]$Matches[4], $Matches[5]) } else { @($fc.Name, '?', 'ERR', 0L, $rCall.Output.Trim()) }
+    $fnOk = ($parts[2] -eq '00000' -and $parts[3] -ge 1 -and $dIns -eq 0 -and $dUpd -eq 0 -and $dDel -eq 0 -and $md5Diffs -eq 0)
+    $status = if ($fnOk) { 'PASS_ZERO_WRITE' } else { 'ALERT' }
+    Log ("FN_STAT | {0,-35} | role={1} | sqlstate={2} | rows={3} | tables={4} | d_ins={5} d_upd={6} d_del={7} md5_diff={8} | {9}" -f $parts[0], $parts[1], $parts[2], $parts[3], $snapB.Count, $dIns, $dUpd, $dDel, $md5Diffs, $status)
+    Write-And-RunSql "insert into public._audit_call_results values ('$($parts[0])', '$($parts[1])', '$($parts[2])', $($parts[3]), $($snapB.Count), $dIns, $dUpd, $dDel, $md5Diffs, '$status');" 'iso_cr_ins.sql' | Out-Null
+    if (-not $fnOk) {
+      Log "  FALHA EM $($fc.Name): sqlstate=$($parts[2]) rows=$($parts[3]) diffs=$($diffTables -join ', ')"
+      $anyFailure = $true
       break
     }
   }
 
   $overallAfter = Read-StatsAndChecksums
-  Log "`n--- D2. SNAPSHOT GLOBAL ANTES x DEPOIS DE TODAS AS CHAMADAS (pg_stat_user_tables + CHECKSUM MD5) ---"
+  Log "`n--- D2. SNAPSHOT GLOBAL ANTES x DEPOIS DE TODAS AS CHAMADAS (TODAS AS $($overallBefore.Count) TABELAS MONITORADAS, INCL. auth.users) ---"
   foreach ($tbl in ($overallBefore.Keys | Sort-Object)) {
     $b = $overallBefore[$tbl]; $a = $overallAfter[$tbl]
     $di = $a.Ins - $b.Ins; $du = $a.Upd - $b.Upd; $dd = $a.Del - $b.Del; $sameMd5 = ($b.Md5 -eq $a.Md5)
-    Log ("TBL_SNAP | {0,-48} | ins:{1}->{2}(d={3}) upd:{4}->{5}(d={6}) del:{7}->{8}(d={9}) | md5={10} match={11}" -f $tbl, $b.Ins, $a.Ins, $di, $b.Upd, $a.Upd, $du, $b.Del, $a.Del, $dd, $a.Md5, $sameMd5)
+    Log ("TBL_SNAP | {0,-48} | rows:{1}->{2} | ins:{3}->{4}(d={5}) upd:{6}->{7}(d={8}) del:{9}->{10}(d={11}) | md5={12} match={13}" -f $tbl, $b.Rows, $a.Rows, $b.Ins, $a.Ins, $di, $b.Upd, $a.Upd, $du, $b.Del, $a.Del, $dd, $a.Md5, $sameMd5)
+    if ($di -ne 0 -or $du -ne 0 -or $dd -ne 0 -or -not $sameMd5) { $anyFailure = $true }
   }
-  if ($anyMutation) { throw "Mutacao inesperada detectada na Secao D!" }
+
+  $authB = $overallBefore['auth.users']; $authA = $overallAfter['auth.users']
+  Log "`n--- D2b. PROVA DE INTEGRIDADE DE auth.users (CONJUNTO DETERMINISTICO COMPLETO, SEM HASH EM CLARO) ---"
+  Log ("auth.users rows={0}->{1} | n_tup_ins={2}->{3} (d={4}) | n_tup_upd={5}->{6} (d={7}) | n_tup_del={8}->{9} (d={10}) | md5_before={11} | md5_after={12} | intact={13}" -f `
+    $authB.Rows, $authA.Rows, $authB.Ins, $authA.Ins, ($authA.Ins - $authB.Ins), $authB.Upd, $authA.Upd, ($authA.Upd - $authB.Upd), $authB.Del, $authA.Del, ($authA.Del - $authB.Del), $authB.Md5, $authA.Md5, ($authB.Md5 -eq $authA.Md5))
+
+  $consSql = @'
+select
+  t.assinatura_completa,
+  t.lista_candidata_completa as identificadores_extraidos,
+  t.resolucao_assinaturas,
+  t.pg_depend_complementar,
+  t.folhas_classificadas,
+  t.resultado as transitividade,
+  c.sqlstate,
+  c.rows_ret as linhas_retornadas,
+  format('%s tabelas monitoradas (incl. auth.users): d_ins=%s, d_upd=%s, d_del=%s, md5_diff=%s',
+    c.tables_checked, c.d_ins_total, c.d_upd_total, c.d_del_total, c.md5_diff_total) as deltas_tabelas_monitoradas,
+  c.status as status_chamada
+from public._audit_transitivity t
+join public._audit_call_results c on c.fn_name = t.fn_name
+order by t.assinatura_completa;
+'@
+  $rCons = Write-And-RunSql $consSql 'iso_consolidated.sql'
+  Log "`n--- D3. TABELA CONSOLIDADA POR FUNCAO CHAMAVEL (PONTO 3: ASSINATURA, RESOLUCAO, FOLHAS, SQLSTATE, LINHAS E DELTAS) ---`n$($rCons.Output)"
+  if ($rCons.Code -ne 0) { throw "Falha ao gerar tabela consolidada D3" }
+  if ($anyFailure) { throw "STOP RULE: Falha ou mutacao inesperada detectada na Secao D!" }
 
   # ---------------------------------------------------------------------------
-  # E. Prova de escrita direta com USAGE temporario isolado + public tables
+  # E. Prova de escrita direta com USAGE temporario isolado + public tables + Controle Positivo DEPOIS
   # ---------------------------------------------------------------------------
-  Log "`n[SECAO E] PROVA DE ESCRITA DIRETA COM USAGE TEMPORARIO ISOLADO E CONSULTA PUBLIC"
+  Log "`n[SECAO E] PROVA DE ESCRITA DIRETA COM USAGE TEMPORARIO ISOLADO, CONSULTA PUBLIC E CONTROLE POSITIVO DEPOIS"
   $eBefore = Write-And-RunSql @'
 select
   has_schema_privilege('authenticated', 'app_private', 'USAGE') as auth_usage_app_private_before,
@@ -870,10 +1161,10 @@ order by 1;
   $eRevoke = Write-And-RunSql "revoke usage on schema app_private from authenticated; select has_schema_privilege('authenticated', 'app_private', 'USAGE') as auth_usage_app_private_after_revoke, has_schema_privilege('authenticated', 'public', 'USAGE') as auth_usage_public_after_revoke;" 'iso_e_revoke.sql'
   Log "--- E5. Revogacao do USAGE temporario antes do descarte ---`n$($eRevoke.Output)"
 
-  # PONTO 1 (DEPOIS DA JANELA): Controle positivo final confirmando que o instrumento continua ativo
+  # PONTO 2 (DEPOIS DA JANELA): Controle positivo em TODAS as tabelas monitoradas
   $posAfter = Invoke-PositiveControl 'DEPOIS_DA_JANELA' 'POS_CTRL_AFTER'
 
-  Write-And-RunSql "drop table if exists public._audit_univ_before, public._audit_ids;" 'iso_drop_tmp.sql' | Out-Null
+  Write-And-RunSql "drop table if exists public._audit_univ_before, public._audit_monitored_tables, public._audit_ids, public._audit_transitivity, public._audit_call_results;" 'iso_drop_tmp.sql' | Out-Null
 
   Log "`nISOLATED_AUDIT_PR_${TargetPR}_OK"
 } finally {
