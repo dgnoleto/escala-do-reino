@@ -1,7 +1,7 @@
 -- ============================================================================
 -- 030_verify_church_liturgy_leaders.sql
--- Verificação assertiva (allowlist + conjunto completo de constraints + inventário automático)
--- Migration 030 (Issue #150) — Revisão corretiva 6 (pós-5ª rodada do Codex, Opção A, 12/12/2026)
+-- Verificação assertiva (allowlist + conjunto completo de constraints + universo SECURITY DEFINER)
+-- Migration 030 (Issue #150)
 --
 -- DELIMITAÇÃO EXPLÍCITA DE ESCOPO COBERTO POR ESTE VERIFY:
 --   Cobre 100% dos objetos criados, alterados ou diretamente dependentes da 030:
@@ -24,11 +24,11 @@
 --        `statement_timeout=5s` e `proacl` exato
 --        `{postgres=X/postgres,authenticated=X/postgres}` (allowlist `postgres` +
 --        `authenticated` EXECUTE sem GRANT OPTION).
---     4. Cobertura 100% do inventário automático de suspensão (Opção A): falha
+--     4. Cobertura 100% do universo SECURITY DEFINER: falha
 --        se existir QUALQUER função SECURITY DEFINER em `public` (ou em
 --        `app_private` chamada por `public`) que escreva em tabelas de
---        `app_private` e não esteja coberta pela expressão do inventário
---        automático do universo SECURITY DEFINER.
+--        `app_private` e não esteja coberta pela expressão de verificação
+--        do universo SECURITY DEFINER.
 --   Fora do escopo deste verify: tabelas e RPCs de outros módulos (cobertos pelos
 --   respectivos scripts de verify do baseline e pelo preflight de catálogo #58).
 -- ============================================================================
@@ -274,9 +274,9 @@ begin
     end if;
   end loop;
 
-  -- 6. Cobertura 100% do universo SECURITY DEFINER (Opção A exaustiva, sem filtro textual):
+  -- 6. Cobertura 100% do universo SECURITY DEFINER (exaustiva, sem filtro textual):
   --    Garante que nenhuma função SECURITY DEFINER em public ou app_private possui
-  --    proacl NULL ou EXECUTE concedido a PUBLIC (grantee = 0), precondição do snapshot/suspensão.
+  --    proacl NULL ou EXECUTE concedido a PUBLIC (grantee = 0).
   select
     count(*),
     string_agg(n.nspname || '.' || p.proname || '(' || pg_get_function_identity_arguments(p.oid) || ')', ', ' order by 1)
