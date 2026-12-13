@@ -477,15 +477,18 @@ describe('Issue #150 — Lista simples de líderes de liturgia da igreja e filtr
     const expectedSec1 = [
       '## 1. Janelas e regras fixas',
       '',
-      '- **Janela A (equalização do banco, sem front):** sábado **26/12/2026 às 10:30**, sem deploy de front-end.',
+      '- **Janela A (equalização do banco, sem front):** sábado **26/12/2026**, sem deploy de front-end:',
+      '  - A `030` começa às **10:30**.',
+      '  - A `031` só começa após o `verify` da `030` aprovado e após o dump manual da `031`, e precisa estar concluída até **11:00**.',
+      '  - Se a `031` não puder ser concluída até **11:00**, ela **não** é aplicada naquele dia e fica reagendada (`[reagendamento da 031 a registrar pelo operador]`).',
       '- **Janela B (deploy do front-end, banco já na versão nova):** segunda-feira **28/12/2026 às 19:00**, deploy normal do front-end.',
       '- **Regras fixas:**',
       '  - A `030` e a `031` **nunca** entram na mesma janela. Se uma das duas falhar, a outra não entra.',
-      '  - A Janela A da `030` acontece primeiro; a Janela A da `031` só começa depois que a da `030` estiver aprovada.',
+      '  - A Janela A da `030` acontece primeiro; a Janela A da `031` só começa depois que a da `030` estiver aprovada (com `verify` da `030` aprovado) e após o dump manual da `031`, respeitando o limite das **11:00**.',
       '  - As duas Janelas A ocorrem antes da Janela B.',
-      '  - Cada Janela A tem seu próprio dump manual (`pg_dump` em formato custom) executado antes de qualquer escrita, garantindo pontos de recuperação independentes.',
+      '  - Cada Janela A tem seu próprio dump manual (`pg_dump` em formato custom) executado antes de qualquer escrita, com SHA-256 registrado fora do repositório, apenas como seguro extra (sem garantia de retorno ao estado anterior).',
       '  - A Janela B só começa com as duas Janelas A aprovadas.',
-      '  - O caminho de volta por dump manual segue estritamente a Seção 4 (somente após `COMMIT` confirmado ou inconclusivo nas Janelas A).',
+      '  - O caminho de volta segue estritamente a Seção 4 (desfazimento automático antes do `COMMIT` e correção para frente após `COMMIT`, sem restauração de banco).',
     ].join('\n');
     assert.ok(sec1.includes(expectedSec1), 'Seção 1 deve corresponder exatamente ao texto aprovado');
 
@@ -504,29 +507,23 @@ describe('Issue #150 — Lista simples de líderes de liturgia da igreja e filtr
     ].join('\n');
     assert.ok(sec3.includes(expectedStep2), 'Etapa 2 da Janela A deve corresponder exatamente ao texto aprovado');
 
-    // b) Texto exato da Seção 4 (reprova se perder a regra de COMMIT, escolha de dump ou reimplantação do front na Janela B)
+    // b) Texto exato da Seção 4 (reprova se perder desfazimento antes do COMMIT, correção para frente após COMMIT, ou não restauração de banco)
     const expectedSec4 = [
       '## 4. Caminho de volta',
       '',
-      '- **(a) Parada por pré-condição antes de qualquer alteração no banco** (por exemplo, atividade recente no banco, `026` ausente ou divergente, ou `search_path` incompatível): encerra a tentativa e **não** restaura dump.',
-      '- **(b) Falha ou problema descoberto no banco após as Janelas A** (a restauração por dump manual só vale se a migração tiver feito `COMMIT`, ou se o resultado do `COMMIT` for inconclusivo):',
-      '  - Se a migração falhar antes do `COMMIT`, a transação é desfeita e o banco não muda: encerrar a tentativa sem restaurar dump.',
-      '  - Quando o resultado do `COMMIT` for inconclusivo, fazer a conferência de estado antes de decidir.',
-      '  - Dump a escolher caso seja necessário restaurar:',
-      '    - Para retirar apenas a `031` (mantendo a `030`): restaurar o dump manual gerado imediatamente antes da Janela A da `031`.',
-      '    - Para retirar a `030` (ou ambas `030` e `031`): restaurar o dump manual gerado imediatamente antes da Janela A da `030`.',
-      '  - **Método de restauração (status: não ensaiado até rehearsal em laboratório):**',
-      '    - A rehearsal de restauração deve usar **banco de laboratório descartável** (nunca o piloto) e depende de autorização expressa da product owner.',
-      '    - Sequência prevista pelo operador com autorização explícita por ação: validar o SHA-256 do arquivo de dump correspondente -> confirmar alvo e congelamento de DDL -> executar `pg_restore --clean --if-exists --no-owner --no-privileges -d <db_url> <arquivo_dump>` -> conferir integridade e reexecutar verificações aplicáveis.',
-      '  - Após qualquer restauração de banco, as aprovações das Janelas A afetadas devem ser refeitas antes de prosseguir.',
-      '  - **Não** tentar reverter por SQL; reverter o front-end caso já esteja publicado (último build conhecido em `7101b9a`) e confirmar que o aplicativo compatível funciona normalmente com o banco restaurado.',
-      '- **(c) Falha ou reprovação na Janela B (deploy do front-end):** reimplantar o último build de produção conhecido (commit `7101b9a`) e confirmar. **Não** restaurar dump, porque a Janela B não altera o banco.',
+      '- **(a) Parada por pré-condição antes de qualquer alteração no banco** (por exemplo, falta de confirmação da product owner sobre sessões ativas, atividade recente no banco, `026` ausente ou divergente, ou `search_path` incompatível): encerra a tentativa sem alteração no banco e **sem** restauração.',
+      '- **(b) Falha ou problema descoberto no banco após o início da execução nas Janelas A:**',
+      '  - **Antes do `COMMIT`:** a migração executa em transação única (`BEGIN`/`COMMIT`); se a falha ocorrer antes do `COMMIT`, a transação é desfeita automaticamente, sem nenhuma ação adicional de restauração.',
+      '  - **Depois do `COMMIT` (ou quando o resultado do `COMMIT` for inconclusivo após conferência de estado):** a correção é para frente — nova migração revisada ou script de reversão, decidido caso a caso. **Não** há restauração de banco como caminho de volta.',
+      '  - O dump manual (`pg_dump`) realizado antes de cada janela, com SHA-256 registrado fora do repositório, permanece apenas como seguro extra; este procedimento não afirma que o dump garante o estado anterior.',
+      '  - Caso o front-end novo já esteja publicado e incompatível, reverter o front-end para o último build conhecido (`7101b9a`).',
+      '- **(c) Falha ou reprovação na Janela B (deploy do front-end):** reimplantar o último build de produção conhecido (commit `7101b9a`) e confirmar. **Não** há restauração de banco, porque a Janela B não altera o banco.',
     ].join('\n');
     assert.ok(sec4.includes(expectedSec4), 'Seção 4 deve corresponder exatamente ao texto aprovado');
 
     // c) Ordem das etapas da Seção 3 por índice: Janela A -> confirmar pré-condições -> 026 -> 030 -> verify -> Janela B -> deploy front -> verificação funcional
     const posJanelaA = sec3.indexOf('### Janela A — Equalização do banco (sem deploy de front)');
-    const posPrecondA = sec3.indexOf('Confirmar pré-condições (aviso aos usuários, checagem de atividade recente sem atividade, DDL congelado e dump manual da `030` concluído com SHA-256 registrado fora do repositório).');
+    const posPrecondA = sec3.indexOf('Confirmar pré-condições (confirmação da product owner sobre ausência de outras sessões ativas na base piloto, checagem de atividade recente sem atividade, DDL congelado e dump manual da `030` concluído com SHA-256 registrado fora do repositório).');
     const pos026Check = sec3.indexOf('to_regprocedure(\'public.update_event_item(uuid,uuid,uuid,uuid,text,integer,integer,uuid,uuid,timestamptz)\')');
     const posApply030 = sec3.indexOf('Aplicar somente `docs/sql/030_church_liturgy_leaders.sql`');
     const posVerify = sec3.indexOf('Rodar `docs/sql/030_verify_church_liturgy_leaders.sql`');
@@ -593,7 +590,7 @@ describe('Issue #150 — Lista simples de líderes de liturgia da igreja e filtr
   // Verificação integral por SHA-256 do procedimento aprovado:
   // Qualquer alteração em docs/sql/DEPLOY_PROCEDURE_030.md exige nova aprovação e novo registro do hash SHA-256.
   test('Integridade SHA-256 do arquivo inteiro DEPLOY_PROCEDURE_030.md (#150)', () => {
-    const APPROVED_SHA256 = 'f4451296c018fab8c3f294e4dde8538ccf1ce1480373ee484021301ef05bc4b6';
+    const APPROVED_SHA256 = 'a4322a4380fa82a531d577b6972378dcf157b5492cd046229eede6d1f5a28efb';
     const sha256 = (text) => crypto.createHash('sha256').update(text.replace(/\r\n/g, '\n'), 'utf8').digest('hex');
 
     const proc = fs.readFileSync(path.resolve('docs/sql/DEPLOY_PROCEDURE_030.md'), 'utf8');

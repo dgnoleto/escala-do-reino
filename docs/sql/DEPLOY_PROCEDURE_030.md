@@ -1,25 +1,27 @@
 # Procedimento de Deploy — Migração 030 (Issue #150)
 
-Escopo aprovado pela product owner: deploy em janelas controladas, tendo dump manual via `pg_dump` (formato custom) como caminho de volta (sem reversão por script SQL). Plano Free do Supabase: sem backup gerenciado nem recuperação pontual (PITR).
+Escopo aprovado pela product owner: deploy em janelas controladas, com transação única (`BEGIN`/`COMMIT`) e correção para frente após `COMMIT` como caminho de volta (sem restauração de banco). O dump manual via `pg_dump` (formato custom) é executado apenas como seguro extra, sem afirmar garantia de retorno ao estado anterior. Plano Free do Supabase: sem backup gerenciado nem recuperação pontual (PITR).
 
 ## 1. Janelas e regras fixas
 
-- **Janela A (equalização do banco, sem front):** sábado **26/12/2026 às 10:30**, sem deploy de front-end.
+- **Janela A (equalização do banco, sem front):** sábado **26/12/2026**, sem deploy de front-end:
+  - A `030` começa às **10:30**.
+  - A `031` só começa após o `verify` da `030` aprovado e após o dump manual da `031`, e precisa estar concluída até **11:00**.
+  - Se a `031` não puder ser concluída até **11:00**, ela **não** é aplicada naquele dia e fica reagendada (`[reagendamento da 031 a registrar pelo operador]`).
 - **Janela B (deploy do front-end, banco já na versão nova):** segunda-feira **28/12/2026 às 19:00**, deploy normal do front-end.
 - **Regras fixas:**
   - A `030` e a `031` **nunca** entram na mesma janela. Se uma das duas falhar, a outra não entra.
-  - A Janela A da `030` acontece primeiro; a Janela A da `031` só começa depois que a da `030` estiver aprovada.
+  - A Janela A da `030` acontece primeiro; a Janela A da `031` só começa depois que a da `030` estiver aprovada (com `verify` da `030` aprovado) e após o dump manual da `031`, respeitando o limite das **11:00**.
   - As duas Janelas A ocorrem antes da Janela B.
-  - Cada Janela A tem seu próprio dump manual (`pg_dump` em formato custom) executado antes de qualquer escrita, garantindo pontos de recuperação independentes.
+  - Cada Janela A tem seu próprio dump manual (`pg_dump` em formato custom) executado antes de qualquer escrita, com SHA-256 registrado fora do repositório, apenas como seguro extra (sem garantia de retorno ao estado anterior).
   - A Janela B só começa com as duas Janelas A aprovadas.
-  - O caminho de volta por dump manual segue estritamente a Seção 4 (somente após `COMMIT` confirmado ou inconclusivo nas Janelas A).
+  - O caminho de volta segue estritamente a Seção 4 (desfazimento automático antes do `COMMIT` e correção para frente após `COMMIT`, sem restauração de banco).
 
 ## 2. Pré-condições
 
-1. **Aviso prévio aos usuários:** comunicado enviado com antecedência aos usuários.
-   - Texto do aviso (placeholder a definir pela product owner): `[aviso aos usuários com antecedência — texto a ser definido pela product owner]`.
+1. **Confirmação de ausência de sessões ativas:** a product owner confirma, imediatamente antes de iniciar, que nenhum usuário além do operador e das personas de teste está com sessão ativa na base piloto. Se não puder confirmar, a janela **não** começa.
 2. **Checagem de atividade recente no banco:** verificação executada por ação autorizada pelo operador imediatamente antes de iniciar a Janela A. Se houver atividade recente, **adiar** a janela.
-3. **Dump manual antes de cada Janela A:** executar `pg_dump` em formato custom (`-Fc`), pelo operador com autorização explícita por ação (nunca pelo Antigravity). Registrar apenas o SHA-256 do dump e guardá-lo fora do repositório; nunca copiar, comprimir ou citar o conteúdo do dump.
+3. **Dump manual antes de cada Janela A (seguro extra):** executar `pg_dump` em formato custom (`-Fc`), pelo operador com autorização explícita por ação (nunca pelo Antigravity), como seguro extra. Registrar apenas o SHA-256 do dump e guardá-lo fora do repositório; nunca copiar, comprimir ou citar o conteúdo do dump. Este procedimento não afirma que o dump garante o estado anterior.
 4. **DDL congelado durante a janela:** garantir operacionalmente que nenhuma outra alteração estrutural (`CREATE`, `ALTER`, `DROP`, `GRANT`, `REVOKE`, `supabase db push` ou SQL Editor) ocorra durante a janela.
 5. **`search_path` verificado na conexão executora:** conferir `show search_path` na mesma conexão que executará a migração, após qualquer troca de papel (`SET ROLE`). Atribuir eventual falha de preflight a `search_path` somente depois de identificar a constraint divergente e a diferença de representação (`REFERENCES users(id)` vs `REFERENCES auth.users(id)`), registrada em `docs/sql/concurrency/2026-12-13-diagnostico-preflight-026.txt`. Não alterar o `026` nem o baseline.
 
@@ -28,14 +30,15 @@ Escopo aprovado pela product owner: deploy em janelas controladas, tendo dump ma
 ### Janela A — Equalização do banco (sem deploy de front)
 
 - **Pré-condições da Janela A:**
-  - Aviso aos usuários enviado com antecedência (`[aviso aos usuários com antecedência — texto a ser definido pela product owner]`).
+  - Início às **10:30** de sábado **26/12/2026** (com a `031` condicionada ao `verify` aprovado da `030`, ao dump manual da `031` e à conclusão até **11:00**; caso contrário, não aplicar a `031` nesse dia e registrar reagendamento).
+  - Product owner confirma, imediatamente antes de iniciar, que nenhum usuário além do operador e das personas de teste está com sessão ativa na base piloto (se não confirmar, a janela não começa).
   - Checagem de atividade recente no banco executada pelo operador (com autorização explícita por ação) imediatamente antes de iniciar; se houver atividade, adiar.
   - DDL congelado durante toda a janela.
-  - Dump manual (`pg_dump` em formato custom) executado pelo operador com autorização explícita por ação antes de qualquer escrita, com SHA-256 registrado e arquivo guardado fora do repositório.
+  - Dump manual (`pg_dump` em formato custom) executado pelo operador com autorização explícita por ação antes de qualquer escrita, com SHA-256 registrado e arquivo guardado fora do repositório, apenas como seguro extra.
   - Janela B agendada (`28/12/2026 às 19:00`).
   - Conferir `show search_path` na mesma conexão que executará a migração, após qualquer troca de papel (`SET ROLE`), conforme a pré-condição 5 da Seção 2.
 - **Sequência da Janela A:**
-  1. Confirmar pré-condições (aviso aos usuários, checagem de atividade recente sem atividade, DDL congelado e dump manual da `030` concluído com SHA-256 registrado fora do repositório).
+  1. Confirmar pré-condições (confirmação da product owner sobre ausência de outras sessões ativas na base piloto, checagem de atividade recente sem atividade, DDL congelado e dump manual da `030` concluído com SHA-256 registrado fora do repositório).
   2. **Conferência da 026 e aplicação exclusiva da 030** *(evidência: `026 confirmado aplicado no piloto em 2026-12-13 por consulta de leitura`)*:
      - a) Conferir no alvo que a `026` está presente com resolução positiva das duas assinaturas usando `to_regprocedure`:
        ```sql
@@ -65,22 +68,16 @@ Escopo aprovado pela product owner: deploy em janelas controladas, tendo dump ma
 
 ## 4. Caminho de volta
 
-- **(a) Parada por pré-condição antes de qualquer alteração no banco** (por exemplo, atividade recente no banco, `026` ausente ou divergente, ou `search_path` incompatível): encerra a tentativa e **não** restaura dump.
-- **(b) Falha ou problema descoberto no banco após as Janelas A** (a restauração por dump manual só vale se a migração tiver feito `COMMIT`, ou se o resultado do `COMMIT` for inconclusivo):
-  - Se a migração falhar antes do `COMMIT`, a transação é desfeita e o banco não muda: encerrar a tentativa sem restaurar dump.
-  - Quando o resultado do `COMMIT` for inconclusivo, fazer a conferência de estado antes de decidir.
-  - Dump a escolher caso seja necessário restaurar:
-    - Para retirar apenas a `031` (mantendo a `030`): restaurar o dump manual gerado imediatamente antes da Janela A da `031`.
-    - Para retirar a `030` (ou ambas `030` e `031`): restaurar o dump manual gerado imediatamente antes da Janela A da `030`.
-  - **Método de restauração (status: não ensaiado até rehearsal em laboratório):**
-    - A rehearsal de restauração deve usar **banco de laboratório descartável** (nunca o piloto) e depende de autorização expressa da product owner.
-    - Sequência prevista pelo operador com autorização explícita por ação: validar o SHA-256 do arquivo de dump correspondente -> confirmar alvo e congelamento de DDL -> executar `pg_restore --clean --if-exists --no-owner --no-privileges -d <db_url> <arquivo_dump>` -> conferir integridade e reexecutar verificações aplicáveis.
-  - Após qualquer restauração de banco, as aprovações das Janelas A afetadas devem ser refeitas antes de prosseguir.
-  - **Não** tentar reverter por SQL; reverter o front-end caso já esteja publicado (último build conhecido em `7101b9a`) e confirmar que o aplicativo compatível funciona normalmente com o banco restaurado.
-- **(c) Falha ou reprovação na Janela B (deploy do front-end):** reimplantar o último build de produção conhecido (commit `7101b9a`) e confirmar. **Não** restaurar dump, porque a Janela B não altera o banco.
+- **(a) Parada por pré-condição antes de qualquer alteração no banco** (por exemplo, falta de confirmação da product owner sobre sessões ativas, atividade recente no banco, `026` ausente ou divergente, ou `search_path` incompatível): encerra a tentativa sem alteração no banco e **sem** restauração.
+- **(b) Falha ou problema descoberto no banco após o início da execução nas Janelas A:**
+  - **Antes do `COMMIT`:** a migração executa em transação única (`BEGIN`/`COMMIT`); se a falha ocorrer antes do `COMMIT`, a transação é desfeita automaticamente, sem nenhuma ação adicional de restauração.
+  - **Depois do `COMMIT` (ou quando o resultado do `COMMIT` for inconclusivo após conferência de estado):** a correção é para frente — nova migração revisada ou script de reversão, decidido caso a caso. **Não** há restauração de banco como caminho de volta.
+  - O dump manual (`pg_dump`) realizado antes de cada janela, com SHA-256 registrado fora do repositório, permanece apenas como seguro extra; este procedimento não afirma que o dump garante o estado anterior.
+  - Caso o front-end novo já esteja publicado e incompatível, reverter o front-end para o último build conhecido (`7101b9a`).
+- **(c) Falha ou reprovação na Janela B (deploy do front-end):** reimplantar o último build de produção conhecido (commit `7101b9a`) e confirmar. **Não** há restauração de banco, porque a Janela B não altera o banco.
 
 ## 5. Risco residual
 
-- Clientes que acessam a API ou o aplicativo durante a Janela A podem realizar escritas antes da conclusão ou entre o dump manual e uma eventual restauração.
-- Método de restauração por `pg_restore` marcado como **não ensaiado** até a execução de rehearsal em banco de laboratório descartável autorizada pela product owner.
+- Clientes que acessam a API ou o aplicativo durante a Janela A podem realizar escritas antes da conclusão.
+- O dump manual serve apenas como seguro extra e não garante retorno ao estado anterior; após `COMMIT`, eventual correção exige nova migração revisada ou script de reversão decidido caso a caso.
 - Risco conhecido e **aceito pela product owner**.
