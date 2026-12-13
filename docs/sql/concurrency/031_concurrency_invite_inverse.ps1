@@ -533,8 +533,8 @@ begin
   exception when others then
     v_sqlstate := sqlstate; v_msg := sqlerrm;
     execute 'reset role';
-    if v_sqlstate <> '42501' then
-      raise exception 'FALHA V3 INVERSA: esperado 42501 (Convite não associado a esta conta), obtido % (%)', v_sqlstate, v_msg;
+    if v_sqlstate <> '42501' or v_msg <> 'Convite não associado a esta conta.' then
+      raise exception 'FALHA V3 INVERSA: esperado 42501 com mensagem "Convite não associado a esta conta.", obtido % (%)', v_sqlstate, v_msg;
     end if;
   end;
 
@@ -543,7 +543,7 @@ begin
 
   -- Leitura explícita que A enxerga APÓS o COMMIT de B (prova de snapshot atualizado sob READ COMMITTED)
   select display_name, contact_email, (updated_at > created_at) as ver_adv into v_m from app_private.members where id = v_target_mid;
-  select id, recipient_email, (redeemed_at is not null) as redeemed, (revoked_at is not null) as revoked
+  select id, recipient_email, redeemed_at, redeemed_by_user_id, revoked_at, revoked_by_user_id
     into v_i from app_private.access_invitations where church_id = v_church_id and member_id = v_target_mid and revoked_at is null;
   select count(*) into v_acc from app_private.church_access where church_id = v_church_id and member_id = v_target_mid;
   select count(*) into v_re from app_private.command_receipts where church_id = v_church_id and action = 'update_church_member_admin';
@@ -552,13 +552,15 @@ begin
   select email into v_auth_email from auth.users where id = v_invitee_uid;
 
   if v_m.display_name <> 'Alvo Resgate Editado B' or v_m.contact_email <> 'editado.antes.resgate@exemplo.com' or not v_m.ver_adv
-     or v_i.recipient_email <> 'editado.antes.resgate@exemplo.com' or v_i.redeemed
+     or v_i.recipient_email <> 'editado.antes.resgate@exemplo.com'
+     or v_i.redeemed_at is not null or v_i.redeemed_by_user_id is not null
+     or v_i.revoked_at is not null or v_i.revoked_by_user_id is not null
      or v_acc <> 0 or v_re <> 1 or v_ri <> 1 or v_rr <> 0 or v_auth_email <> 'convidado.limpo@exemplo.com' then
-    raise exception 'FALHA INVARIANTES V3 INVERSA';
+    raise exception 'FALHA INVARIANTES V3 INVERSA (membro/convite/conta/NULLs)';
   end if;
 
-  raise notice 'A_POST_B_COMMIT_READ a_pid=% a_pg_blocking_pids_after_b_commit=% invitation_id=% recipient_seen_by_a=% redeemed=% revoked=% a_auth_email=% read_new_state=%',
-    v_a_pid, v_a_blocking_after, v_i.id, v_i.recipient_email, v_i.redeemed, v_i.revoked, v_auth_email, (v_i.recipient_email = 'editado.antes.resgate@exemplo.com');
+  raise notice 'A_POST_B_COMMIT_READ a_pid=% a_pg_blocking_pids_after_b_commit=% invitation_id=% recipient_seen_by_a=% redeemed_at_is_null=% revoked_at_is_null=% a_auth_email=% read_new_state=%',
+    v_a_pid, v_a_blocking_after, v_i.id, v_i.recipient_email, (v_i.redeemed_at is null), (v_i.revoked_at is null), v_auth_email, (v_i.recipient_email = 'editado.antes.resgate@exemplo.com');
   raise notice 'PASS_INV_REV_V3_A_42501 a_pid=% role=% sqlstate=% msg=% | member_name=% contact=% ver_advanced=t invite_recipient=% redeemed=f access=0 receipts_edit=1 receipts_issue=1 receipts_redeem=0 auth_email_intact=%',
     v_a_pid, v_eff_role, v_sqlstate, v_msg, v_m.display_name, v_m.contact_email, v_i.recipient_email, v_auth_email;
 end;

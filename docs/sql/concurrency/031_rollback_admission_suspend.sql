@@ -1,95 +1,377 @@
 -- =============================================================================
--- BARREIRA DE ADMISSÃO DO ROLLBACK 031 — PASSO 1: SUSPENSÃO AUTOMÁTICA (OPÇÃO A)
--- Issue #147 (PR #155) — Revisão corretiva 6 (pós-5ª rodada do Codex, 12/12/2026)
+-- BARREIRA DE ADMISSÃO DO ROLLBACK 031 — PASSO 1: SUSPENSÃO EXAUSTIVA + SNAPSHOT DE ACL (OPÇÃO A)
+-- Issue #147 (PR #155) — Revisão pós-7ª rodada do Codex (13/12/2026)
 -- =============================================================================
--- OPÇÃO A (INVENTÁRIO AUTOMÁTICO — SEM LISTA FIXA):
---   1. Gera dinamicamente no próprio script o inventário de TODAS as funções
---      SECURITY DEFINER em `public` (e em `app_private` quando chamadas por
---      `public`) cujo corpo executa gravação (`INSERT INTO`, `UPDATE` ou
---      `DELETE FROM`) em qualquer tabela do escopo (`members`,
---      `access_invitations`, `church_access`, `churches`, `audit_entries`,
---      `command_receipts`, `events`, `event_planning_receipts`,
---      `church_liturgy_leaders`, `member_permission_receipts`, `event_items`,
---      `assignments`, `teams`, `team_memberships`, `team_roles`,
---      `member_qualifications`, `access_requests`, `event_types`,
---      `standard_activities`, `service_templates`, `service_template_activities`,
---      `service_template_parallel_services`, `event_type_activity_receipts`,
---      `service_template_receipts`).
---   2. Valida cada assinatura encontrada via `to_regprocedure` antes do REVOKE
---      e revoga `EXECUTE` de `authenticated` e `anon`.
---   3. Revoga acessos diretos de `authenticated` e `anon` em TODAS as tabelas
---      de `app_private` (dinamicamente via catálogo).
---   4. CAMINHOS FORA DE RPCs (Parte B): jobs externos, Edge Functions e
---      qualquer conexão com papel de serviço (`service_role`) ou de dono
---      (`postgres`/`supabase_admin`) NÃO são cobertos por `REVOKE EXECUTE` de
---      `authenticated`/`anon`. A regra operacional obrigatória é pausar essas
---      integrações antes da drenagem (Passo 2) — mesmo não havendo `pg_cron`
---      nem `pgmq` instalados no baseline canônico.
+-- OPÇÃO A EXAUSTIVA (SEM CLASSIFICAÇÃO TEXTUAL DE ESCRITORAS):
+--   1. Universo: TODAS as funções SECURITY DEFINER de todos os schemas expostos
+--      pela API (ex.: `public` e qualquer outro em `exposed_schemas`) e de
+--      `app_private`, sem filtro por texto, nome ou corpo.
+--   2. Verifica antes da suspensão que `PUBLIC` (`grantee = 0`) NÃO possui
+--      `EXECUTE` em nenhuma função do universo nem privilégio em nenhuma relação
+--      ou coluna do escopo (aborta com P0001 caso contrário).
+--   3. Captura snapshot completo de ACL (`aclexplode`, `proacl`, `relacl`,
+--      `attacl`, `nspacl`, `defaclacl`) em JSON codificado em base64 na saída
+--      (`ACL_SNAPSHOT_B64|...`), sem criar objetos permanentes no banco.
+--   4. Revoga `EXECUTE` de `authenticated`, `anon` e `PUBLIC` em 100% do
+--      universo e revoga todos os privilégios de tabela, coluna e sequência
+--      das relações de `app_private` e dos schemas expostos.
+--   5. LEITURAS INDISPONÍVEIS NA JANELA: chamadas de leitura autenticadas/anon
+--      também ficam bloqueadas (42501) durante a janela de rollback — decisão
+--      expressa e aceita pelo responsável pelo produto.
+--   6. CAMINHOS FORA DA SUSPENSÃO: `service_role`, o dono das funções
+--      (`postgres`/`supabase_admin`) e integrações externas (jobs, Edge
+--      Functions, conexões de dono) NÃO são cobertos por `REVOKE` e exigem
+--      pausa e drenagem operacional antes da janela.
+--   7. VERIFY EXAUSTIVO DA JANELA: falha com P0001 se restar qualquer função do
+--      universo com `EXECUTE` para `authenticated`, `anon` ou `PUBLIC`
+--      (inclusive por herança), qualquer relação/coluna de escopo com privilégio
+--      para esses papéis, ou qualquer schema exposto não tratado.
 -- =============================================================================
+
+\if :{?exposed_schemas}
+\else
+\set exposed_schemas 'public'
+\endif
 
 begin;
 
+select set_config('audit.exposed_schemas', :'exposed_schemas', true);
+
 do $$
 declare
+  v_exposed_raw text := current_setting('audit.exposed_schemas', true);
+  v_exposed_arr text[];
+  v_all_schemas text[];
+  v_untreated text;
+  v_pub_fn_leaks text;
+  v_pub_rel_leaks text;
+  v_pub_col_leaks text;
   v_fn record;
-  v_tbl record;
-  v_revoked_fn_count integer := 0;
-  v_revoked_tbl_count integer := 0;
-  v_scope_regex constant text :=
-    '(insert[[:space:]]+into|update[[:space:]]+(only[[:space:]]+)?|delete[[:space:]]+from)[[:space:]]*(app_private\.)?(members|access_invitations|church_access|churches|audit_entries|command_receipts|events|event_planning_receipts|church_liturgy_leaders|member_permission_receipts|event_items|assignments|teams|team_memberships|team_roles|member_qualifications|access_requests|event_types|standard_activities|service_templates|service_template_activities|service_template_parallel_services|event_type_activity_receipts|service_template_receipts)\y';
+  v_rel record;
+  v_col record;
+  v_snap jsonb;
+  v_fn_cnt integer := 0;
+  v_rel_cnt integer := 0;
+  v_col_cnt integer := 0;
+  v_rem_fn text;
+  v_rem_rel text;
+  v_rem_col text;
 begin
-  -- 1. Inventário automático de funções SECURITY DEFINER escritoras (public + app_private chamadas por public)
-  for v_fn in
-    with public_bodies as (
-      select coalesce(string_agg(p.prosrc, E'\n'), '') as all_src
-      from pg_proc p
-      join pg_namespace n on n.oid = p.pronamespace
-      where n.nspname = 'public'
-    )
-    select distinct
-      p.oid,
-      n.nspname as schema_name,
-      (n.nspname || '.' || p.proname || '(' || oidvectortypes(p.proargtypes) || ')') as full_sig
-    from pg_proc p
-    join pg_namespace n on n.oid = p.pronamespace
-    cross join public_bodies pb
-    where p.prosecdef = true
-      and (
-        n.nspname = 'public'
-        or (n.nspname = 'app_private' and pb.all_src ~* ('app_private\.' || p.proname || '\y'))
-      )
-      and p.prosrc ~* v_scope_regex
-    order by 3
-  loop
-    if to_regprocedure(v_fn.full_sig) is null then
-      raise exception 'SUSPENSÃO 031 ABORTADA: assinatura do inventário não resolvida por to_regprocedure: %', v_fn.full_sig
-        using errcode = 'P0001';
-    end if;
+  select array_agg(distinct btrim(s))
+    into v_exposed_arr
+  from unnest(string_to_array(coalesce(v_exposed_raw, 'public'), ',')) as s
+  where btrim(s) <> '';
 
-    execute format('revoke execute on function %s from authenticated, anon', v_fn.full_sig);
-    v_revoked_fn_count := v_revoked_fn_count + 1;
-    raise notice 'SUSPEND_031_INV_OK idx=% oid=% sig=%', v_revoked_fn_count, v_fn.oid, v_fn.full_sig;
-  end loop;
-
-  if v_revoked_fn_count = 0 then
-    raise exception 'SUSPENSÃO 031 ABORTADA: inventário automático retornou 0 funções escritoras.' using errcode = 'P0001';
+  if v_exposed_arr is null or array_length(v_exposed_arr, 1) = 0 then
+    v_exposed_arr := array['public'];
   end if;
 
-  -- 2. Revoga acessos diretos de authenticated e anon em todas as tabelas de app_private
-  for v_tbl in
-    select n.nspname || '.' || c.relname as full_tbl
-    from pg_class c
-    join pg_namespace n on n.oid = c.relnamespace
-    where n.nspname = 'app_private'
-      and c.relkind = 'r'
-    order by 1
+  select array_agg(distinct s order by s)
+    into v_all_schemas
+  from unnest(v_exposed_arr || array['app_private']) as s;
+
+  select string_agg(s, ', ')
+    into v_untreated
+  from unnest(v_exposed_arr) as s
+  where not exists (select 1 from pg_namespace n where n.nspname = s);
+
+  if v_untreated is not null then
+    raise exception 'SUSPENSÃO 031 ABORTADA: schema(s) exposto(s) ausente(s) no catálogo: %', v_untreated
+      using errcode = 'P0001';
+  end if;
+
+  raise notice 'SUSPEND_031_SCHEMAS exposed=% scope_all=%', array_to_string(v_exposed_arr, ','), array_to_string(v_all_schemas, ',');
+
+  -- Parte B.6: Verifica antes da suspensão que PUBLIC (grantee = 0) não tem EXECUTE nem privilégio em relações/colunas
+  select string_agg(n.nspname || '.' || p.proname || '(' || oidvectortypes(p.proargtypes) || ')', ', ' order by 1)
+    into v_pub_fn_leaks
+  from pg_proc p
+  join pg_namespace n on n.oid = p.pronamespace
+  where n.nspname = any(v_all_schemas)
+    and p.prosecdef = true
+    and exists (
+      select 1 from aclexplode(coalesce(p.proacl, acldefault('f'::"char", p.proowner))) a
+      where a.grantee = 0
+    );
+
+  if v_pub_fn_leaks is not null then
+    raise exception 'SUSPENSÃO 031 ABORTADA (Parte B.6): PUBLIC possui EXECUTE prévio em funções do universo: %', v_pub_fn_leaks
+      using errcode = 'P0001';
+  end if;
+
+  select string_agg(n.nspname || '.' || c.relname, ', ' order by 1)
+    into v_pub_rel_leaks
+  from pg_class c
+  join pg_namespace n on n.oid = c.relnamespace
+  where n.nspname = any(v_all_schemas)
+    and c.relkind in ('r', 'p', 'v', 'm', 'S', 'f')
+    and c.relname not like '_audit_%'
+    and exists (
+      select 1 from aclexplode(coalesce(c.relacl, acldefault((case when c.relkind = 'S' then 'S' else 'r' end)::"char", c.relowner))) a
+      where a.grantee = 0
+    );
+
+  if v_pub_rel_leaks is not null then
+    raise exception 'SUSPENSÃO 031 ABORTADA (Parte B.6): PUBLIC possui privilégio prévio em relações do escopo: %', v_pub_rel_leaks
+      using errcode = 'P0001';
+  end if;
+
+  select string_agg(n.nspname || '.' || c.relname || '.' || att.attname, ', ' order by 1)
+    into v_pub_col_leaks
+  from pg_attribute att
+  join pg_class c on c.oid = att.attrelid
+  join pg_namespace n on n.oid = c.relnamespace
+  where n.nspname = any(v_all_schemas)
+    and c.relkind in ('r', 'p', 'v', 'm', 'f')
+    and c.relname not like '_audit_%'
+    and att.attnum > 0 and not att.attisdropped
+    and att.attacl is not null
+    and exists (select 1 from aclexplode(att.attacl) a where a.grantee = 0);
+
+  if v_pub_col_leaks is not null then
+    raise exception 'SUSPENSÃO 031 ABORTADA (Parte B.6): PUBLIC possui privilégio prévio em colunas: %', v_pub_col_leaks
+      using errcode = 'P0001';
+  end if;
+
+  raise notice 'PUBLIC_PRECHECK_OK public_fn_leaks=0 public_rel_leaks=0 public_col_leaks=0';
+
+  -- Parte B.1: Snapshot completo de ACL antes de qualquer revogação (sem criar objeto no banco)
+  v_snap := jsonb_build_object(
+    'pr', '155',
+    'exposed_schemas', to_jsonb(v_exposed_arr),
+    'scope_schemas', to_jsonb(v_all_schemas),
+    'captured_at', clock_timestamp(),
+    'functions', coalesce((
+      select jsonb_agg(jsonb_build_object(
+        'sig', n.nspname || '.' || p.proname || '(' || oidvectortypes(p.proargtypes) || ')',
+        'schema', n.nspname,
+        'owner', pg_get_userbyid(p.proowner),
+        'proacl', p.proacl::text[],
+        'acl', coalesce((
+          select jsonb_agg(jsonb_build_object(
+            'grantor', pg_get_userbyid(a.grantor),
+            'grantee', case when a.grantee = 0 then 'PUBLIC' else pg_get_userbyid(a.grantee) end,
+            'privilege_type', a.privilege_type,
+            'is_grantable', a.is_grantable
+          ) order by a.grantee, a.privilege_type)
+          from aclexplode(coalesce(p.proacl, acldefault('f'::"char", p.proowner))) a
+        ), '[]'::jsonb)
+      ) order by 1)
+      from pg_proc p
+      join pg_namespace n on n.oid = p.pronamespace
+      where n.nspname = any(v_all_schemas)
+        and p.prosecdef = true
+    ), '[]'::jsonb),
+    'relations', coalesce((
+      select jsonb_agg(jsonb_build_object(
+        'fq', n.nspname || '.' || c.relname,
+        'schema', n.nspname,
+        'relkind', c.relkind,
+        'owner', pg_get_userbyid(c.relowner),
+        'relacl', c.relacl::text[],
+        'acl', coalesce((
+          select jsonb_agg(jsonb_build_object(
+            'grantor', pg_get_userbyid(a.grantor),
+            'grantee', case when a.grantee = 0 then 'PUBLIC' else pg_get_userbyid(a.grantee) end,
+            'privilege_type', a.privilege_type,
+            'is_grantable', a.is_grantable
+          ) order by a.grantee, a.privilege_type)
+          from aclexplode(coalesce(c.relacl, acldefault((case when c.relkind = 'S' then 'S' else 'r' end)::"char", c.relowner))) a
+        ), '[]'::jsonb)
+      ) order by 1)
+      from pg_class c
+      join pg_namespace n on n.oid = c.relnamespace
+      where n.nspname = any(v_all_schemas)
+        and c.relkind in ('r', 'p', 'v', 'm', 'S', 'f')
+        and c.relname not like '_audit_%'
+    ), '[]'::jsonb),
+    'columns', coalesce((
+      select jsonb_agg(jsonb_build_object(
+        'fq', n.nspname || '.' || c.relname,
+        'attname', att.attname,
+        'attacl', att.attacl::text[],
+        'acl', coalesce((
+          select jsonb_agg(jsonb_build_object(
+            'grantor', pg_get_userbyid(a.grantor),
+            'grantee', case when a.grantee = 0 then 'PUBLIC' else pg_get_userbyid(a.grantee) end,
+            'privilege_type', a.privilege_type,
+            'is_grantable', a.is_grantable
+          ) order by a.grantee, a.privilege_type)
+          from aclexplode(att.attacl) a
+        ), '[]'::jsonb)
+      ) order by 1, 2)
+      from pg_attribute att
+      join pg_class c on c.oid = att.attrelid
+      join pg_namespace n on n.oid = c.relnamespace
+      where n.nspname = any(v_all_schemas)
+        and c.relkind in ('r', 'p', 'v', 'm', 'f')
+        and c.relname not like '_audit_%'
+        and att.attnum > 0 and not att.attisdropped
+        and att.attacl is not null
+    ), '[]'::jsonb),
+    'schemas', coalesce((
+      select jsonb_agg(jsonb_build_object(
+        'schema', n.nspname,
+        'owner', pg_get_userbyid(n.nspowner),
+        'nspacl', n.nspacl::text[],
+        'acl', coalesce((
+          select jsonb_agg(jsonb_build_object(
+            'grantor', pg_get_userbyid(a.grantor),
+            'grantee', case when a.grantee = 0 then 'PUBLIC' else pg_get_userbyid(a.grantee) end,
+            'privilege_type', a.privilege_type,
+            'is_grantable', a.is_grantable
+          ) order by a.grantee, a.privilege_type)
+          from aclexplode(coalesce(n.nspacl, acldefault('n'::"char", n.nspowner))) a
+        ), '[]'::jsonb)
+      ) order by n.nspname)
+      from pg_namespace n
+      where n.nspname = any(v_all_schemas)
+    ), '[]'::jsonb),
+    'default_acls', coalesce((
+      select jsonb_agg(jsonb_build_object(
+        'schema', n.nspname,
+        'role', pg_get_userbyid(d.defaclrole),
+        'objtype', d.defaclobjtype,
+        'defaclacl', d.defaclacl::text[],
+        'acl', coalesce((
+          select jsonb_agg(jsonb_build_object(
+            'grantor', pg_get_userbyid(a.grantor),
+            'grantee', case when a.grantee = 0 then 'PUBLIC' else pg_get_userbyid(a.grantee) end,
+            'privilege_type', a.privilege_type,
+            'is_grantable', a.is_grantable
+          ) order by a.grantee, a.privilege_type)
+          from aclexplode(d.defaclacl) a
+        ), '[]'::jsonb)
+      ) order by 1, 2, 3)
+      from pg_default_acl d
+      join pg_namespace n on n.oid = d.defaclnamespace
+      where n.nspname = any(v_all_schemas)
+    ), '[]'::jsonb)
+  );
+
+  raise notice 'ACL_SNAPSHOT_B64|%', replace(encode(convert_to(v_snap::text, 'UTF8'), 'base64'), E'\n', '');
+
+  -- Parte A.1 + A.2: Revoga EXECUTE de authenticated, anon e PUBLIC em 100% do universo SECURITY DEFINER
+  for v_fn in
+    select p.oid, (n.nspname || '.' || p.proname || '(' || oidvectortypes(p.proargtypes) || ')') as full_sig
+    from pg_proc p
+    join pg_namespace n on n.oid = p.pronamespace
+    where n.nspname = any(v_all_schemas)
+      and p.prosecdef = true
+    order by 2
   loop
-    execute format('revoke all on table %s from authenticated, anon', v_tbl.full_tbl);
-    v_revoked_tbl_count := v_revoked_tbl_count + 1;
+    if to_regprocedure(v_fn.full_sig) is null then
+      raise exception 'SUSPENSÃO 031 ABORTADA: assinatura não resolvida por to_regprocedure: %', v_fn.full_sig
+        using errcode = 'P0001';
+    end if;
+    execute format('revoke execute on function %s from authenticated, anon, public', v_fn.full_sig);
+    v_fn_cnt := v_fn_cnt + 1;
+    raise notice 'SUSPEND_031_FN_REVOKED idx=% sig=%', v_fn_cnt, v_fn.full_sig;
   end loop;
 
-  raise notice 'SUSPEND_031_COMMIT_READY rpcs_revoked=% tables_revoked=% roles=authenticated,anon',
-    v_revoked_fn_count, v_revoked_tbl_count;
+  if v_fn_cnt = 0 then
+    raise exception 'SUSPENSÃO 031 ABORTADA: universo SECURITY DEFINER retornou 0 funções.' using errcode = 'P0001';
+  end if;
+
+  -- Parte A.3: Revoga todos os privilégios de relações
+  for v_rel in
+    select c.oid, n.nspname || '.' || c.relname as fq, c.relkind
+    from pg_class c
+    join pg_namespace n on n.oid = c.relnamespace
+    where n.nspname = any(v_all_schemas)
+      and c.relkind in ('r', 'p', 'v', 'm', 'S', 'f')
+      and c.relname not like '_audit_%'
+    order by 2
+  loop
+    if v_rel.relkind = 'S' then
+      execute format('revoke all on sequence %s from authenticated, anon, public', v_rel.fq);
+    else
+      execute format('revoke all on table %s from authenticated, anon, public', v_rel.fq);
+    end if;
+    v_rel_cnt := v_rel_cnt + 1;
+    raise notice 'SUSPEND_031_REL_REVOKED idx=% rel=% kind=%', v_rel_cnt, v_rel.fq, v_rel.relkind;
+  end loop;
+
+  for v_col in
+    select n.nspname || '.' || c.relname as fq, att.attname
+    from pg_attribute att
+    join pg_class c on c.oid = att.attrelid
+    join pg_namespace n on n.oid = c.relnamespace
+    where n.nspname = any(v_all_schemas)
+      and c.relkind in ('r', 'p', 'v', 'm', 'f')
+      and c.relname not like '_audit_%'
+      and att.attnum > 0 and not att.attisdropped
+      and att.attacl is not null
+    order by 1, 2
+  loop
+    execute format('revoke all (%I) on %s from authenticated, anon, public', v_col.attname, v_col.fq);
+    v_col_cnt := v_col_cnt + 1;
+  end loop;
+
+  -- Parte A.5: Verify exaustivo na própria janela de suspensão
+  select string_agg(n.nspname || '.' || p.proname || '(' || oidvectortypes(p.proargtypes) || ')', ', ' order by 1)
+    into v_rem_fn
+  from pg_proc p
+  join pg_namespace n on n.oid = p.pronamespace
+  where n.nspname = any(v_all_schemas)
+    and p.prosecdef = true
+    and (
+      has_function_privilege('authenticated', p.oid, 'EXECUTE')
+      or has_function_privilege('anon', p.oid, 'EXECUTE')
+      or has_function_privilege('public', p.oid, 'EXECUTE')
+    );
+
+  if v_rem_fn is not null then
+    raise exception 'VERIFY JANELA 031 FALHOU: função(ões) com EXECUTE remanescente para authenticated/anon/PUBLIC: %', v_rem_fn
+      using errcode = 'P0001';
+  end if;
+
+  select string_agg(n.nspname || '.' || c.relname, ', ' order by 1)
+    into v_rem_rel
+  from pg_class c
+  join pg_namespace n on n.oid = c.relnamespace
+  where n.nspname = any(v_all_schemas)
+    and c.relkind in ('r', 'p', 'v', 'm', 'S', 'f')
+    and c.relname not like '_audit_%'
+    and (
+      case when c.relkind = 'S' then
+        has_sequence_privilege('authenticated', c.oid, 'USAGE, SELECT, UPDATE')
+        or has_sequence_privilege('anon', c.oid, 'USAGE, SELECT, UPDATE')
+        or has_sequence_privilege('public', c.oid, 'USAGE, SELECT, UPDATE')
+      else
+        has_table_privilege('authenticated', c.oid, 'SELECT, INSERT, UPDATE, DELETE, TRUNCATE, REFERENCES, TRIGGER')
+        or has_table_privilege('anon', c.oid, 'SELECT, INSERT, UPDATE, DELETE, TRUNCATE, REFERENCES, TRIGGER')
+        or has_table_privilege('public', c.oid, 'SELECT, INSERT, UPDATE, DELETE, TRUNCATE, REFERENCES, TRIGGER')
+      end
+    );
+
+  if v_rem_rel is not null then
+    raise exception 'VERIFY JANELA 031 FALHOU: relação(ões) com privilégio remanescente para authenticated/anon/PUBLIC: %', v_rem_rel
+      using errcode = 'P0001';
+  end if;
+
+  select string_agg(n.nspname || '.' || c.relname || '.' || att.attname, ', ' order by 1)
+    into v_rem_col
+  from pg_attribute att
+  join pg_class c on c.oid = att.attrelid
+  join pg_namespace n on n.oid = c.relnamespace
+  where n.nspname = any(v_all_schemas)
+    and c.relkind in ('r', 'p', 'v', 'm', 'f')
+    and c.relname not like '_audit_%'
+    and att.attnum > 0 and not att.attisdropped
+    and (
+      has_column_privilege('authenticated', c.oid, att.attname, 'SELECT, INSERT, UPDATE, REFERENCES')
+      or has_column_privilege('anon', c.oid, att.attname, 'SELECT, INSERT, UPDATE, REFERENCES')
+      or has_column_privilege('public', c.oid, att.attname, 'SELECT, INSERT, UPDATE, REFERENCES')
+    );
+
+  if v_rem_col is not null then
+    raise exception 'VERIFY JANELA 031 FALHOU: coluna(s) com privilégio remanescente para authenticated/anon/PUBLIC: %', v_rem_col
+      using errcode = 'P0001';
+  end if;
+
+  raise notice 'SUSPEND_031_COMMIT_READY rpcs_revoked=% relations_revoked=% cols_revoked=% roles=authenticated,anon,PUBLIC window_verify=PASS',
+    v_fn_cnt, v_rel_cnt, v_col_cnt;
 end;
 $$;
 

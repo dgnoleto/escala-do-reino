@@ -361,16 +361,20 @@ describe('Issue #147 — Editar dados de membro somente para administrador (pós
     assert.match(mutSection, /returning m\.updated_at into v_now/i);
     assert.match(mutSection, /v_now <= v_target_member\.updated_at/i);
 
-    // Achado #3 (6ª rodada — Opção A): barreira de admissão por inventário automático (sem lista fixa), authenticated+anon, Parte B/C e READ COMMITTED
+    // Revisão pós-7ª rodada — Opção A exaustiva: suspende 100% do universo SECURITY DEFINER + snapshot/restauração exata por aclexplode
     assert.match(admSuspend, /p\.prosecdef = true/);
-    assert.match(admSuspend, /v_scope_regex/);
+    assert.match(admSuspend, /PUBLIC_PRECHECK_OK/);
+    assert.match(admSuspend, /ACL_SNAPSHOT_B64/);
     assert.match(admSuspend, /to_regprocedure\(v_fn\.full_sig\)/);
-    assert.match(admSuspend, /from authenticated, anon/i);
-    assert.match(admSuspend, /revoke all on table %s from authenticated, anon/i);
+    assert.match(admSuspend, /from authenticated, anon, public/i);
+    assert.match(admSuspend, /revoke all on table %s from authenticated, anon, public/i);
+    assert.match(admSuspend, /revoke all on sequence %s from authenticated, anon, public/i);
+    assert.match(admSuspend, /VERIFY JANELA 031 FALHOU/);
     assert.match(admSuspend, /service_role/i);
-    assert.match(admSuspend, /pg_cron/i);
-    assert.match(admReopen, /to_regprocedure\(v_fn\.full_sig\)/);
-    assert.match(admReopen, /has_function_privilege\('authenticated', v_fn\.oid, 'EXECUTE'\)/);
+    assert.match(admReopen, /snapshot_b64/);
+    assert.match(admReopen, /aclexplode/);
+    assert.match(admReopen, /ACL_COMPARE/);
+    assert.match(admReopen, /REOPEN_031_OK/);
     assert.equal(/reactivate_church_member/i.test(admSuspend), false);
     assert.equal(/reactivate_church_member/i.test(concGuide), false);
     assert.equal(/decide_access_request\([^)]*text,\s*text\)/i.test(concGuide), false);
@@ -449,7 +453,11 @@ describe('Issue #147 — Editar dados de membro somente para administrador (pós
     assert.match(verifySql, /v_overload_count <> 1/i);
     assert.match(verifySql, /aclexplode\(v_proacl\)/i);
     assert.match(verifySql, /aclexplode\(v_effective_relacl\)/i);
-    assert.match(verifySql, /escritor\(es\) SECURITY DEFINER fora do inventário automático/i);
+    assert.match(verifySql, /universo SECURITY DEFINER/i);
+    const invInversePs1 = fs.readFileSync(path.resolve('docs/sql/concurrency/031_concurrency_invite_inverse.ps1'), 'utf8');
+    assert.match(invInversePs1, /Convite não associado a esta conta\./);
+    assert.match(invInversePs1, /redeemed_at is not null|v_i\.redeemed_at is not null/);
+    assert.match(invInversePs1, /v_i\.redeemed_by_user_id is not null/);
 
     // Achado #7 (4ª rodada): preflight executável PRÉ e PÓS-031 via to_jsonb(m)->>'contact_email'
     assert.match(preflightSql, /PRE_031_SEM_CONTACT_EMAIL/);

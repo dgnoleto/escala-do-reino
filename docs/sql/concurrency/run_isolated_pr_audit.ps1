@@ -65,9 +65,20 @@ function Drop-DisposableDb {
   & docker exec $Container psql -U supabase_admin -d postgres -c "SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE datname = '$Database' AND pid <> pg_backend_pid();" 2>&1 | Out-Null
   & docker exec $Container psql -U supabase_admin -d postgres -c "DROP DATABASE IF EXISTS $Database;" 2>&1 | Out-Null
 }
-function Copy-And-RunFile($localPath, $remoteName) {
+function Copy-And-RunFile($localPath, $remoteName, $psqlVars = @()) {
   & docker cp $localPath "${Container}:/tmp/$remoteName" 2>&1 | Out-Null
-  $out = & docker exec $Container psql -U postgres -d $Database -v ON_ERROR_STOP=1 -f "/tmp/$remoteName" 2>&1
+  $argList = @('exec', $Container, 'psql', '-U', 'postgres', '-d', $Database, '-v', 'ON_ERROR_STOP=1')
+  foreach ($v in $psqlVars) {
+    if ($v -match '^snapshot_b64=(.+)$') {
+      $snapLocal = Join-Path $tmpDir 'iso_snap.b64'
+      [System.IO.File]::WriteAllText($snapLocal, $Matches[1], $utf8NoBom)
+      & docker cp $snapLocal "${Container}:/tmp/iso_snap.b64" 2>&1 | Out-Null
+    } else {
+      $argList += '-v'; $argList += $v
+    }
+  }
+  $argList += '-f'; $argList += "/tmp/$remoteName"
+  $out = & docker @argList 2>&1
   return @{ Code = $LASTEXITCODE; Output = ($out -join "`n") }
 }
 function Write-And-RunSql($sqlText, $remoteName) {
@@ -335,10 +346,14 @@ if ($is154) {
   $migrPath = Join-Path $RepoRoot 'docs/sql/030_church_liturgy_leaders.sql'
   $verifyPath = Join-Path $RepoRoot 'docs/sql/030_verify_church_liturgy_leaders.sql'
   $suspendPath = Join-Path $RepoRoot 'docs/sql/concurrency/030_rollback_admission_suspend.sql'
+  $reopenPath = Join-Path $RepoRoot 'docs/sql/concurrency/030_rollback_admission_reopen.sql'
+  $rollbackPath = Join-Path $RepoRoot 'docs/sql/030_rollback_church_liturgy_leaders.sql'
 } else {
   $migrPath = Join-Path $RepoRoot 'docs/sql/031_update_church_member_admin.sql'
   $verifyPath = Join-Path $RepoRoot 'docs/sql/031_verify_update_church_member_admin.sql'
   $suspendPath = Join-Path $RepoRoot 'docs/sql/concurrency/031_rollback_admission_suspend.sql'
+  $reopenPath = Join-Path $RepoRoot 'docs/sql/concurrency/031_rollback_admission_reopen.sql'
+  $rollbackPath = Join-Path $RepoRoot 'docs/sql/031_rollback_update_church_member_admin.sql'
 }
 
 $headCommit = (git -C $RepoRoot rev-parse HEAD 2>$null)
@@ -389,11 +404,11 @@ try {
       (Join-Path $RepoRoot 'docs/sql/concurrency/031_concurrency_session_b.sql') `
       'escala_conc_031_session_a'
     Drop-DisposableDb
-    Log "`n--- PR #155 (sem 030): V3 Inversa (edicao x resgate, precondicao limpa) ---"
-    $v3Out = & powershell -NoProfile -ExecutionPolicy Bypass -File (Join-Path $RepoRoot 'docs/sql/concurrency/031_concurrency_invite_inverse.ps1') -Variant redeem -Container $Container -Database $Database -BaseDatabase $BaseDatabase 2>&1
+    Log "`n--- PR #155 (sem 030): Convites ordem inversa (todas variantes: issue, reissue, redeem com V3) ---"
+    $v3Out = & powershell -NoProfile -ExecutionPolicy Bypass -File (Join-Path $RepoRoot 'docs/sql/concurrency/031_concurrency_invite_inverse.ps1') -Variant all -Container $Container -Database $Database -BaseDatabase $BaseDatabase 2>&1
     Log ($v3Out -join "`n")
     Log "V3_INVERSE_EXIT=$LASTEXITCODE"
-    if ($LASTEXITCODE -ne 0) { throw "V3 inversa falhou" }
+    if ($LASTEXITCODE -ne 0) { throw "Convites ordem inversa falhou" }
   }
   Drop-DisposableDb
 
@@ -593,15 +608,23 @@ commit;
   # PONTO 2 (ANTES DA JANELA): Controle positivo em TODAS as tabelas monitoradas
   $posBefore = Invoke-PositiveControl 'ANTES_DA_JANELA' 'POS_CTRL_BEFORE'
 
-  # Ativa suspensao propria do PR
-  $rSus = Copy-And-RunFile $suspendPath 'iso_sus.sql'
+  # Ativa suspensao exaustiva (Opcao A) + captura snapshot de ACL
+  $rSus = Copy-And-RunFile $suspendPath 'iso_sus.sql' @('exposed_schemas=public')
   Log "SUSPEND_CODE=$($rSus.Code)"
-  ($rSus.Output -split "`n" | Where-Object { $_ -match 'COMMIT_READY' }) | ForEach-Object { Log $_ }
-  if ($rSus.Code -ne 0) { throw "Suspend falhou" }
+  if ($rSus.Code -ne 0) { Log $rSus.Output; throw "Suspend falhou" }
+  foreach ($l in ($rSus.Output -split "`n")) {
+    if ($l -match 'SUSPEND_|PUBLIC_PRECHECK_OK|COMMIT_READY') { Log $l }
+  }
+  $snapLine = ($rSus.Output -split "`n" | Where-Object { $_ -match 'ACL_SNAPSHOT_B64\|' } | Select-Object -First 1)
+  if (-not ($snapLine -match 'ACL_SNAPSHOT_B64\|([A-Za-z0-9+/=]+)')) {
+    throw "Snapshot de ACL (ACL_SNAPSHOT_B64) nao encontrado na saida da suspensao!"
+  }
+  $snapB64 = $Matches[1]
+  Log "ACL_SNAPSHOT_CAPTURED b64_len=$($snapB64.Length)"
 
-  # C1 + C2: Universo sem filtro
+  # C1 + C2: Universo sem filtro (Parte D.1: classificacao 'removida na suspensao')
   $univSql = @'
-\echo '--- C1. UNIVERSO COMPLETO SECURITY DEFINER SEM FILTRO (ANTES E DEPOIS DA SUSPENSAO) ---'
+\echo '--- C1. UNIVERSO COMPLETO SECURITY DEFINER SEM FILTRO (ANTES E DEPOIS DA SUSPENSAO EXAUSTIVA) ---'
 select
   b.sig,
   b.provolatile as vol_indicio,
@@ -609,10 +632,11 @@ select
   has_function_privilege('authenticated', b.oid, 'EXECUTE') as auth_after,
   b.anon_before,
   has_function_privilege('anon', b.oid, 'EXECUTE') as anon_after,
+  has_function_privilege('public', b.oid, 'EXECUTE') as public_after,
   case
-    when b.auth_before and not has_function_privilege('authenticated', b.oid, 'EXECUTE') then 'escritora (coberta pelo inventario)'
-    when has_function_privilege('authenticated', b.oid, 'EXECUTE') or has_function_privilege('anon', b.oid, 'EXECUTE') then 'chamavel e nao escritora'
-    else 'nao chamavel'
+    when b.auth_before and not has_function_privilege('authenticated', b.oid, 'EXECUTE') then 'removida na suspensao (auth_before=t -> auth_after=f)'
+    when has_function_privilege('authenticated', b.oid, 'EXECUTE') or has_function_privilege('anon', b.oid, 'EXECUTE') or has_function_privilege('public', b.oid, 'EXECUTE') then 'ERRO: permaneceu chamavel'
+    else 'nao chamavel (helper interno revogado para public/anon/authenticated)'
   end as classificacao
 from public._audit_univ_before b
 order by classificacao, b.sig;
@@ -620,9 +644,9 @@ order by classificacao, b.sig;
 \echo '--- C2. RESUMO POR CLASSIFICACAO ---'
 select
   case
-    when b.auth_before and not has_function_privilege('authenticated', b.oid, 'EXECUTE') then 'escritora (coberta pelo inventario)'
-    when has_function_privilege('authenticated', b.oid, 'EXECUTE') or has_function_privilege('anon', b.oid, 'EXECUTE') then 'chamavel e nao escritora'
-    else 'nao chamavel'
+    when b.auth_before and not has_function_privilege('authenticated', b.oid, 'EXECUTE') then 'removida na suspensao (auth_before=t -> auth_after=f)'
+    when has_function_privilege('authenticated', b.oid, 'EXECUTE') or has_function_privilege('anon', b.oid, 'EXECUTE') or has_function_privilege('public', b.oid, 'EXECUTE') then 'ERRO: permaneceu chamavel'
+    else 'nao chamavel (helper interno revogado para public/anon/authenticated)'
   end as classificacao,
   count(*) as total
 from public._audit_univ_before b
@@ -631,13 +655,13 @@ order by 1;
 '@
   $rUniv = Write-And-RunSql $univSql 'iso_univ.sql'
   Log $rUniv.Output
-  if ($rUniv.Code -ne 0) {
-    throw "Secao C1/C2 (universo) falhou com exit=$($rUniv.Code)"
+  if ($rUniv.Code -ne 0 -or $rUniv.Output -match 'ERRO: permaneceu chamavel') {
+    throw "Secao C1/C2 (universo) falhou ou deixou funcao chamavel durante a suspensao!"
   }
 
-  # C3: Transitividade por Analise Textual com Resolucao por Assinatura (regprocedure / oidvectortypes)
-  Log "--- C3. TRANSITIVIDADE POR ANALISE TEXTUAL COM RESOLUCAO POR ASSINATURA (public, app_private, auth, pg_catalog) ---"
-  Log "METODO: Analise textual (NAO prova de catalogo). Regex: ([a-z_][a-z0-9_]*\.)?([a-z_][a-z0-9_]*)\s*\( sobre prosrc sem comentarios/literais, resolvida por regprocedure / pg_get_function_identity_arguments / oidvectortypes contra pg_proc em (public, app_private, auth, pg_catalog), com registro de todas as sobrecargas candidatas e motivo da escolha. pg_depend listado apenas como informacao complementar (NAO suficiente para PL/pgSQL)."
+  # C3: Evidencia complementar — analise textual de chamadas explicitas (Parte D.1)
+  Log "--- C3. EVIDENCIA COMPLEMENTAR: ANALISE TEXTUAL DE CHAMADAS EXPLICITAS POR ASSINATURA (public, app_private, auth, pg_catalog) ---"
+  Log "ALCANCE DECLARADO (Parte D.1): evidencia complementar por analise textual (NAO prova de catalogo). Cobre apenas chamadas explicitas no texto de prosrc (sem comentarios/literais) nos esquemas previstos (public, app_private, auth, pg_catalog), sem efeitos implicitos por operadores, casts, regras ou triggers. Na suspensao exaustiva (Opcao A), TODAS as funcoes SECURITY DEFINER expostas perdem EXECUTE (42501), inclusive leituras."
   $transSql = @'
 drop table if exists public._audit_transitivity;
 create table public._audit_transitivity as
@@ -686,8 +710,8 @@ sql_syntax_words(w) as (
 roots as (
   select b.oid, b.fn_name, b.arg_types, b.sig
   from public._audit_univ_before b
-  where has_function_privilege('authenticated', b.oid, 'EXECUTE')
-     or has_function_privilege('anon', b.oid, 'EXECUTE')
+  where (b.auth_before or b.anon_before)
+    and not (b.prosrc ~* '(insert\s+into|update\s+(only\s+)?|delete\s+from)')
 ),
 extracted_raw as (
   select distinct
@@ -1028,8 +1052,8 @@ commit;
     }
     $callLine = ($rCall.Output -split "`n" | Where-Object { $_ -match 'CALLRES\|' } | Select-Object -First 1)
     $parts = if ($callLine -match 'CALLRES\|([^|]+)\|([^|]+)\|([^|]+)\|([^|]+)\|(.*)') { @($Matches[1], $Matches[2], $Matches[3], [long]$Matches[4], $Matches[5]) } else { @($fc.Name, '?', 'ERR', 0L, $rCall.Output.Trim()) }
-    $fnOk = ($parts[2] -eq '00000' -and $parts[3] -ge 1 -and $dIns -eq 0 -and $dUpd -eq 0 -and $dDel -eq 0 -and $md5Diffs -eq 0)
-    $status = if ($fnOk) { 'PASS_ZERO_WRITE' } else { 'ALERT' }
+    $fnOk = ($parts[2] -eq '42501' -and $dIns -eq 0 -and $dUpd -eq 0 -and $dDel -eq 0 -and $md5Diffs -eq 0)
+    $status = if ($fnOk) { 'PASS_DENIED_42501_ZERO_WRITE' } else { 'ALERT' }
     Log ("FN_STAT | {0,-35} | role={1} | sqlstate={2} | rows={3} | tables={4} | d_ins={5} d_upd={6} d_del={7} md5_diff={8} | {9}" -f $parts[0], $parts[1], $parts[2], $parts[3], $snapB.Count, $dIns, $dUpd, $dDel, $md5Diffs, $status)
     Write-And-RunSql "insert into public._audit_call_results values ('$($parts[0])', '$($parts[1])', '$($parts[2])', $($parts[3]), $($snapB.Count), $dIns, $dUpd, $dDel, $md5Diffs, '$status');" 'iso_cr_ins.sql' | Out-Null
     if (-not $fnOk) {
@@ -1165,6 +1189,57 @@ order by 1;
   $posAfter = Invoke-PositiveControl 'DEPOIS_DA_JANELA' 'POS_CTRL_AFTER'
 
   Write-And-RunSql "drop table if exists public._audit_univ_before, public._audit_monitored_tables, public._audit_ids, public._audit_transitivity, public._audit_call_results;" 'iso_drop_tmp.sql' | Out-Null
+
+  # ---------------------------------------------------------------------------
+  # F. Parte C (Reabertura exata: abortado + guarda de funcao nova + confirmado)
+  # ---------------------------------------------------------------------------
+  Log "`n[SECAO F] REABERTURA EXATA POR SNAPSHOT (ROLLBACK ABORTADO, GUARDA DE FUNCAO NOVA E ROLLBACK CONFIRMADO)"
+
+  # F1: Rollback abortado (reabertura exata sobre a mesma base da janela)
+  $rReopenAborted = Copy-And-RunFile $reopenPath 'iso_reopen_aborted.sql' @("snapshot_b64=$snapB64", 'rollback_mode=aborted')
+  Log "--- F1. Reabertura apos rollback ABORTADO ---"
+  Log "REOPEN_ABORTED_CODE=$($rReopenAborted.Code)"
+  ($rReopenAborted.Output -split "`n" | Where-Object { $_ -match 'NOTICE:|ERROR:|ACL_|REOPEN_' }) | ForEach-Object { Log $_ }
+  if ($rReopenAborted.Code -ne 0 -or $rReopenAborted.Output -notmatch 'acl_mismatches=0') {
+    throw "Secao F1 (reabertura abortada) falhou!"
+  }
+
+  # F2: Guarda de funcao nova fora do snapshot (Parte B.4)
+  Log "`n--- F2. Guarda de funcao nova fora do snapshot (Parte B.4) ---"
+  $rSus2 = Copy-And-RunFile $suspendPath 'iso_sus2.sql' @('exposed_schemas=public')
+  $snapLine2 = ($rSus2.Output -split "`n" | Where-Object { $_ -match 'ACL_SNAPSHOT_B64\|' } | Select-Object -First 1)
+  $null = $snapLine2 -match 'ACL_SNAPSHOT_B64\|([A-Za-z0-9+/=]+)'
+  $snapB64_2 = $Matches[1]
+  Write-And-RunSql "create function public._audit_unexpected_fn() returns void language sql security definer set search_path = '' as 'select 1'; revoke all on function public._audit_unexpected_fn() from public, authenticated, anon;" 'iso_add_unexpected.sql' | Out-Null
+  $rReopenUnexp = Copy-And-RunFile $reopenPath 'iso_reopen_unexp.sql' @("snapshot_b64=$snapB64_2", 'rollback_mode=aborted')
+  $chkPrivUnexp = Invoke-SqlAdmin $Database "select has_function_privilege('authenticated', 'public._audit_unexpected_fn()'::regprocedure, 'EXECUTE');"
+  Log "REOPEN_UNEXPECTED_CODE=$($rReopenUnexp.Code) AUTH_HAS_EXEC_ON_NEW_FN=$($chkPrivUnexp.Output.Trim())"
+  ($rReopenUnexp.Output -split "`n" | Where-Object { $_ -match 'ERROR:|REABERTURA|ACL_' }) | ForEach-Object { Log $_ }
+  if ($rReopenUnexp.Code -eq 0 -or $chkPrivUnexp.Output.Trim() -ne 'f') {
+    throw "Secao F2 falhou: reabertura deveria abortar diante de funcao nova fora do snapshot sem conceder EXECUTE!"
+  }
+  Write-And-RunSql "drop function public._audit_unexpected_fn();" 'iso_drop_unexpected.sql' | Out-Null
+  $rReopenClean2 = Copy-And-RunFile $reopenPath 'iso_reopen_clean2.sql' @("snapshot_b64=$snapB64_2", 'rollback_mode=aborted')
+  if ($rReopenClean2.Code -ne 0) { throw "Reabertura limpa pos-F2 falhou!" }
+
+  # F3: Rollback confirmado (base limpa -> instala -> suspend -> rollback COMMIT -> reopen committed)
+  Log "`n--- F3. Reabertura apos rollback CONFIRMADO (COMMIT) ---"
+  Reset-DisposableDb
+  Copy-And-RunFile $sql026Path 'iso_026_c.sql' | Out-Null
+  Copy-And-RunFile $migrPath 'iso_migr_c.sql' | Out-Null
+  $rSusC = Copy-And-RunFile $suspendPath 'iso_sus_c.sql' @('exposed_schemas=public')
+  $snapLineC = ($rSusC.Output -split "`n" | Where-Object { $_ -match 'ACL_SNAPSHOT_B64\|' } | Select-Object -First 1)
+  $null = $snapLineC -match 'ACL_SNAPSHOT_B64\|([A-Za-z0-9+/=]+)'
+  $snapB64_C = $Matches[1]
+  $rRb = Copy-And-RunFile $rollbackPath 'iso_rb_commit.sql'
+  Log "ROLLBACK_COMMIT_CODE=$($rRb.Code)"
+  if ($rRb.Code -ne 0) { Log $rRb.Output; throw "Rollback confirmado falhou!" }
+  $rReopenCommitted = Copy-And-RunFile $reopenPath 'iso_reopen_committed.sql' @("snapshot_b64=$snapB64_C", 'rollback_mode=committed')
+  Log "REOPEN_COMMITTED_CODE=$($rReopenCommitted.Code)"
+  ($rReopenCommitted.Output -split "`n" | Where-Object { $_ -match 'NOTICE:|ERROR:|ACL_|REOPEN_' }) | ForEach-Object { Log $_ }
+  if ($rReopenCommitted.Code -ne 0 -or $rReopenCommitted.Output -notmatch 'acl_mismatches=0') {
+    throw "Secao F3 (reabertura apos rollback confirmado) falhou!"
+  }
 
   Log "`nISOLATED_AUDIT_PR_${TargetPR}_OK"
 } finally {
