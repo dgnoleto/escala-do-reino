@@ -365,6 +365,7 @@ describe('Issue #147 — Editar dados de membro somente para administrador (pós
     assert.match(admSuspend, /p\.prosecdef = true/);
     assert.match(admSuspend, /PUBLIC_PRECHECK_OK/);
     assert.match(admSuspend, /ACL_OPERATION_ID/);
+    assert.match(admSuspend, /OPERATION_ID_ANCHOR/);
     assert.match(admSuspend, /ACL_SNAPSHOT_B64/);
     assert.match(admSuspend, /MAINTAIN/);
     assert.match(admSuspend, /not like '\\_audit\\_\%' escape '\\'/i);
@@ -375,7 +376,10 @@ describe('Issue #147 — Editar dados de membro somente para administrador (pós
     assert.match(admSuspend, /VERIFY JANELA 031 FALHOU/);
     assert.match(admSuspend, /service_role/i);
     assert.match(admReopen, /snapshot_b64/);
+    assert.match(admReopen, /expected_operation_id/);
     assert.match(admReopen, /P00A4/);
+    assert.match(admReopen, /P00A5/);
+    assert.match(admReopen, /P00A6/);
     assert.match(admReopen, /PRE_COMMIT_PRIV_MEASUREMENT/);
     assert.match(admReopen, /aclexplode/);
     assert.match(admReopen, /ACL_COMPARE/);
