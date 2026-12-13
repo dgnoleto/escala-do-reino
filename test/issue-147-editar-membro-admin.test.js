@@ -413,17 +413,15 @@ describe('Issue #147 — Editar dados de membro somente para administrador (pós
     const expectedSec1 = [
       '## 1. Janelas e regras fixas',
       '',
-      '- **Janela A (equalização do banco, sem front):** sábado, sem movimentação de usuários declarada pelo responsável.',
-      '  - Janela A escolhida: `[janela A escolhida pelo operador]`.',
-      '- **Janela B (deploy do front, banco já na versão nova):** dentro da mesma semana, em janela de manutenção.',
-      '  - Janela B agendada (obrigatória antes de iniciar a Janela A): `[janela B agendada pelo operador]`.',
+      '- **Janela A (equalização do banco, sem front):** sábado **26/12/2026 às 10:30**, sem deploy de front-end.',
+      '- **Janela B (deploy do front-end, banco já na versão nova):** segunda-feira **28/12/2026 às 19:00**, deploy normal do front-end.',
       '- **Regras fixas:**',
       '  - A `030` e a `031` **nunca** entram na mesma janela. Se uma das duas falhar, a outra não entra.',
       '  - A Janela A da `030` acontece primeiro; a Janela A da `031` só começa depois que a da `030` estiver aprovada.',
-      '  - As duas Janelas A ocorrem na mesma semana e antes da Janela B.',
-      '  - Cada Janela A tem seu próprio backup ou PITR marcado antes de qualquer escrita, garantindo pontos de recuperação independentes.',
+      '  - As duas Janelas A ocorrem antes da Janela B.',
+      '  - Cada Janela A tem seu próprio dump manual (`pg_dump` em formato custom) executado antes de qualquer escrita, garantindo pontos de recuperação independentes.',
       '  - A Janela B só começa com as duas Janelas A aprovadas.',
-      '  - O caminho de volta por backup/PITR segue estritamente a Seção 4 (somente após `COMMIT` confirmado ou inconclusivo nas Janelas A).',
+      '  - O caminho de volta por dump manual segue estritamente a Seção 4 (somente após `COMMIT` confirmado ou inconclusivo nas Janelas A).',
     ].join('\n');
     assert.ok(sec1.includes(expectedSec1), 'Seção 1 deve corresponder exatamente ao texto aprovado');
 
@@ -437,40 +435,42 @@ describe('Issue #147 — Editar dados de membro somente para administrador (pós
       '         to_regprocedure(\'public.remove_event_item(uuid,uuid,uuid,uuid,timestamptz)\') as remove_event_item;',
       '       ```',
       '       - Esperado: as duas colunas não nulas. Se qualquer uma for nula, parar sem alterar nada. Se a consulta falhar, parar sem alterar nada (a `026` deve ser tratada em janela separada, fora do escopo deste procedimento).',
-      '     - b) Conferir `show search_path` na mesma conexão que executará a migração, após qualquer troca de papel (`SET ROLE`), conforme a pré-condição 4 da Seção 2.',
+      '     - b) Conferir `show search_path` na mesma conexão que executará a migração, após qualquer troca de papel (`SET ROLE`), conforme a pré-condição 5 da Seção 2.',
       '     - c) Aplicar somente `docs/sql/031_update_church_member_admin.sql` (não executar a `026` nem a `030`; uma execução bem-sucedida da `031` **não** libera a `030` na mesma janela).',
     ].join('\n');
     assert.ok(sec3.includes(expectedStep2), 'Etapa 2 da Janela A deve corresponder exatamente ao texto aprovado');
 
-    // b) Texto exato da Seção 4 (reprova se perder a regra de COMMIT, escolha do ponto de recuperação ou não restauração na Janela B)
+    // b) Texto exato da Seção 4 (reprova se perder a regra de COMMIT, escolha de dump ou não restauração na Janela B)
     const expectedSec4 = [
       '## 4. Caminho de volta',
       '',
-      '- **(a) Parada por pré-condição antes de qualquer alteração no banco** (por exemplo, `026` ausente ou divergente, ou `search_path` incompatível): encerra a tentativa e **não** restaura backup ou PITR.',
-      '- **(b) Falha ou problema descoberto no banco após as Janelas A** (a restauração de backup/PITR só vale se a migração tiver feito `COMMIT`, ou se o resultado do `COMMIT` for inconclusivo):',
-      '  - Se a migração falhar antes do `COMMIT`, a transação é desfeita e o banco não muda: encerrar a tentativa sem restaurar backup ou PITR.',
+      '- **(a) Parada por pré-condição antes de qualquer alteração no banco** (por exemplo, atividade recente no banco, `026` ausente ou divergente, ou `search_path` incompatível): encerra a tentativa e **não** restaura dump.',
+      '- **(b) Falha ou problema descoberto no banco após as Janelas A** (a restauração por dump manual só vale se a migração tiver feito `COMMIT`, ou se o resultado do `COMMIT` for inconclusivo):',
+      '  - Se a migração falhar antes do `COMMIT`, a transação é desfeita e o banco não muda: encerrar a tentativa sem restaurar dump.',
       '  - Quando o resultado do `COMMIT` for inconclusivo, fazer a conferência de estado antes de decidir.',
-      '  - Ponto de recuperação a escolher caso seja necessário restaurar:',
-      '    - Para retirar apenas a `031` (mantendo a `030`): restaurar o ponto de backup/PITR marcado imediatamente antes da Janela A da `031`.',
-      '    - Para retirar a `030` (ou ambas `030` e `031`): restaurar o ponto de backup/PITR marcado imediatamente antes da Janela A da `030`.',
+      '  - Dump a escolher caso seja necessário restaurar:',
+      '    - Para retirar apenas a `031` (mantendo a `030`): restaurar o dump manual gerado imediatamente antes da Janela A da `031`.',
+      '    - Para retirar a `030` (ou ambas `030` e `031`): restaurar o dump manual gerado imediatamente antes da Janela A da `030`.',
+      '  - **Método de restauração (status: não ensaiado até rehearsal em laboratório):**',
+      '    - A rehearsal de restauração deve usar **banco de laboratório descartável** (nunca o piloto) e depende de autorização expressa da product owner.',
+      '    - Sequência prevista pelo operador com autorização explícita por ação: validar o SHA-256 do arquivo de dump correspondente -> confirmar alvo e congelamento de DDL -> executar `pg_restore --clean --if-exists --no-owner --no-privileges -d <db_url> <arquivo_dump>` -> conferir integridade e reexecutar verificações aplicáveis.',
       '  - Após qualquer restauração de banco, as aprovações das Janelas A afetadas devem ser refeitas antes de prosseguir.',
-      '  - **Não** tentar reverter por SQL; reverter o front-end caso já esteja publicado e encerrar a manutenção somente depois de o operador confirmar que o aplicativo compatível funciona normalmente com o banco restaurado.',
-      '- **(c) Falha ou reprovação na Janela B (deploy do front-end):** reimplantar o front-end anterior, com manutenção ativa durante a reimplantação. **Não** restaurar backup, porque a Janela B não altera o banco.',
+      '  - **Não** tentar reverter por SQL; reverter o front-end caso já esteja publicado (último build conhecido em `7101b9a`) e confirmar que o aplicativo compatível funciona normalmente com o banco restaurado.',
+      '- **(c) Falha ou reprovação na Janela B (deploy do front-end):** reimplantar o último build de produção conhecido (commit `7101b9a`) e confirmar. **Não** restaurar dump, porque a Janela B não altera o banco.',
     ].join('\n');
     assert.ok(sec4.includes(expectedSec4), 'Seção 4 deve corresponder exatamente ao texto aprovado');
 
-    // c) Ordem das etapas da Seção 3 por índice: Janela A -> manutenção #156 -> 026 -> 031 -> verify -> desativar manutenção -> Janela B -> deploy front -> verificação funcional
+    // c) Ordem das etapas da Seção 3 por índice: Janela A -> confirmar pré-condições -> 026 -> 031 -> verify -> Janela B -> deploy front -> verificação funcional
     const posJanelaA = sec3.indexOf('### Janela A — Equalização do banco (sem deploy de front)');
-    const posMaintA = sec3.indexOf('Ativar o modo de manutenção no front-end (`#156`) antes de qualquer alteração no banco.');
+    const posPrecondA = sec3.indexOf('Confirmar pré-condições (aviso aos usuários, checagem de atividade recente sem atividade, DDL congelado e dump manual da `031` concluído com SHA-256 registrado fora do repositório).');
     const pos026Check = sec3.indexOf('to_regprocedure(\'public.update_event_item(uuid,uuid,uuid,uuid,text,integer,integer,uuid,uuid,timestamptz)\')');
     const posApply031 = sec3.indexOf('Aplicar somente `docs/sql/031_update_church_member_admin.sql`');
     const posVerify = sec3.indexOf('Rodar `docs/sql/031_verify_update_church_member_admin.sql`');
-    const posMaintEndA = sec3.indexOf('Desativar o modo de manutenção no front-end ao fim da Janela A');
     const posJanelaB = sec3.indexOf('### Janela B — Deploy do front-end (banco já na versão nova)');
-    const posFront = sec3.indexOf('Fazer o deploy do front-end novo correspondente.');
-    const posFunc = sec3.indexOf('Executar a verificação funcional com papel real de `authenticated`');
+    const posFront = sec3.indexOf('Fazer o deploy normal do front-end novo correspondente.');
+    const posFunc = sec3.indexOf('Executar a verificação funcional imediatamente depois, pela product owner com a própria conta (`authenticated`)');
     assert.ok(
-      posJanelaA > -1 && posMaintA > posJanelaA && pos026Check > posMaintA && posApply031 > pos026Check && posVerify > posApply031 && posMaintEndA > posVerify && posJanelaB > posMaintEndA && posFront > posJanelaB && posFunc > posFront,
+      posJanelaA > -1 && posPrecondA > posJanelaA && pos026Check > posPrecondA && posApply031 > pos026Check && posVerify > posApply031 && posJanelaB > posVerify && posFront > posJanelaB && posFunc > posFront,
       'Seção 3 deve preservar a ordem completa da Janela A e da Janela B'
     );
 
@@ -528,7 +528,7 @@ describe('Issue #147 — Editar dados de membro somente para administrador (pós
   // Verificação integral por SHA-256 do procedimento aprovado:
   // Qualquer alteração em docs/sql/DEPLOY_PROCEDURE_031.md exige nova aprovação e novo registro do hash SHA-256.
   test('Integridade SHA-256 do arquivo inteiro DEPLOY_PROCEDURE_031.md (#147)', () => {
-    const APPROVED_SHA256 = 'd37d4509b4c31d51fde3f49c6fac80e991211cf23750223be0aa324e984d125f';
+    const APPROVED_SHA256 = '745d15d3fe8585fc290e8cc1af03ba574beb76c8d5cfd0334a251b033aee3368';
     const sha256 = (text) => crypto.createHash('sha256').update(text.replace(/\r\n/g, '\n'), 'utf8').digest('hex');
 
     const proc = fs.readFileSync(path.resolve('docs/sql/DEPLOY_PROCEDURE_031.md'), 'utf8');
