@@ -20,4 +20,4 @@ begin
 end
 $$;
 
-\i docs/sql/031_update_church_member_admin.sql
+\ir 031_update_church_member_admin.sql
