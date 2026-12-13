@@ -267,44 +267,27 @@ begin
     end if;
   end loop;
 
-  -- 6. Cobertura 100% do inventário automático de suspensão (Parte A, Achado #3):
-  --    Falha se existir QUALQUER função SECURITY DEFINER em public (ou app_private chamada por public)
-  --    que escreva (INSERT/UPDATE/DELETE) em tabelas de app_private e não seja capturada pelo inventário.
-  with public_bodies as (
-    select coalesce(string_agg(p.prosrc, E'\n'), '') as all_src
-    from pg_proc p
-    join pg_namespace n on n.oid = p.pronamespace
-    where n.nspname = 'public'
-  ),
-  all_secdef_writers as (
-    select distinct
-      p.oid,
-      (n.nspname || '.' || p.proname || '(' || pg_get_function_identity_arguments(p.oid) || ')') as full_sig,
-      (p.prosrc ~* v_scope_regex) as in_inventory
-    from pg_proc p
-    join pg_namespace n on n.oid = p.pronamespace
-    cross join public_bodies pb
-    where p.prosecdef = true
-      and (
-        n.nspname = 'public'
-        or (n.nspname = 'app_private' and pb.all_src ~* ('app_private\.' || p.proname || '\y'))
-      )
-      and p.prosrc ~* '(insert[[:space:]]+into|update[[:space:]]+(only[[:space:]]+)?|delete[[:space:]]+from)[[:space:]]*(app_private\.)?[a-z_][a-z0-9_]*\y'
-  )
+  -- 6. Cobertura 100% do universo SECURITY DEFINER (Opção A exaustiva, sem filtro textual):
+  --    Garante que nenhuma função SECURITY DEFINER em public ou app_private possui
+  --    proacl NULL ou EXECUTE concedido a PUBLIC (grantee = 0), precondição do snapshot/suspensão.
   select
-    count(*) filter (where in_inventory),
-    string_agg(full_sig, ', ' order by full_sig) filter (where not in_inventory)
+    count(*),
+    string_agg(n.nspname || '.' || p.proname || '(' || pg_get_function_identity_arguments(p.oid) || ')', ', ' order by 1)
+      filter (where p.proacl is null or exists (select 1 from aclexplode(p.proacl) a where a.grantee = 0))
   into v_inventory_count, v_uncovered_writers
-  from all_secdef_writers;
+  from pg_proc p
+  join pg_namespace n on n.oid = p.pronamespace
+  where n.nspname in ('public', 'app_private')
+    and p.prosecdef = true;
 
   if v_uncovered_writers is not null then
-    raise exception 'VERIFY 030 FALHOU: escritor(es) SECURITY DEFINER fora do inventário automático de suspensão: %', v_uncovered_writers;
+    raise exception 'VERIFY 030 FALHOU: função(ões) SECURITY DEFINER com proacl NULL ou EXECUTE para PUBLIC: %', v_uncovered_writers;
   end if;
 
   if v_inventory_count = 0 then
-    raise exception 'VERIFY 030 FALHOU: inventário automático de suspensão retornou 0 funções.';
+    raise exception 'VERIFY 030 FALHOU: universo SECURITY DEFINER retornou 0 funções.';
   end if;
 
-  raise notice 'VERIFY 030 (#150) APROVADO: 17/17 constraints conferidas por definição, RLS/FORCE RLS, sobrecargas=1, dono, allowlist ACL estrita (postgres / authenticated) e inventário automático de suspensão (% escritores, 0 fora do inventário) conferidos.', v_inventory_count;
+  raise notice 'VERIFY 030 (#150) APROVADO: 17/17 constraints conferidas por definição, RLS/FORCE RLS, sobrecargas=1, dono, allowlist ACL estrita (postgres / authenticated) e universo SECURITY DEFINER (% funções, 0 com PUBLIC/NULL) conferidos.', v_inventory_count;
 end;
 $$;
