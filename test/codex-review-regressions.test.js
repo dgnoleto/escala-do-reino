@@ -145,6 +145,11 @@ function setupEnvironment(options = {}) {
     addEventListener() {},
     removeEventListener() {},
   };
+  globalThis.fetch = async (url) => (
+    String(url).includes('/maintenance.json')
+      ? { ok: true, text: async () => '{"enabled":false}' }
+      : { ok: false, status: 404, text: async () => '' }
+  );
 
   Object.defineProperty(globalThis, 'navigator', {
     configurable: true,

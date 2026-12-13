@@ -11,6 +11,7 @@
  */
 
 export const MAINTENANCE_POLL_INTERVAL_MS = 45000;
+export const MAINTENANCE_RETRY_INTERVAL_MS = 10000;
 export const MAINTENANCE_JSON_PATH = '/maintenance.json';
 export const MAINTENANCE_ERROR_CODE = 'MAINTENANCE_MODE';
 export const MAINTENANCE_ERROR_MESSAGE =
@@ -68,15 +69,22 @@ export function isEmailInBypassList(email, bypassAccounts = getDefaultBypassRaw(
 /**
  * Interpreta a resposta HTTP de `/maintenance.json`.
  *
- * - `!ok` (ex.: 404 ou erro HTTP): preserva `lastKnownEnabled`.
+ * - `!ok` (ex.: 404 ou erro HTTP):
+ *   - Sem leitura válida prévia (`hasValidLoad = false`): falha fechado (`enabled: true`).
+ *   - Após leitura válida (`hasValidLoad = true`): preserva `lastKnownEnabled`.
  * - `ok` com JSON malformado, objeto inválido ou `enabled` não booleano: falha fechado (`enabled: true`).
  *
- * @param {{ ok: boolean, text?: string, lastKnownEnabled?: boolean }} params
+ * @param {{ ok: boolean, text?: string, lastKnownEnabled?: boolean, hasValidLoad?: boolean }} params
  * @returns {{ enabled: boolean, valid: boolean }}
  */
-export function resolveMaintenanceResponse({ ok, text = '', lastKnownEnabled = false }) {
+export function resolveMaintenanceResponse({
+  ok,
+  text = '',
+  lastKnownEnabled = false,
+  hasValidLoad = true,
+}) {
   if (!ok) {
-    return { enabled: Boolean(lastKnownEnabled), valid: false };
+    return { enabled: hasValidLoad ? Boolean(lastKnownEnabled) : true, valid: false };
   }
 
   try {
@@ -92,18 +100,21 @@ export function resolveMaintenanceResponse({ ok, text = '', lastKnownEnabled = f
 
 /**
  * Busca `/maintenance.json` exigindo `Cache-Control: no-store`.
- * Em falha de rede ou 404, mantém `lastKnownEnabled`.
+ * Sem leitura válida prévia, falha fechado (`enabled: true`).
+ * Após leitura válida, falha de rede ou 404 mantém `lastKnownEnabled`.
  *
  * @param {typeof fetch} [fetchImpl]
  * @param {boolean} [lastKnownEnabled]
+ * @param {boolean} [hasValidLoad]
  * @returns {Promise<{ enabled: boolean, valid: boolean }>}
  */
 export async function fetchMaintenanceStatus(
   fetchImpl = globalThis.fetch,
-  lastKnownEnabled = false
+  lastKnownEnabled = false,
+  hasValidLoad = true
 ) {
   if (typeof fetchImpl !== 'function') {
-    return { enabled: Boolean(lastKnownEnabled), valid: false };
+    return { enabled: hasValidLoad ? Boolean(lastKnownEnabled) : true, valid: false };
   }
 
   try {
@@ -116,13 +127,13 @@ export async function fetchMaintenanceStatus(
     });
 
     if (!response || !response.ok) {
-      return resolveMaintenanceResponse({ ok: false, lastKnownEnabled });
+      return resolveMaintenanceResponse({ ok: false, lastKnownEnabled, hasValidLoad });
     }
 
     const text = await response.text();
-    return resolveMaintenanceResponse({ ok: true, text, lastKnownEnabled });
+    return resolveMaintenanceResponse({ ok: true, text, lastKnownEnabled, hasValidLoad });
   } catch {
-    return resolveMaintenanceResponse({ ok: false, lastKnownEnabled });
+    return resolveMaintenanceResponse({ ok: false, lastKnownEnabled, hasValidLoad });
   }
 }
 

@@ -147,6 +147,12 @@ function setupEnvironment(options = {}) {
     },
   };
 
+  globalThis.fetch = async (url) => (
+    String(url).includes('/maintenance.json')
+      ? { ok: true, text: async () => '{"enabled":false}' }
+      : { ok: false, status: 404, text: async () => '' }
+  );
+
   globalThis.document = {
     visibilityState: 'visible',
     addEventListener(name, callback) {

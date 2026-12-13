@@ -402,7 +402,6 @@ export function AuthProvider({ children }) {
       }
 
       setSession(newSession);
-      syncMaintenanceBypassEmail(newSession?.user?.email ?? null);
 
       if (transition.type === 'LOGOUT' || transition.type === 'UNAUTHENTICATED') {
         syncMaintenanceBypassEmail(null);
@@ -440,6 +439,7 @@ export function AuthProvider({ children }) {
       }
 
       if (transition.type === 'ACCOUNT_SWITCH') {
+        syncMaintenanceBypassEmail(null);
         // Troca efetiva de conta (usuário A -> usuário B).
         // Limpa o storage para garantir isolamento e evitar vazamento de dados.
         sessionIdRef.current += 1;

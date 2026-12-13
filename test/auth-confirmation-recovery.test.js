@@ -144,6 +144,11 @@ function setupTestEnvironment({
     removeEventListener: win.removeEventListener,
   };
   Object.defineProperty(globalThis, 'navigator', { configurable: true, value: { onLine: true } });
+  globalThis.fetch = async (url) => (
+    String(url).includes('/maintenance.json')
+      ? { ok: true, text: async () => '{"enabled":false}' }
+      : { ok: false, status: 404, text: async () => '' }
+  );
 
   const authCalls = [];
   const rpcCalls = [];

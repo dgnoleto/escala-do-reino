@@ -9,6 +9,7 @@ import fs from 'node:fs';
 
 import {
   MAINTENANCE_POLL_INTERVAL_MS,
+  MAINTENANCE_RETRY_INTERVAL_MS,
   MAINTENANCE_ERROR_CODE,
   parseBypassAccounts,
   isEmailInBypassList,
@@ -34,8 +35,9 @@ await build({
   stdin: {
     contents: `
       export { AuthGate, MaintenanceController } from './src/App.jsx';
+      export { default as LoginPage } from './src/components/LoginPage.jsx';
       export { default as MaintenancePage, MAINTENANCE_TITLE, MAINTENANCE_BODY } from './src/components/MaintenancePage.jsx';
-      export { setMaintenanceState, resetMaintenanceState } from './src/lib/maintenanceMode.js';
+      export { setMaintenanceState, resetMaintenanceState, isMaintenanceBlocked } from './src/lib/maintenanceMode.js';
     `,
     resolveDir: process.cwd(),
     loader: 'jsx',
@@ -51,7 +53,6 @@ await build({
       builder.onResolve({ filter: /context\/AuthContext$/ }, () => ({ path: 'auth-stub', namespace: 'i156' }));
       builder.onResolve({ filter: /context\/AppContext$/ }, () => ({ path: 'app-stub', namespace: 'i156' }));
       builder.onResolve({ filter: /components\/ChurchHomePage$/ }, () => ({ path: 'home-stub', namespace: 'i156' }));
-      builder.onResolve({ filter: /components\/LoginPage$/ }, () => ({ path: 'login-stub', namespace: 'i156' }));
       builder.onResolve({ filter: /components\/InitializingPage$/ }, () => ({ path: 'init-stub', namespace: 'i156' }));
       builder.onResolve({ filter: /components\/InvitationFlowPage$/ }, () => ({ path: 'invite-stub', namespace: 'i156' }));
       builder.onLoad({ filter: /.*/, namespace: 'i156' }, ({ path: name }) => {
@@ -77,7 +78,6 @@ await build({
         }
         const tagMap = {
           'home-stub': 'church-home-page',
-          'login-stub': 'login-page',
           'init-stub': 'initializing-page',
           'invite-stub': 'invitation-flow-page',
         };
@@ -98,17 +98,36 @@ const bundled = await import(pathToFileURL(bundlePath).href);
 const {
   AuthGate,
   MaintenanceController,
+  LoginPage,
   MAINTENANCE_TITLE,
   MAINTENANCE_BODY,
   setMaintenanceState: setBundledMaintenanceState,
   resetMaintenanceState: resetBundledMaintenanceState,
+  isMaintenanceBlocked: isBundledMaintenanceBlocked,
 } = bundled;
 
 function collectText(node) {
   if (!node) return '';
   if (typeof node === 'string') return node;
+  if (Array.isArray(node)) return node.map(collectText).join(' ');
   if (Array.isArray(node.children)) return node.children.map(collectText).join(' ');
   return '';
+}
+
+function createDeferred() {
+  let resolve;
+  let reject;
+  const promise = new Promise((res, rej) => {
+    resolve = res;
+    reject = rej;
+  });
+  return { promise, resolve, reject };
+}
+
+async function flushMicrotasks() {
+  await Promise.resolve();
+  await Promise.resolve();
+  await Promise.resolve();
 }
 
 describe('Issue #156 — Modo de manutenção no front-end (sem banco)', () => {
@@ -120,6 +139,15 @@ describe('Issue #156 — Modo de manutenção no front-end (sem banco)', () => {
       session: null,
       signOut: async () => {},
       reloadChurchAccess: async () => {},
+      signInWithGoogle: async () => {},
+      signInWithPassword: async () => ({}),
+      signUpWithPassword: async () => ({}),
+      resetPasswordForEmail: async () => ({}),
+      updateUserPassword: async () => ({}),
+      checkSession: async () => {},
+      authError: null,
+      setAuthError: () => {},
+      isConfigured: true,
       pendingInviteToken: null,
       clearPendingInviteToken: () => {},
       isPasswordRecovery: false,
@@ -138,88 +166,230 @@ describe('Issue #156 — Modo de manutenção no front-end (sem banco)', () => {
     assert.equal(parsed.enabled, false);
   });
 
-  test('2. Parser de /maintenance.json: 404/rede preserva último estado; conteúdo inválido falha fechado', async () => {
-    // Carga inicial com 404 -> false
+  test('2. Parser de /maintenance.json: primeira carga falha fechado; após leitura válida preserva último estado em 404/rede', async () => {
     let capturedOptions = null;
-    const res404 = await fetchMaintenanceStatus(async (_url, opts) => {
+    // Primeira carga (hasValidLoad = false) com 404 -> falha fechado (enabled: true)
+    const first404 = await fetchMaintenanceStatus(async (_url, opts) => {
       capturedOptions = opts;
       return { ok: false, status: 404, text: async () => '' };
-    }, false);
-    assert.equal(res404.enabled, false);
+    }, false, false);
+    assert.equal(first404.enabled, true);
+    assert.equal(first404.valid, false);
     assert.equal(capturedOptions.cache, 'no-store');
     assert.equal(capturedOptions.headers['Cache-Control'], 'no-store');
 
-    // Falha de rede após manutenção já ativa -> preserva true
-    const resNetErr = await fetchMaintenanceStatus(async () => {
+    // Primeira carga com erro de rede -> falha fechado (enabled: true)
+    const firstNetErr = await fetchMaintenanceStatus(async () => {
       throw new Error('Network failure');
-    }, true);
-    assert.equal(resNetErr.enabled, true);
+    }, false, false);
+    assert.equal(firstNetErr.enabled, true);
+    assert.equal(firstNetErr.valid, false);
 
-    // JSON malformado -> falha fechado (enabled: true)
-    assert.equal(resolveMaintenanceResponse({ ok: true, text: '{invalido', lastKnownEnabled: false }).enabled, true);
-    // enabled não booleano -> falha fechado (enabled: true)
-    assert.equal(resolveMaintenanceResponse({ ok: true, text: '{"enabled":"false"}', lastKnownEnabled: false }).enabled, true);
-    assert.equal(resolveMaintenanceResponse({ ok: true, text: '{}', lastKnownEnabled: false }).enabled, true);
-    // JSON válido false -> false
-    assert.equal(resolveMaintenanceResponse({ ok: true, text: '{"enabled":false}', lastKnownEnabled: true }).enabled, false);
+    // Após leitura válida (hasValidLoad = true), falha de rede preserva último estado válido (false -> false, true -> true)
+    assert.equal(resolveMaintenanceResponse({ ok: false, lastKnownEnabled: false, hasValidLoad: true }).enabled, false);
+    assert.equal(resolveMaintenanceResponse({ ok: false, lastKnownEnabled: true, hasValidLoad: true }).enabled, true);
+
+    // JSON malformado ou enabled não booleano -> sempre falha fechado (enabled: true)
+    assert.equal(resolveMaintenanceResponse({ ok: true, text: '{invalido', lastKnownEnabled: false, hasValidLoad: true }).enabled, true);
+    assert.equal(resolveMaintenanceResponse({ ok: true, text: '{"enabled":"false"}', lastKnownEnabled: false, hasValidLoad: true }).enabled, true);
+    assert.equal(resolveMaintenanceResponse({ ok: true, text: '{}', lastKnownEnabled: false, hasValidLoad: true }).enabled, true);
+    assert.equal(resolveMaintenanceResponse({ ok: true, text: '{"enabled":false}', lastKnownEnabled: true, hasValidLoad: true }).enabled, false);
   });
 
-  test('3. Bypass aceita apenas e-mails normalizados da lista configurada; admin comum e atalhos são bloqueados', () => {
-    const rawBypass = ' Operador@Exemplo.Org , po@exemplo.org ';
-    const parsed = parseBypassAccounts(rawBypass);
-    assert.equal(parsed.has('operador@exemplo.org'), true);
-    assert.equal(parsed.has('po@exemplo.org'), true);
+  test('3. Primeira carga com erro de rede bloqueia app, tenta novamente em 10 s e libera após leitura válida', async (t) => {
+    t.mock.timers.enable({ apis: ['setInterval'] });
+    assert.equal(MAINTENANCE_RETRY_INTERVAL_MS, 10000);
+    assert.equal(MAINTENANCE_POLL_INTERVAL_MS, 45000);
 
-    assert.equal(isEmailInBypassList('  OPERADOR@exemplo.org ', rawBypass), true);
-    assert.equal(isEmailInBypassList('membro.comum@exemplo.org', rawBypass), false);
+    let attempt = 0;
+    const fakeFetch = async () => {
+      attempt += 1;
+      if (attempt === 1) {
+        throw new Error('Offline na carga inicial');
+      }
+      return {
+        ok: true,
+        text: async () => JSON.stringify({ enabled: false }),
+      };
+    };
+
+    globalThis.__i156Auth = {
+      ...globalThis.__i156Auth,
+      authState: 'access_granted',
+      session: { user: { id: 'uid-comum', email: 'membro@exemplo.org' } },
+    };
+
+    let renderer;
+    await act(async () => {
+      renderer = TestRenderer.create(
+        React.createElement(
+          MaintenanceController,
+          {
+            fetchImpl: fakeFetch,
+            pollIntervalMs: MAINTENANCE_POLL_INTERVAL_MS,
+            retryIntervalMs: MAINTENANCE_RETRY_INTERVAL_MS,
+          },
+          ({ maintenanceEnabled, onRetryMaintenance }) =>
+            React.createElement(AuthGate, { maintenanceEnabled, onRetryMaintenance })
+        )
+      );
+      await flushMicrotasks();
+    });
+
+    // Após erro de rede na primeira carga, app permanece bloqueado (sem acesso a ChurchHomePage)
+    assert.equal(attempt, 1);
+    assert.equal(renderer.root.findAllByProps({ 'data-testid': 'church-home-page' }).length, 0);
+    assert.ok(collectText(renderer.toJSON()).includes(MAINTENANCE_TITLE));
+
+    // Avança 10 s -> nova tentativa obtém enabled: false válido e libera o app
+    await act(async () => {
+      t.mock.timers.tick(MAINTENANCE_RETRY_INTERVAL_MS);
+      await flushMicrotasks();
+    });
+
+    assert.equal(attempt, 2);
+    assert.equal(renderer.root.findAllByProps({ 'data-testid': 'church-home-page' }).length, 1);
+  });
+
+  test('4. Buscas sobrepostas: resposta antiga com enabled: false não reabre app após true mais recente', async (t) => {
+    t.mock.timers.enable({ apis: ['setInterval'] });
+    const d1 = createDeferred();
+    const d2 = createDeferred();
+    let callCount = 0;
+    const fakeFetch = () => {
+      callCount += 1;
+      if (callCount === 1) return d1.promise;
+      return d2.promise;
+    };
+
+    globalThis.__i156Auth = {
+      ...globalThis.__i156Auth,
+      authState: 'access_granted',
+      session: { user: { id: 'uid-comum', email: 'membro@exemplo.org' } },
+    };
+
+    let latestProps = null;
+    let renderer;
+    await act(async () => {
+      renderer = TestRenderer.create(
+        React.createElement(
+          MaintenanceController,
+          { fetchImpl: fakeFetch },
+          (props) => {
+            latestProps = props;
+            return React.createElement(AuthGate, props);
+          }
+        )
+      );
+    });
+    assert.equal(callCount, 1);
+
+    // Dispara segunda busca via tick de retry (10 s) antes da primeira busca terminar
+    await act(async () => {
+      t.mock.timers.tick(MAINTENANCE_RETRY_INTERVAL_MS);
+    });
+    assert.equal(callCount, 2);
+
+    // Busca mais recente (#2) resolve primeiro com enabled: true
+    await act(async () => {
+      d2.resolve({ ok: true, text: async () => JSON.stringify({ enabled: true }) });
+      await flushMicrotasks();
+    });
+    assert.ok(collectText(renderer.toJSON()).includes(MAINTENANCE_TITLE));
+    assert.equal(renderer.root.findAllByProps({ 'data-testid': 'church-home-page' }).length, 0);
+
+    // Busca antiga (#1) resolve depois com enabled: false -> DEVE ser descartada!
+    await act(async () => {
+      d1.resolve({ ok: true, text: async () => JSON.stringify({ enabled: false }) });
+      await flushMicrotasks();
+    });
+
+    assert.equal(latestProps?.maintenanceEnabled, true);
+    assert.ok(collectText(renderer.toJSON()).includes(MAINTENANCE_TITLE), 'Resposta obsoleta não pode reabrir a aplicação');
+    assert.equal(renderer.root.findAllByProps({ 'data-testid': 'church-home-page' }).length, 0);
+    act(() => {
+      renderer.unmount();
+    });
+  });
+
+  test('5. Bypass exige confirmação via getUser(): sessão persistida falsa ou erro de getUser() ficam bloqueados', async () => {
+    const rawBypass = ' Operador@Exemplo.Org , po@exemplo.org ';
+    assert.equal(isEmailInBypassList('  PO@exemplo.org ', rawBypass), true);
     assert.equal(isEmailInBypassList('admin.igreja@exemplo.org', rawBypass), false);
 
-    // Simula tentativas espúrias via query string, hash e localStorage: nenhuma concede bypass
+    // Tentativas espúrias via query string, hash e localStorage não concedem bypass
     globalThis.window = {
       location: { search: '?bypass=true&maintenance=false', hash: '#/invite?token=abc&bypass=1' },
       localStorage: { getItem: () => 'true' },
     };
 
-    // Administrador comum de igreja (is_admin: true), fora da lista de bypass
-    setBundledMaintenanceState({
-      enabled: true,
-      initialized: true,
-      bypassAccountsRaw: rawBypass,
-      bypassEmail: 'admin.igreja@exemplo.org',
-    });
+    // Caso A: sessão persistida traz e-mail da lista, mas getUser() retorna outro e-mail -> SEM bypass
     globalThis.__i156Auth = {
+      ...globalThis.__i156Auth,
       authState: 'access_granted',
-      session: { user: { id: 'uid-admin-comum', email: 'admin.igreja@exemplo.org' } },
+      session: { user: { id: 'uid-spoof', email: 'po@exemplo.org' } },
       churchAccess: { is_admin: true, church_name: 'Igreja Teste' },
-      signOut: async () => {},
-      reloadChurchAccess: async () => {},
-      pendingInviteToken: 'tok-invite',
-      clearPendingInviteToken: () => {},
-      isPasswordRecovery: false,
     };
 
     let renderer;
-    act(() => {
+    await act(async () => {
       renderer = TestRenderer.create(
-        React.createElement(AuthGate, { maintenanceEnabled: true, onRetryMaintenance: () => {} })
+        React.createElement(AuthGate, {
+          maintenanceEnabled: true,
+          onRetryMaintenance: () => {},
+          bypassAccountsRaw: rawBypass,
+          getUserFn: async () => ({ data: { user: { id: 'uid-spoof', email: 'outro@exemplo.org' } }, error: null }),
+        })
       );
+      await flushMicrotasks();
     });
-    const text = collectText(renderer.toJSON());
-    assert.ok(text.includes(MAINTENANCE_TITLE), 'Admin comum fora da lista deve ver tela de manutenção');
-    assert.ok(text.includes(MAINTENANCE_BODY));
+    const blockedText = collectText(renderer.toJSON());
+    assert.ok(blockedText.includes(MAINTENANCE_TITLE));
+    assert.ok(blockedText.includes(MAINTENANCE_BODY));
     assert.equal(renderer.root.findAllByProps({ 'data-testid': 'church-home-page' }).length, 0);
-    assert.equal(renderer.root.findAllByProps({ 'data-testid': 'invitation-flow-page' }).length, 0);
+    assert.equal(isBundledMaintenanceBlocked(), true);
+
+    // Caso B: getUser() retorna erro -> SEM bypass
+    await act(async () => {
+      renderer.update(
+        React.createElement(AuthGate, {
+          maintenanceEnabled: true,
+          onRetryMaintenance: () => {},
+          bypassAccountsRaw: rawBypass,
+          getUserFn: async () => ({ data: { user: null }, error: new Error('JWT inválido') }),
+        })
+      );
+      await flushMicrotasks();
+    });
+    const blockedTextB = collectText(renderer.toJSON());
+    assert.ok(blockedTextB.includes(MAINTENANCE_TITLE));
+    assert.ok(blockedTextB.includes(MAINTENANCE_BODY));
+    assert.equal(renderer.root.findAllByProps({ 'data-testid': 'church-home-page' }).length, 0);
+    assert.equal(isBundledMaintenanceBlocked(), true);
+
+    // Caso C: getUser() confirma e-mail da lista -> bypass liberado com banner
+    await act(async () => {
+      renderer.update(
+        React.createElement(AuthGate, {
+          maintenanceEnabled: true,
+          onRetryMaintenance: () => {},
+          bypassAccountsRaw: rawBypass,
+          getUserFn: async () => ({ data: { user: { id: 'uid-po', email: 'PO@exemplo.org' } }, error: null }),
+        })
+      );
+      await flushMicrotasks();
+    });
+    assert.equal(renderer.root.findAllByProps({ 'data-testid': 'church-home-page' }).length, 1);
+    assert.ok(collectText(renderer.toJSON()).includes('Modo de manutenção ativo (acesso autorizado para verificação).'));
+    assert.equal(isBundledMaintenanceBlocked(), false);
   });
 
-  test('4. Tela de manutenção exibe texto aprovado, botão Tentar novamente e acesso discreto para verificação', () => {
+  test('6. Tela de verificação na manutenção exibe só login (esconde cadastro e recuperação); fora nada muda', () => {
     globalThis.__i156Auth = {
+      ...globalThis.__i156Auth,
       authState: 'unauthenticated',
       session: null,
-      signOut: async () => {},
-      reloadChurchAccess: async () => {},
-      pendingInviteToken: null,
-      clearPendingInviteToken: () => {},
-      isPasswordRecovery: false,
+      pendingInviteToken: 'tok-convite-ignorado-na-manutencao',
     };
 
     let renderer;
@@ -234,22 +404,34 @@ describe('Issue #156 — Modo de manutenção no front-end (sem banco)', () => {
     assert.ok(text.includes(MAINTENANCE_BODY));
     assert.ok(text.includes('Tentar novamente'));
     assert.ok(text.includes('Acesso para verificação'));
-    assert.equal(renderer.root.findAllByProps({ 'data-testid': 'login-page' }).length, 0);
 
-    // Clicar em "Acesso para verificação" abre somente a tela de login
     const buttons = renderer.root.findAllByType('button');
-    const verifyBtn = buttons.find((b) => collectText(b.props).includes('Acesso para verificação') || b.children.some((c) => collectText(c).includes('Acesso para verificação')));
+    const verifyBtn = buttons.find((b) => collectText(b).includes('Acesso para verificação'));
     assert.ok(verifyBtn, 'Botão discreto "Acesso para verificação" deve existir');
 
     act(() => {
       verifyBtn.props.onClick();
     });
-    assert.equal(renderer.root.findAllByProps({ 'data-testid': 'login-page' }).length, 1);
+
+    const loginText = collectText(renderer.toJSON());
+    assert.ok(renderer.root.findAllByProps({ id: 'btn-email-login' }).length === 1, 'Login por e-mail deve estar disponível');
+    assert.equal(loginText.includes('Esqueci a senha'), false, 'Recuperação de senha deve ficar oculta na manutenção');
+    assert.equal(loginText.includes('Cadastre-se'), false, 'Cadastro deve ficar oculto na manutenção');
+    assert.equal(loginText.includes('Criar conta'), false, 'Primeiro acesso / cadastro deve ficar oculto na manutenção');
+
+    // Fora da manutenção, LoginPage mantém cadastro e recuperação normalmente
+    globalThis.__i156Auth = { ...globalThis.__i156Auth, pendingInviteToken: null };
+    let normalRenderer;
+    act(() => {
+      normalRenderer = TestRenderer.create(React.createElement(LoginPage));
+    });
+    const normalText = collectText(normalRenderer.toJSON());
+    assert.ok(normalText.includes('Esqueci a senha'));
+    assert.ok(normalText.includes('Cadastre-se'));
   });
 
-  test('5. Polling periódico (45 s) bloqueia sessão aberta quando manutenção ativa e libera conta em bypass', async (t) => {
+  test('7. Polling periódico (45 s) bloqueia sessão aberta quando manutenção ativa após carga válida', async (t) => {
     t.mock.timers.enable({ apis: ['setInterval'] });
-    assert.equal(MAINTENANCE_POLL_INTERVAL_MS, 45000);
 
     let remoteEnabled = false;
     const fakeFetch = async () => ({
@@ -258,13 +440,9 @@ describe('Issue #156 — Modo de manutenção no front-end (sem banco)', () => {
     });
 
     globalThis.__i156Auth = {
+      ...globalThis.__i156Auth,
       authState: 'access_granted',
       session: { user: { id: 'uid-comum', email: 'membro@exemplo.org' } },
-      signOut: async () => {},
-      reloadChurchAccess: async () => {},
-      pendingInviteToken: null,
-      clearPendingInviteToken: () => {},
-      isPasswordRecovery: false,
     };
 
     let renderer;
@@ -277,51 +455,51 @@ describe('Issue #156 — Modo de manutenção no front-end (sem banco)', () => {
             React.createElement(AuthGate, { maintenanceEnabled, onRetryMaintenance })
         )
       );
-      await Promise.resolve();
-      await Promise.resolve();
+      await flushMicrotasks();
     });
 
-    // Inicialmente enabled: false -> usuário comum vê ChurchHomePage
     assert.equal(renderer.root.findAllByProps({ 'data-testid': 'church-home-page' }).length, 1);
 
-    // Ativa manutenção no arquivo remoto e avança o timer de 45 s
     remoteEnabled = true;
     await act(async () => {
       t.mock.timers.tick(MAINTENANCE_POLL_INTERVAL_MS);
-      await Promise.resolve();
-      await Promise.resolve();
+      await flushMicrotasks();
     });
 
-    // Sessão aberta do usuário comum é bloqueada
     assert.equal(renderer.root.findAllByProps({ 'data-testid': 'church-home-page' }).length, 0);
     assert.ok(collectText(renderer.toJSON()).includes(MAINTENANCE_TITLE));
 
-    // Conta da PO em bypass mantém acesso com aviso de manutenção ativa
-    setBundledMaintenanceState({
-      enabled: true,
-      initialized: true,
-      bypassAccountsRaw: 'po@exemplo.org',
-      bypassEmail: 'po@exemplo.org',
-    });
+    // Conta da PO em bypass mantém acesso após ativação pelo polling (confirmada via getUser())
     globalThis.__i156Auth = {
       ...globalThis.__i156Auth,
       session: { user: { id: 'uid-po', email: 'po@exemplo.org' } },
     };
-    act(() => {
+    await act(async () => {
       renderer.update(
-        React.createElement(AuthGate, {
-          maintenanceEnabled: true,
-          onRetryMaintenance: () => {},
-        })
+        React.createElement(
+          MaintenanceController,
+          { fetchImpl: fakeFetch, pollIntervalMs: MAINTENANCE_POLL_INTERVAL_MS },
+          ({ maintenanceEnabled, onRetryMaintenance }) =>
+            React.createElement(AuthGate, {
+              maintenanceEnabled,
+              onRetryMaintenance,
+              bypassAccountsRaw: 'po@exemplo.org',
+              getUserFn: async () => ({ data: { user: { id: 'uid-po', email: 'po@exemplo.org' } }, error: null }),
+            })
+        )
       );
+      await flushMicrotasks();
     });
-    // Obs.: AuthGate lê bypass via import.meta.env quando bypassAccountsRaw não vem de env;
-    // validamos isEmailInBypassList diretamente e que AuthGate exibe banner quando hasBypass é true.
+    assert.equal(renderer.root.findAllByProps({ 'data-testid': 'church-home-page' }).length, 1);
+    assert.ok(collectText(renderer.toJSON()).includes('Modo de manutenção ativo (acesso autorizado para verificação).'));
     assert.equal(isEmailInBypassList('po@exemplo.org', 'po@exemplo.org'), true);
-    assert.equal(isMaintenanceBlocked(), false);
+    assert.equal(isBundledMaintenanceBlocked(), false);
+    act(() => {
+      renderer.unmount();
+    });
   });
 
-  test('6. Guarda do cliente Supabase e dos *Service.js bloqueia RPCs sem chamada de rede', async () => {
+  test('8. Guarda do cliente Supabase e dos *Service.js bloqueia RPCs e Storage sem chamada de rede', async () => {
     let rpcCalls = 0;
     const rawMock = {
       auth: { getSession: async () => ({ data: { session: null } }) },
@@ -346,7 +524,6 @@ describe('Issue #156 — Modo de manutenção no front-end (sem banco)', () => {
     };
     const guardedClient = wrapSupabaseWithMaintenanceGuard(rawMock);
 
-    // Ativa manutenção sem bypass
     setMaintenanceState({
       enabled: true,
       initialized: true,
@@ -355,7 +532,6 @@ describe('Issue #156 — Modo de manutenção no front-end (sem banco)', () => {
     });
     assert.equal(isMaintenanceBlocked(), true);
 
-    // 1) Cliente centralizado bloqueia rpc, schema.rpc e storage sem chamar rawMock
     const r1 = await guardedClient.rpc('list_church_teams', {});
     assert.equal(r1.error?.code, MAINTENANCE_ERROR_CODE);
     const r2 = await guardedClient.schema('public').rpc('get_my_church_access');
@@ -364,7 +540,6 @@ describe('Issue #156 — Modo de manutenção no front-end (sem banco)', () => {
     assert.equal(r3.error?.code, MAINTENANCE_ERROR_CODE);
     assert.equal(rpcCalls, 0);
 
-    // 2) Serviços (*Service.js) bloqueiam mesmo recebendo rawMock direto (sem wrapper)
     await assert.rejects(
       () => fetchChurchTeams({ supabase: rawMock, churchId: 'c1' }),
       (err) => err.code === MAINTENANCE_ERROR_CODE
@@ -376,6 +551,7 @@ describe('Issue #156 — Modo de manutenção no front-end (sem banco)', () => {
     const cancelRes = await fetchCancellationReasonsRemote(rawMock, 'c1');
     assert.equal(cancelRes.success, false);
     assert.equal(cancelRes.rawError?.code, MAINTENANCE_ERROR_CODE);
+
     const churchCmdResult = await dispatchChurchCreation({
       supabaseClient: rawMock,
       storage: {
@@ -395,7 +571,6 @@ describe('Issue #156 — Modo de manutenção no front-end (sem banco)', () => {
     assert.equal(churchCmdResult.status, 'UNCERTAIN');
     assert.equal(rpcCalls, 0, 'Nenhuma RPC pode ser disparada durante manutenção sem bypass');
 
-    // 3) Com bypass autorizado, o serviço executa a RPC normalmente
     setMaintenanceState({
       enabled: true,
       initialized: true,

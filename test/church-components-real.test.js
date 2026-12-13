@@ -73,6 +73,11 @@ function setup(options = {}) {
   globalThis.window = { sessionStorage: storage, addEventListener() {}, removeEventListener() {} };
   globalThis.document = { visibilityState: 'visible', addEventListener() {}, removeEventListener() {} };
   Object.defineProperty(globalThis, 'navigator', { configurable: true, value: { onLine: true } });
+  globalThis.fetch = async (url) => (
+    String(url).includes('/maintenance.json')
+      ? { ok: true, text: async () => '{"enabled":false}' }
+      : { ok: false, status: 404, text: async () => '' }
+  );
 
   const creation = deferred();
   const accessAfterCreation = deferred();
@@ -301,6 +306,11 @@ describe('Testes com Componentes de Produção e React Test Renderer (Execução
     };
     globalThis.document = { visibilityState: 'visible', addEventListener() {}, removeEventListener() {} };
     Object.defineProperty(globalThis, 'navigator', { configurable: true, value: { onLine: true } });
+    globalThis.fetch = async (url) => (
+      String(url).includes('/maintenance.json')
+        ? { ok: true, text: async () => '{"enabled":false}' }
+        : { ok: false, status: 404, text: async () => '' }
+    );
     const a = { church_id: 'church-a', church_name: 'Igreja A', member_id: 'member-a', display_name: 'Teste', is_admin: true };
     const b = { church_id: 'church-b', church_name: 'Igreja B', member_id: 'member-b', display_name: 'Teste', is_admin: false };
     let finishBackground;
@@ -373,6 +383,11 @@ describe('Testes com Componentes de Produção e React Test Renderer (Execução
     };
     globalThis.document = { visibilityState: 'visible', addEventListener() {}, removeEventListener() {} };
     Object.defineProperty(globalThis, 'navigator', { configurable: true, value: { onLine: true } });
+    globalThis.fetch = async (url) => (
+      String(url).includes('/maintenance.json')
+        ? { ok: true, text: async () => '{"enabled":false}' }
+        : { ok: false, status: 404, text: async () => '' }
+    );
     const a = { church_id: 'church-a', church_name: 'Igreja A', member_id: 'member-a', display_name: 'Teste', is_admin: true };
     const b = { church_id: 'church-b', church_name: 'Igreja B', member_id: 'member-b', display_name: 'Teste', is_admin: false };
     let finishBackground;
@@ -445,6 +460,11 @@ describe('Testes com Componentes de Produção e React Test Renderer (Execução
     };
     globalThis.document = { visibilityState: 'visible', addEventListener() {}, removeEventListener() {} };
     Object.defineProperty(globalThis, 'navigator', { configurable: true, value: { onLine: true } });
+    globalThis.fetch = async (url) => (
+      String(url).includes('/maintenance.json')
+        ? { ok: true, text: async () => '{"enabled":false}' }
+        : { ok: false, status: 404, text: async () => '' }
+    );
     const a = { church_id: 'church-a', church_name: 'Igreja A', member_id: 'member-a', display_name: 'Teste', is_admin: true };
     const b = { church_id: 'church-b', church_name: 'Igreja B', member_id: 'member-b', display_name: 'Teste', is_admin: false };
     let finishBackground;

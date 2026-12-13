@@ -3,10 +3,12 @@ import { AppProvider, useApp } from './context/AppContext';
 import { AuthProvider, useAuth } from './context/AuthContext';
 import {
   MAINTENANCE_POLL_INTERVAL_MS,
+  MAINTENANCE_RETRY_INTERVAL_MS,
   fetchMaintenanceStatus,
   isEmailInBypassList,
   setMaintenanceState,
-} from './lib/maintenanceMode';
+} from './lib/maintenanceMode.js';
+import { supabase } from './lib/supabaseClient.js';
 import MaintenancePage from './components/MaintenancePage';
 import Header from './components/Header';
 import LiveConsole from './components/LiveConsole';
@@ -296,7 +298,19 @@ function AppContent() {
  * AppContent usa dados fictícios do AppContext e não deve ser exibido
  * como tela de produção.
  */
-export function AuthGate({ maintenanceEnabled, onRetryMaintenance }) {
+function defaultGetAuthUser() {
+  if (!supabase?.auth || typeof supabase.auth.getUser !== 'function') {
+    return Promise.resolve({ data: { user: null }, error: new Error('Auth indisponível') });
+  }
+  return supabase.auth.getUser();
+}
+
+export function AuthGate({
+  maintenanceEnabled,
+  onRetryMaintenance,
+  getUserFn = defaultGetAuthUser,
+  bypassAccountsRaw,
+}) {
   const {
     authState,
     session,
@@ -307,38 +321,96 @@ export function AuthGate({ maintenanceEnabled, onRetryMaintenance }) {
     isPasswordRecovery,
   } = useAuth();
   const [showVerificationLogin, setShowVerificationLogin] = useState(false);
+  const [verifiedBypassEmail, setVerifiedBypassEmail] = useState(null);
+  const bypassVerifySeqRef = useRef(0);
 
-  const userEmail = session?.user?.email ?? null;
-  const hasBypass = maintenanceEnabled && isEmailInBypassList(userEmail);
+  const sessionUserId = session?.user?.id ?? null;
 
-  // Sincroniza estado global de manutenção/bypass para clientes e serviços
+  // Confirma identidade via supabase.auth.getUser() antes de liberar bypass na manutenção
   useEffect(() => {
-    setMaintenanceState({
-      enabled: maintenanceEnabled,
-      initialized: true,
-      bypassEmail: userEmail,
-    });
-  }, [maintenanceEnabled, userEmail]);
+    const verifySeq = ++bypassVerifySeqRef.current;
 
-  // Se o modo de manutenção for desativado durante a sessão, recarrega o vínculo caso ainda não carregado
+    if (!maintenanceEnabled || !sessionUserId) {
+      setVerifiedBypassEmail(null);
+      setMaintenanceState({
+        enabled: maintenanceEnabled,
+        initialized: true,
+        bypassEmail: null,
+        bypassAccountsRaw,
+      });
+      return;
+    }
+
+    // Bloqueia imediatamente até confirmação autoritativa de getUser()
+    setVerifiedBypassEmail(null);
+    setMaintenanceState({
+      enabled: true,
+      initialized: true,
+      bypassEmail: null,
+      bypassAccountsRaw,
+    });
+
+    let active = true;
+    Promise.resolve()
+      .then(() => getUserFn())
+      .then((res) => {
+        if (!active || verifySeq !== bypassVerifySeqRef.current) return;
+        const authEmail = !res?.error ? (res?.data?.user?.email ?? null) : null;
+        const allowed = Boolean(authEmail) && isEmailInBypassList(authEmail, bypassAccountsRaw);
+        const nextBypassEmail = allowed ? authEmail : null;
+        setVerifiedBypassEmail(nextBypassEmail);
+        setMaintenanceState({
+          enabled: true,
+          initialized: true,
+          bypassEmail: nextBypassEmail,
+          bypassAccountsRaw,
+        });
+      })
+      .catch(() => {
+        if (!active || verifySeq !== bypassVerifySeqRef.current) return;
+        setVerifiedBypassEmail(null);
+        setMaintenanceState({
+          enabled: true,
+          initialized: true,
+          bypassEmail: null,
+          bypassAccountsRaw,
+        });
+      });
+
+    return () => {
+      active = false;
+    };
+  }, [maintenanceEnabled, sessionUserId, getUserFn, bypassAccountsRaw]);
+
+  const hasBypass = maintenanceEnabled && isEmailInBypassList(verifiedBypassEmail, bypassAccountsRaw);
+
+  // Quando manutenção desativa ou bypass é confirmado, recarrega vínculo se ainda não carregado
   const prevMaintenanceRef = useRef(maintenanceEnabled);
+  const prevBypassRef = useRef(hasBypass);
   useEffect(() => {
     const wasEnabled = prevMaintenanceRef.current;
+    const hadBypass = prevBypassRef.current;
     prevMaintenanceRef.current = maintenanceEnabled;
-    if (wasEnabled && !maintenanceEnabled && session?.user?.id && authState === 'initializing') {
+    prevBypassRef.current = hasBypass;
+
+    if (
+      sessionUserId &&
+      authState === 'initializing' &&
+      ((wasEnabled && !maintenanceEnabled) || (!hadBypass && hasBypass))
+    ) {
       reloadChurchAccess();
     }
     if (!maintenanceEnabled) {
       setShowVerificationLogin(false);
     }
-  }, [maintenanceEnabled, session?.user?.id, authState, reloadChurchAccess]);
+  }, [maintenanceEnabled, hasBypass, sessionUserId, authState, reloadChurchAccess]);
 
   // Enquanto manutenção estiver ativa sem bypass autorizado, bloqueia toda a aplicação
   if (maintenanceEnabled && !hasBypass) {
     if (showVerificationLogin && authState === 'unauthenticated') {
       return (
         <div>
-          <LoginPage />
+          <LoginPage verificationOnly />
           <div style={{ textAlign: 'center', marginTop: '-12px', paddingBottom: '20px' }}>
             <button
               type="button"
@@ -451,14 +523,40 @@ export function AuthGate({ maintenanceEnabled, onRetryMaintenance }) {
 export function MaintenanceController({
   fetchImpl = globalThis.fetch,
   pollIntervalMs = MAINTENANCE_POLL_INTERVAL_MS,
+  retryIntervalMs = MAINTENANCE_RETRY_INTERVAL_MS,
   children,
 }) {
   const [maintenanceChecked, setMaintenanceChecked] = useState(false);
-  const [maintenanceEnabled, setMaintenanceEnabled] = useState(false);
-  const lastKnownEnabledRef = useRef(false);
+  const [maintenanceEnabled, setMaintenanceEnabled] = useState(true);
+  const [hasValidLoad, setHasValidLoad] = useState(false);
+  const lastKnownEnabledRef = useRef(true);
+  const hasValidLoadRef = useRef(false);
+  const fetchSeqRef = useRef(0);
+  const isMountedRef = useRef(true);
 
-  const checkMaintenance = useCallback(async () => {
-    const result = await fetchMaintenanceStatus(fetchImpl, lastKnownEnabledRef.current);
+  useEffect(() => {
+    isMountedRef.current = true;
+    return () => {
+      isMountedRef.current = false;
+    };
+  }, []);
+
+  const runCheck = useCallback(async () => {
+    const mySeq = ++fetchSeqRef.current;
+    const result = await fetchMaintenanceStatus(
+      fetchImpl,
+      lastKnownEnabledRef.current,
+      hasValidLoadRef.current
+    );
+
+    if (!isMountedRef.current || mySeq !== fetchSeqRef.current) {
+      return;
+    }
+
+    if (result.valid) {
+      hasValidLoadRef.current = true;
+      setHasValidLoad(true);
+    }
     lastKnownEnabledRef.current = result.enabled;
     setMaintenanceState({ enabled: result.enabled, initialized: true });
     setMaintenanceEnabled(result.enabled);
@@ -466,20 +564,12 @@ export function MaintenanceController({
   }, [fetchImpl]);
 
   useEffect(() => {
-    let active = true;
-
-    const runCheck = async () => {
-      const result = await fetchMaintenanceStatus(fetchImpl, lastKnownEnabledRef.current);
-      if (!active) return;
-      lastKnownEnabledRef.current = result.enabled;
-      setMaintenanceState({ enabled: result.enabled, initialized: true });
-      setMaintenanceEnabled(result.enabled);
-      setMaintenanceChecked(true);
-    };
-
     runCheck();
+  }, [runCheck]);
 
-    const intervalId = setInterval(runCheck, pollIntervalMs);
+  useEffect(() => {
+    const activeInterval = hasValidLoad ? pollIntervalMs : retryIntervalMs;
+    const intervalId = setInterval(runCheck, activeInterval);
     const handleRevalidate = () => {
       runCheck();
     };
@@ -490,21 +580,20 @@ export function MaintenanceController({
     }
 
     return () => {
-      active = false;
       clearInterval(intervalId);
       if (typeof window !== 'undefined') {
         window.removeEventListener('focus', handleRevalidate);
         window.removeEventListener('online', handleRevalidate);
       }
     };
-  }, [fetchImpl, pollIntervalMs]);
+  }, [runCheck, hasValidLoad, pollIntervalMs, retryIntervalMs]);
 
   if (!maintenanceChecked) {
     return <InitializingPage />;
   }
 
   return typeof children === 'function'
-    ? children({ maintenanceEnabled, onRetryMaintenance: checkMaintenance })
+    ? children({ maintenanceEnabled, onRetryMaintenance: runCheck })
     : children;
 }
 

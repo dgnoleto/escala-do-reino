@@ -60,7 +60,7 @@ function Spinner() {
 /* ────────────────────────────────────────────────────────────
    Tela de Login principal com suporte a Convite, Google e E-mail/Senha
 ──────────────────────────────────────────────────────────── */
-export default function LoginPage() {
+export default function LoginPage({ verificationOnly = false } = {}) {
   const {
     signInWithGoogle,
     signInWithPassword,
@@ -78,6 +78,7 @@ export default function LoginPage() {
   // Modos de formulário: 'login' | 'register' | 'forgot_password' | 'update_password'
   // Ao abrir um convite sem sessão, inicia no primeiro acesso (cadastro) conforme orientação
   const [mode, setMode] = useState(() => {
+    if (verificationOnly) return 'login';
     if (isPasswordRecovery) return 'update_password';
     if (pendingInviteToken) return 'register';
     return 'login';
@@ -86,6 +87,10 @@ export default function LoginPage() {
   const lastHandledInviteTokenRef = useRef(pendingInviteToken);
 
   useEffect(() => {
+    if (verificationOnly) {
+      setMode('login');
+      return;
+    }
     if (isPasswordRecovery) {
       setMode('update_password');
       return;
@@ -257,7 +262,7 @@ export default function LoginPage() {
         <p className="login-subtitle">Acesso e Identidade</p>
 
         {/* Contexto claro do convite e escolhas visíveis */}
-        {pendingInviteToken && !isPasswordRecovery && (
+        {!verificationOnly && pendingInviteToken && !isPasswordRecovery && (
           <div className="login-invite-context">
             <div className="login-invite-badge" role="status">
               <span className="login-invite-badge-title">Você recebeu um convite.</span>
@@ -581,7 +586,7 @@ export default function LoginPage() {
                   <label htmlFor="login-password-input" className="form-label">
                     {mode === 'register' ? (pendingInviteToken ? 'Crie sua senha:' : 'Senha:') : 'Senha:'}
                   </label>
-                  {mode === 'login' && (
+                  {!verificationOnly && mode === 'login' && (
                     <button
                       type="button"
                       id="btn-forgot-password"
@@ -641,6 +646,7 @@ export default function LoginPage() {
               </button>
             </form>
 
+            {!verificationOnly && (
             <div className="login-toggle-mode">
               {mode === 'login' ? (
                 <p>
@@ -678,6 +684,7 @@ export default function LoginPage() {
                 </p>
               )}
             </div>
+            )}
           </>
         )}
 
