@@ -18,7 +18,10 @@ Escopo aprovado pela product owner (opção 1): deploy em janela de manutenção
 
 ## 3. Sequência
 
-1. Aplicar `docs/sql/026_event_program_editing.sql` e `docs/sql/031_update_church_member_admin.sql`.
+1. **Conferência do 026 e aplicação exclusiva da 031** *(evidência: `026 confirmado aplicado no piloto em 2026-12-13 por consulta de leitura`)*:
+   - a) Conferir no alvo que o `026` está presente (`update_event_item` e `remove_event_item` em `public`). Se estiver, **não** reaplicar o `026`. Se não estiver, **parar**: o `026` deve ser aplicado em janela separada e este procedimento não cobre isso.
+   - b) Aplicar somente a `031` (`docs/sql/031_update_church_member_admin.sql`).
+   - c) Manter a conferência de `search_path` na mesma conexão que executará a migração, após qualquer troca de papel (`SET ROLE`), conforme a pré-condição 4 da Seção 2.
 2. Rodar `docs/sql/031_verify_update_church_member_admin.sql` e exigir `exit 0` com `APROVADO` (`VERIFY 031 (#147) APROVADO`). Se falhar, **não** seguir.
 3. Fazer o deploy do front-end correspondente.
 4. Executar a verificação funcional com papel real de `authenticated`, pela product owner, em ambiente autorizado. O agente **não** executa esse passo.
