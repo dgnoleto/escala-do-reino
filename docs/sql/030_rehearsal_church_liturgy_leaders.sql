@@ -9,7 +9,6 @@
 --     (sucesso por líder da lista indicando outro líder da lista, recusa 42501
 --      para líder de equipe fora da lista e membro comum, P0020 para alvo fora
 --      da lista e replay pós-remoção da lista retornando 42501).
---   - Conflito concorrente de versão em duas sessões independentes fica nos
 -- ============================================================================
 
 begin;
@@ -228,7 +227,6 @@ begin
   end;
 
   -- CA4: Admin designa membro da lista (v1 -> v2) e rejeita versão obsoleta (v1 -> P0020)
-  -- (A prova concorrente real em 2 sessões independentes está em 030_concurrency_session_a/b.sql)
   perform set_config('request.jwt.claim.sub', v_admin_user::text, true);
   perform * from public.assign_event_liturgy_leader(v_church_id, v_cmd_assign, v_evt_id, v_l3_sab1_member, 1);
 
