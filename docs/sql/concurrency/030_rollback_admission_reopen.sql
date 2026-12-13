@@ -20,9 +20,9 @@
 \set snapshot_sha256 `tr -d '\r\n' < /tmp/iso_snap.sha256`
 \endif
 
-\if :{?operation_id}
+\if :{?expected_operation_id}
 \else
-\set operation_id `tr -d '\r\n' < /tmp/iso_snap.opid`
+\set expected_operation_id ''
 \endif
 
 \if :{?rollback_mode}
@@ -48,7 +48,7 @@ set local statement_timeout = '30s';
 select
   set_config('audit.snapshot_b64', :'snapshot_b64', true),
   set_config('audit.snapshot_sha256', :'snapshot_sha256', true),
-  set_config('audit.operation_id', :'operation_id', true),
+  set_config('audit.expected_operation_id', :'expected_operation_id', true),
   set_config('audit.rollback_mode', :'rollback_mode', true),
   set_config('audit.test_inject_diff', :'test_inject_diff', true);
 
@@ -59,8 +59,10 @@ do $$
 declare
   v_b64 text := btrim(coalesce(current_setting('audit.snapshot_b64', true), ''));
   v_expected_sha256 text := lower(btrim(coalesce(current_setting('audit.snapshot_sha256', true), '')));
-  v_expected_op_id text := btrim(coalesce(current_setting('audit.operation_id', true), ''));
+  v_expected_op_id text := btrim(coalesce(current_setting('audit.expected_operation_id', true), ''));
   v_mode text := current_setting('audit.rollback_mode', true);
+  v_grantor text;
+  v_cur_user text := current_user;
   v_actual_sha256 text;
   v_snap jsonb;
   v_req_keys text[] := array[
@@ -74,6 +76,11 @@ begin
   if v_mode not in ('aborted', 'committed') then
     raise exception 'REABERTURA 030 ABORTADA: rollback_mode inválido (%) — use aborted ou committed.', v_mode
       using errcode = 'P0001';
+  end if;
+
+  if v_expected_op_id = '' then
+    raise exception 'REABERTURA 030 FAIL-CLOSED (âncora ausente): expected_operation_id obrigatório. Nenhuma ACL foi alterada.'
+      using errcode = 'P00A5';
   end if;
 
   if v_b64 = '' then
@@ -145,8 +152,8 @@ begin
       using errcode = 'P00A4';
   end if;
 
-  if v_expected_op_id = '' or (v_snap->>'operation_id') <> v_expected_op_id then
-    raise exception 'REABERTURA 030 FAIL-CLOSED (operation_id divergente): esperado=%, snapshot=%.',
+  if (v_snap->>'operation_id') <> v_expected_op_id then
+    raise exception 'REABERTURA 030 FAIL-CLOSED (âncora divergente): expected_operation_id=%, snapshot=%.',
       v_expected_op_id, (v_snap->>'operation_id')
       using errcode = 'P00A4';
   end if;
@@ -164,6 +171,38 @@ begin
   raise notice 'SNAPSHOT_STRUCTURAL_OK pr=% issue=% config=% operation_id=% fns=% rels=% cols=%',
     (v_snap->>'pr'), (v_snap->>'issue'), (v_snap->>'config'), (v_snap->>'operation_id'),
     (v_snap->>'function_count'), (v_snap->>'relation_count'), (v_snap->>'column_count');
+
+  -- Item 3.1: Verificação prévia de concedente (grantor) ANTES de qualquer GRANT/REVOKE/rollback
+  for v_grantor in
+    select distinct grantor from (
+      select g->>'grantor' as grantor
+      from jsonb_array_elements(v_snap->'functions') obj, jsonb_array_elements(obj->'acl') g
+      where (g->>'grantee') <> (obj->>'owner')
+      union
+      select g->>'grantor' as grantor
+      from jsonb_array_elements(v_snap->'relations') obj, jsonb_array_elements(obj->'acl') g
+      where (g->>'grantee') <> (obj->>'owner')
+      union
+      select g->>'grantor' as grantor
+      from jsonb_array_elements(v_snap->'columns') obj, jsonb_array_elements(obj->'acl') g
+      union
+      select g->>'grantor' as grantor
+      from jsonb_array_elements(v_snap->'schemas') obj, jsonb_array_elements(obj->'acl') g
+      where (g->>'grantee') <> (obj->>'owner')
+      union
+      select g->>'grantor' as grantor
+      from jsonb_array_elements(v_snap->'default_acls') obj, jsonb_array_elements(obj->'acl') g
+    ) t
+    where grantor is not null and grantor <> v_cur_user
+    order by 1
+  loop
+    if not pg_has_role(v_cur_user, v_grantor, 'SET') then
+      raise exception 'REABERTURA 030 FAIL-CLOSED (concedente inassumível): papel executor (%) não pode assumir grantor=% para restaurar ACL. Nenhuma ACL foi alterada.',
+        v_cur_user, v_grantor
+        using errcode = 'P00A6';
+    end if;
+  end loop;
+  raise notice 'GRANTOR_PRECHECK_OK executor=%', v_cur_user;
 end;
 $$;
 

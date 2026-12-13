@@ -56,6 +56,7 @@ declare
   v_schemas_json jsonb;
   v_defacls_json jsonb;
   v_op_id uuid := gen_random_uuid();
+  v_suspended_at timestamptz := clock_timestamp();
   v_snap_b64 text;
   v_snap_sha256 text;
   v_fn_cnt integer := 0;
@@ -256,8 +257,8 @@ begin
     'config', '026 + 030',
     'database', current_database(),
     'script_version', 'v2-single-tx-2026-12-13',
-    'suspended_at', clock_timestamp(),
-    'captured_at', clock_timestamp(),
+    'suspended_at', v_suspended_at,
+    'captured_at', v_suspended_at,
     'operation_id', v_op_id::text,
     'function_count', jsonb_array_length(v_fns_json),
     'relation_count', jsonb_array_length(v_rels_json),
@@ -274,6 +275,7 @@ begin
   v_snap_b64 := replace(encode(convert_to(v_snap::text, 'UTF8'), 'base64'), E'\n', '');
   v_snap_sha256 := encode(pg_catalog.sha256(convert_to(v_snap_b64, 'UTF8')), 'hex');
   raise notice 'ACL_OPERATION_ID|%', v_op_id;
+  raise notice 'OPERATION_ID_ANCHOR|%|154|026 + 030|%', v_op_id, to_char(v_suspended_at at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"');
   raise notice 'ACL_SNAPSHOT_B64|%', v_snap_b64;
   raise notice 'ACL_SNAPSHOT_SHA256|%', v_snap_sha256;
 
