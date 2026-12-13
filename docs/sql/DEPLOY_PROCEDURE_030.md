@@ -12,15 +12,15 @@ Escopo aprovado pela product owner (opção 1): deploy em janela de manutenção
   - A `030` e a `031` **nunca** entram na mesma janela. Se uma das duas falhar, a outra não entra.
   - A Janela A da `030` acontece primeiro; a Janela A da `031` só começa depois que a da `030` estiver aprovada.
   - As duas Janelas A ocorrem na mesma semana e antes da Janela B.
-  - Cada Janela A tem seu próprio backup ou PITR marcado antes de qualquer escrita, de modo que a restauração de uma não afete a outra.
+  - Cada Janela A tem seu próprio backup ou PITR marcado antes de qualquer escrita, garantindo pontos de recuperação independentes.
   - A Janela B só começa com as duas Janelas A aprovadas.
-  - Restauração de backup/PITR só ocorre depois de alteração efetiva (`COMMIT` confirmado ou inconclusivo), conforme a Seção 4.
+  - O caminho de volta por backup/PITR segue estritamente a Seção 4 (somente após `COMMIT` confirmado ou inconclusivo nas Janelas A).
 
 ## 2. Pré-condições
 
 1. **Backup ou PITR do Supabase confirmado:** confirmar backup ou ponto de recuperação (PITR) com marca de tempo anterior ao deploy.
    - Campo a preencher pelo operador: `[retenção confirmada pela product owner]`.
-2. **Manutenção ativa no front-end:** ativar o modo de manutenção no front-end antes de qualquer alteração de banco. A implementação da manutenção está na issue `#156`.
+2. **Manutenção do front-end (`#156`) implementada e testada:** a issue `#156` implementada e testada é pré-requisito obrigatório da **Janela A e da Janela B**. Em cada janela, ativar a manutenção antes de qualquer ação e desativar ao fim da janela (mesmo quando aprovada).
 3. **DDL congelado durante a janela:** garantir operacionalmente que nenhuma outra alteração estrutural (`CREATE`, `ALTER`, `DROP`, `GRANT`, `REVOKE`, `supabase db push` ou SQL Editor) ocorra durante a janela.
 4. **`search_path` verificado na conexão executora:** conferir `show search_path` na mesma conexão que executará a migração, após qualquer troca de papel (`SET ROLE`). Atribuir eventual falha de preflight a `search_path` somente depois de identificar a constraint divergente e a diferença de representação (`REFERENCES users(id)` vs `REFERENCES auth.users(id)`), registrada em `docs/sql/concurrency/2026-12-13-diagnostico-preflight-026.txt`. Não alterar o `026` nem o baseline.
 
@@ -29,12 +29,14 @@ Escopo aprovado pela product owner (opção 1): deploy em janela de manutenção
 ### Janela A — Equalização do banco (sem deploy de front)
 
 - **Pré-condições da Janela A:**
+  - Modo de manutenção do front-end (issue `#156`) implementado e testado.
   - Backup ou PITR marcado antes de qualquer escrita, com retenção a confirmar pelo responsável em `[retenção confirmada pela product owner]`. A retenção deve cobrir do backup até o fim da Janela B mais uma margem.
   - DDL congelado durante toda a janela.
   - Janela B agendada na mesma semana (`[janela B agendada pelo operador]`). Sem essa data, a Janela A não começa.
   - Conferir `show search_path` na mesma conexão que executará a migração, após qualquer troca de papel (`SET ROLE`), conforme a pré-condição 4 da Seção 2.
 - **Sequência da Janela A:**
-  1. **Conferência da 026 e aplicação exclusiva da 030** *(evidência: `026 confirmado aplicado no piloto em 2026-12-13 por consulta de leitura`)*:
+  1. Ativar o modo de manutenção no front-end (`#156`) antes de qualquer alteração no banco.
+  2. **Conferência da 026 e aplicação exclusiva da 030** *(evidência: `026 confirmado aplicado no piloto em 2026-12-13 por consulta de leitura`)*:
      - a) Conferir no alvo que a `026` está presente com resolução positiva das duas assinaturas usando `to_regprocedure`:
        ```sql
        select
@@ -44,30 +46,36 @@ Escopo aprovado pela product owner (opção 1): deploy em janela de manutenção
        - Esperado: as duas colunas não nulas. Se qualquer uma for nula, parar sem alterar nada. Se a consulta falhar, parar sem alterar nada (a `026` deve ser tratada em janela separada, fora do escopo deste procedimento).
      - b) Conferir `show search_path` na mesma conexão que executará a migração, após qualquer troca de papel (`SET ROLE`), conforme a pré-condição 4 da Seção 2.
      - c) Aplicar somente `docs/sql/030_church_liturgy_leaders.sql` (não executar a `026` nem a `031`; uma execução bem-sucedida da `030` **não** libera a `031` na mesma janela).
-  2. Rodar `docs/sql/030_verify_church_liturgy_leaders.sql` e exigir `exit 0` com `APROVADO` (`VERIFY 030 (#150) APROVADO`). Se falhar, **parar** e seguir a Seção 4 (restauração condicionada ao `COMMIT`).
-  3. Registrar a checagem de catálogo pós-migração. **Não** fazer deploy de front-end nesta janela.
-- **Critério de encerramento da Janela A:** `verify` aprovado (`APROVADO`). Se não aprovado, seguir a Seção 4 (restauração condicionada ao `COMMIT`).
-- **Estado autorizado entre as janelas:** banco na versão nova e front antigo no ar. Enquanto a lista de líderes da `030` estiver vazia, criar evento com líder falha com `P0020` no front antigo. Nesse intervalo, o operador deve comunicar a equipe e **não** cadastrar nem alterar evento com líder até a Janela B (ou seguir o texto que o responsável definir).
+  3. Rodar `docs/sql/030_verify_church_liturgy_leaders.sql` e exigir `exit 0` com `APROVADO` (`VERIFY 030 (#150) APROVADO`). Se falhar, **parar** e seguir a Seção 4.
+  4. Registrar a checagem de catálogo pós-migração. **Não** fazer deploy de front-end nesta janela.
+  5. Desativar o modo de manutenção no front-end ao fim da Janela A, mesmo que a verificação tenha sido aprovada.
+- **Critério de encerramento da Janela A:** `verify` aprovado (`APROVADO`) e manutenção desativada ao fim da janela. Se não aprovado, seguir a Seção 4.
+- **Estado autorizado entre as janelas:** banco na versão nova e front antigo no ar. Enquanto a lista de líderes da `030` estiver vazia, criar evento com líder falha no front antigo: `create_church_event` (legada) retorna `P0020` e `create_church_event_edition` retorna `23503` quando o membro indicado está ativo e fora da lista. Nesse intervalo, o operador deve comunicar a equipe e **não** cadastrar nem alterar evento com líder até a Janela B (ou seguir o texto que o responsável definir).
 
 ### Janela B — Deploy do front-end (banco já na versão nova)
 
 - **Pré-condições da Janela B:**
   - Modo de manutenção do front-end (issue `#156`) implementado e testado.
-  - Janela A aprovada.
+  - As duas Janelas A aprovadas (`030` e `031`).
 - **Sequência da Janela B:**
-  1. Ativar o modo de manutenção no front-end.
+  1. Ativar o modo de manutenção no front-end (`#156`).
   2. Fazer o deploy do front-end novo correspondente.
   3. Executar a verificação funcional com papel real de `authenticated`, pela product owner, em ambiente autorizado. O agente **não** executa esse passo.
   4. Desativar o modo de manutenção no front-end.
-- **Critério de encerramento da Janela B:** verificação funcional aprovada pela product owner. Se reprovada, o caminho de volta é restaurar backup/PITR, com a mesma regra de `COMMIT` da Seção 4 e a perda de escritas posteriores ao ponto de recuperação registrada.
+- **Critério de encerramento da Janela B:** verificação funcional aprovada pela product owner. Se reprovada, reimplantar o front-end anterior com manutenção ativa durante a reimplantação (conforme a Seção 4(c), sem alteração nem volta de banco).
 
 ## 4. Caminho de volta
 
 - **(a) Parada por pré-condição antes de qualquer alteração no banco** (por exemplo, `026` ausente ou divergente, ou `search_path` incompatível): encerra a tentativa e **não** restaura backup ou PITR.
-- **(b) Falha depois de alteração efetiva no banco** (a restauração de backup/PITR só vale se a migração tiver feito `COMMIT`, ou se o resultado do `COMMIT` for inconclusivo):
+- **(b) Falha ou problema descoberto no banco após as Janelas A** (a restauração de backup/PITR só vale se a migração tiver feito `COMMIT`, ou se o resultado do `COMMIT` for inconclusivo):
   - Se a migração falhar antes do `COMMIT`, a transação é desfeita e o banco não muda: encerrar a tentativa sem restaurar backup ou PITR.
   - Quando o resultado do `COMMIT` for inconclusivo, fazer a conferência de estado antes de decidir.
-  - Confirmado o `COMMIT` (ou falha no `verify`, no deploy do front-end ou na verificação funcional após `COMMIT`), **não** tentar reverter por SQL: restaurar o backup ou PITR anterior ao deploy, reverter o front-end para a versão anterior e encerrar a manutenção somente depois de o operador confirmar que o aplicativo antigo funciona normalmente com o banco restaurado.
+  - Ponto de recuperação a escolher caso seja necessário restaurar:
+    - Para retirar apenas a `031` (mantendo a `030`): restaurar o ponto de backup/PITR marcado imediatamente antes da Janela A da `031`.
+    - Para retirar a `030` (ou ambas `030` e `031`): restaurar o ponto de backup/PITR marcado imediatamente antes da Janela A da `030`.
+  - Após qualquer restauração de banco, as aprovações das Janelas A afetadas devem ser refeitas antes de prosseguir.
+  - **Não** tentar reverter por SQL; reverter o front-end caso já esteja publicado e encerrar a manutenção somente depois de o operador confirmar que o aplicativo compatível funciona normalmente com o banco restaurado.
+- **(c) Falha ou reprovação na Janela B (deploy do front-end):** reimplantar o front-end anterior, com manutenção ativa durante a reimplantação. **Não** restaurar backup, porque a Janela B não altera o banco.
 
 ## 5. Risco residual
 
