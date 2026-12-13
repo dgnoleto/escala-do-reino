@@ -11,8 +11,6 @@
 --   - Confirma paridade entre list_church_members_admin (email_locked) e mutação (P0026)
 --   - Testa versão obrigatória (22004), obsoleta (P0019), nome isolado, e-mail em branco
 --   - Testa recibo sem e-mail puro e replay pós-revogação (42501) com trigger ativo
---   - Concorrência em duas sessões independentes (versões concorrentes, convite/resgate
---     e reversão concorrente) está em docs/sql/concurrency/031_concurrency_*.
 -- ============================================================================
 
 begin;
