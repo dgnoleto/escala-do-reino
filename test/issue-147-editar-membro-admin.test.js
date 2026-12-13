@@ -349,7 +349,8 @@ describe('Issue #147 — Editar dados de membro somente para administrador (pós
     assert.match(mutSection, /returning m\.updated_at into v_now/i);
     assert.match(mutSection, /v_now <= v_target_member\.updated_at/i);
 
-    assert.equal(/grant execute on function/i.test(rollbackSql), false);
+    assert.match(rollbackSql, /grant execute on function public\.list_church_members_admin\(uuid, text, integer, integer\) to authenticated;/i);
+    assert.equal(/grant execute on function[\s\S]*to\s+[^;]*\b(anon|public)\b/i.test(rollbackSql), false);
     assert.match(rollbackSql, /begin isolation level read committed;/i);
     assert.match(rollbackSql, /transaction_isolation'\) <> 'read committed'/i);
     assert.match(rollbackSql, /BARREIRA DE ADMISSÃO/i);
@@ -363,7 +364,7 @@ describe('Issue #147 — Editar dados de membro somente para administrador (pós
     assert.match(rollbackSql, /lock_timeout/i);
     assert.match(rollbackSql, /ROLLBACK 031 BLOQUEADO/i);
     assert.match(rollbackSql, /create or replace function public\.list_church_members_admin/i);
-    assert.match(rollbackSql, /revoke all on function public\.list_church_members_admin\([^)]+\) from public, anon, authenticated, service_role/i);
+    assert.match(rollbackSql, /revoke all on function public\.list_church_members_admin\([^)]+\) from public, anon, service_role/i);
 
     // Achado #4 (4ª/5ª rodada): fixtures canônicas + 2 admins + ensaio mesmo comando
     assert.match(rehearsalSql, /insert into app_private\.churches \(id, name, timezone, default_duration_policy, status\)/i);
