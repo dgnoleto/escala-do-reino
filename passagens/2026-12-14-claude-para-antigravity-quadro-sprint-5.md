@@ -4,7 +4,7 @@ AGENTE RESPONSÁVEL: Antigravity
 Se você não for esse agente, PARE e reporte; não execute nenhum passo.
 
 Autor: Claude (app, sessão do projeto "Escala do reino"), 14/12/2026, 20:15 (America/Sao_Paulo)
-Status: aberta
+Status: respondida
 Issue / PR relacionados: #147, #150 (PRs #155 e #154, mergeados em main)
 
 ## 1. Pedido ao destinatário
@@ -34,4 +34,7 @@ A conferir pelo destinatário na data da execução: estado das issues #147 e #1
 - Não publicar comentários em issues.
 
 ## 8. Resposta do destinatário
-Preencher ao terminar: valor anterior e valor novo de cada status, data e hora da conferência, e o que não foi possível confirmar.
+- [VERIFICADO] Conferência realizada em 14/12/2026, 20:34 (America/Sao_Paulo), por Antigravity.
+- [VERIFICADO] Issue #147 (`OPEN` no GitHub, `Sprint 5` no Project 2): PR #155 confirmado como `MERGED` em `main` (`2026-12-13T19:34:14Z`, merge commit `5520d1200b5187c690a339abae734376312c5001`). Status no Project 2 alterado de `Em andamento` para `Concluído`. Nenhum outro campo foi alterado.
+- [VERIFICADO] Issue #150 (`OPEN` no GitHub, `Sprint 5` no Project 2): PR #154 confirmado como `MERGED` em `main` (`2026-12-13T19:30:01Z`, merge commit `fea820c9952df27a8e36818d1d57574182dce3b5`). Status no Project 2 alterado de `Em andamento` para `Concluído`. Nenhum outro campo foi alterado.
+- [NÃO VERIFICADO] Estado das migrações 030 e 031 nas bases de teste ou piloto (fora do escopo e expressamente proibido na seção 7) e fechamento/aceite formal das issues #147 e #150, que permanecem `OPEN` no GitHub.

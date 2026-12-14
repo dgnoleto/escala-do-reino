@@ -16,7 +16,7 @@ Issue de criação: #157
 
 | Data | Autor | Destinatário | Assunto | Issue | Status |
 | --- | --- | --- | --- | --- | --- |
-| 2026-12-14 | Claude | Antigravity | Quadro Sprint 5 | #147, #150 | aberta |
+| 2026-12-14 | Claude | Antigravity | Quadro Sprint 5 | #147, #150 | respondida |
 
 ## Passagens encerradas (`passagens/arquivo/`)
 
