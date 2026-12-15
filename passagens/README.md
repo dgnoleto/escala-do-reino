@@ -24,3 +24,8 @@ Issue de criação: #157
 As passagens concluídas ou arquivadas são movidas para [`passagens/arquivo/`](./arquivo/).
 
 - Nenhuma passagem encerrada registrada ainda.
+
+## Regras de operação da pasta
+- Ciclo de PR: cada ciclo começa com uma branch nova a partir de origin/main. Branch já mesclada não é reutilizada.
+- Estado atual: atualizado conforme docs/operacao/GUIA-TRABALHO-GITHUB.md (seção 8) e o checkpoint de docs/ESTADO-ATUAL.md. A atualização não fica restrita ao PR de encerramento da passagem.
+- Dados sensíveis e bases de dados: seguem as regras já existentes do projeto e as autorizações por ação do responsável.
