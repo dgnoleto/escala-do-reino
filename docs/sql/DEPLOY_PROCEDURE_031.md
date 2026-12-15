@@ -1,6 +1,8 @@
-# Procedimento de Deploy — Migração 031 (Issue #147)
+# Procedimento de Deploy — Migração 031 (Issue #147 / #164)
 
-Escopo aprovado pela product owner: deploy em janelas controladas, com transação única (`BEGIN`/`COMMIT`) e correção para frente após `COMMIT` como caminho de volta (sem restauração de banco). O dump manual via `pg_dump` (formato custom) é executado apenas como seguro extra, sem afirmar garantia de retorno ao estado anterior. Plano Free do Supabase: sem backup gerenciado nem recuperação pontual (PITR).
+Escopo funcional da migração `docs/sql/031_update_church_member_admin.sql` (SHA-256: `98dd39b76ff4021e8d45823462991e32b599f898e28403cd4043609e9adb68c7`): edição exclusiva do **nome** de membro por administrador ativo da igreja (`public.update_church_member_admin(uuid, uuid, uuid, text, text)`, 5 argumentos — mudança de assinatura registrada com retirada da edição de e-mail e de qualquer alteração em convites, conforme Issue #164). Não cria coluna adicional em `app_private.members` e não altera `public.list_church_members_admin`.
+
+Escopo operacional aprovado pela product owner: deploy em janelas controladas, com transação única (`BEGIN`/`COMMIT`) e correção para frente após `COMMIT` como caminho de volta (sem restauração de banco). O dump manual via `pg_dump` (formato custom) é executado apenas como seguro extra, sem afirmar garantia de retorno ao estado anterior. Plano Free do Supabase: sem backup gerenciado nem recuperação pontual (PITR).
 
 ## 1. Janelas e regras fixas
 

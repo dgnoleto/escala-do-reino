@@ -1,4 +1,4 @@
--- Runner de procedimento para aplicacao da migracao 031 (Issue #147)
+-- Runner de procedimento para aplicacao da migracao 031 (Issue #147 / #164 — edicao de nome de membro, assinatura 5 args)
 -- Uso: psql "<conexao>" -v ON_ERROR_STOP=1 -f docs/sql/run_031.sql
 -- Arquivo de procedimento (nao e migracao). Sem credenciais e sem dados.
 -- Executa conferencia de papel e search_path e aplica a 031 na mesma conexao dedicada.
