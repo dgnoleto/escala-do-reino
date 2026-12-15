@@ -280,3 +280,11 @@ A revisão técnica independente pelo Codex não é obrigatória para todo e qua
 - **Ciclos, alertas e encerramentos:** [`docs/sprints/README.md`](docs/sprints/README.md)
 - **Modelos para planning, encerramento e outros repositórios:** [`docs/modelos/README.md`](docs/modelos/README.md)
 - **Versões e baselines preservados de governança:** [`docs/operacao/versoes/README.md`](docs/operacao/versoes/README.md)
+
+## Passagens e estado atual
+1. Passagens: a pasta passagens/ registra a troca de trabalho entre agentes. Um arquivo por passagem, com issue obrigatória e rótulos [VERIFICADO], [DECLARADO] e [NÃO VERIFICADO].
+2. Ciclo de PR: cada ciclo começa com uma branch nova a partir de origin/main. Nunca se reutiliza uma branch já mesclada. O merge depende de autorização do responsável.
+3. Estado atual: docs/ESTADO-ATUAL.md só é alterado no PR que fecha a passagem, e apenas com itens [VERIFICADO]. Cada seção mostra a data da última conferência.
+4. Documentação no mesmo PR: toda mudança que altera comportamento, fluxo, banco ou status de issue inclui a atualização da documentação correspondente no mesmo PR. Sem isso, o PR não é aprovado.
+5. Dados sensíveis: nenhuma passagem contém credenciais, tokens, dados pessoais, conteúdo de dump ou referências de projetos Supabase. Dados do piloto aparecem só como hash.
+6. Bases de dados: leitura ou escrita nas bases de piloto e de teste exige autorização por ação do responsável.
