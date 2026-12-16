@@ -13,11 +13,27 @@
 --        * estado da assinatura de `public.update_church_member_admin`
 --    - Informa contagens agregadas de membros ativos/inativos e administradores
 --      ativos elegíveis.
+--    - Verifica a condição de instalação inicial: conta eventuais recibos
+--      legados da assinatura antiga de 6 argumentos em `app_private.command_receipts`,
+--      emitindo aviso claro no resultado caso existam (sem gravar nada).
 -- 3. NÃO extrapolar contagem do banco de teste (yshmtmjqwwsjrclhaqaf)
 --    para o banco piloto (jvpctgqudvjealzileib). Antes de qualquer aplicação
 --    no piloto, executar este preflight sob autorização expressa do responsável.
 -- =============================================================================
 
+with legacy_receipts as (
+  select count(*)::bigint as cnt
+  from app_private.command_receipts cr
+  where cr.action = 'update_church_member_admin'
+    and (
+      to_regprocedure('public.update_church_member_admin(uuid,uuid,uuid,text,text)') is null
+      or exists (
+        select 1
+        from jsonb_object_keys(coalesce(cr.result_payload, '{}'::jsonb)) as k
+        where k not in ('member_id', 'display_name', 'status', 'updated_at')
+      )
+    )
+)
 select
   case
     when to_regprocedure('public.update_church_member_admin(uuid,uuid,uuid,text,text)') is not null
@@ -62,4 +78,12 @@ select
       and ca.onboarding_completed_at is not null
       and c.status = 'active'
       and m.status = 'active'
-  ) as active_church_admins_count;
+  ) as active_church_admins_count,
+
+  (select cnt from legacy_receipts) as legacy_6arg_receipts_count,
+
+  case
+    when (select cnt from legacy_receipts) > 0
+      then 'AVISO: encontrados recibos legados de update_church_member_admin (assinatura antiga de 6 argumentos). Condicao de instalacao inicial nao atendida; interrompa e avalie antes de aplicar a 031.'
+    else 'OK: nenhum recibo legado da assinatura antiga de 6 argumentos encontrado.'
+  end as legacy_6arg_receipts_warning;

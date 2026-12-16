@@ -36,9 +36,9 @@
 -- REGRA DE NOME OBRIGATÓRIO (alinhada a src/utils/memberCommandService.js):
 --   - Normaliza em Unicode NFC (`normalize(p_display_name, NFC)`).
 --   - Remove espaços em branco Unicode nas bordas (incluindo espaço ASCII,
---     tabulação `\t`, quebras de linha `\n`/`\r`, `\f`, `\v`, NBSP `\u00A0`,
---     espaços Unicode `\u1680`, `\u2000-\u200A`, `\u2028`, `\u2029`, `\u202F`,
---     `\u205F`, `\u3000` e BOM `\uFEFF`), equivalente a `String.prototype.trim()`.
+--     tabulação `\t`, quebras de linha `\n`/`\r`, `\f`, tabulação vertical `\u000B`,
+--     NBSP `\u00A0`, espaços Unicode `\u1680`, `\u2000-\u200A`, `\u2028`, `\u2029`,
+--     `\u202F`, `\u205F`, `\u3000` e BOM `\uFEFF`), equivalente a `String.prototype.trim()`.
 --   - Conta o comprimento em Unicode code points (`char_length(v_name_clean)`),
 --     exigindo entre 1 e 120 code points (alinhado a `Array.from(...).length`).
 --
@@ -129,7 +129,7 @@ begin
   -- e contagem em Unicode code points (char_length), alinhada a src/utils/memberCommandService.js.
   v_name_clean := pg_catalog.regexp_replace(
     normalize(p_display_name, NFC),
-    E'^[ \t\n\r\f\v\u00A0\u1680\u2000-\u200A\u2028\u2029\u202F\u205F\u3000\uFEFF]+|[ \t\n\r\f\v\u00A0\u1680\u2000-\u200A\u2028\u2029\u202F\u205F\u3000\uFEFF]+$',
+    E'^[ \t\n\r\f\u000B\u00A0\u1680\u2000-\u200A\u2028\u2029\u202F\u205F\u3000\uFEFF]+|[ \t\n\r\f\u000B\u00A0\u1680\u2000-\u200A\u2028\u2029\u202F\u205F\u3000\uFEFF]+$',
     '',
     'g'
   );

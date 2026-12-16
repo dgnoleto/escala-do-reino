@@ -117,12 +117,33 @@ function makeUpdateReceipt(params) {
 
 describe('Issue #147 / #164 — Editar nome de membro somente para administrador (sem edição de e-mail)', () => {
   test('Regra de nome obrigatório alinhada com SQL: espaços/tabulação, NFD->NFC, contagem por code points Unicode (1..120), versão obrigatória e recusa 42501', async () => {
-    // Casos-limite de espaços e tabulação
+    // Casos-limite de espaços e tabulação (incluindo tabulação vertical U+000B e letra 'v' literal)
     assert.equal(validateAndNormalizeMemberName('   ').valid, false);
     assert.equal(validateAndNormalizeMemberName('\t\n\r \u00A0\uFEFF\t').valid, false);
+    assert.equal(validateAndNormalizeMemberName('\u000B').valid, false);
+    assert.equal(validateAndNormalizeMemberName('\u000B\u000B').valid, false);
     const trimmedTab = validateAndNormalizeMemberName('\t  Maria \u00A0\n');
     assert.equal(trimmedTab.valid, true);
     assert.equal(trimmedTab.normalizedName, 'Maria');
+
+    // U+000B nas bordas de um nome válido -> removido
+    const trimmedVtab = validateAndNormalizeMemberName('\u000BMaria Clara\u000B');
+    assert.equal(trimmedVtab.valid, true);
+    assert.equal(trimmedVtab.normalizedName, 'Maria Clara');
+
+    // Letra 'v' literal nas bordas -> preservada intacta (regressão contra \v em literal E'...' do PostgreSQL)
+    const literalV = validateAndNormalizeMemberName('vVivianv');
+    assert.equal(literalV.valid, true);
+    assert.equal(literalV.normalizedName, 'vVivianv');
+    const singleV = validateAndNormalizeMemberName('v');
+    assert.equal(singleV.valid, true);
+    assert.equal(singleV.normalizedName, 'v');
+
+    // 120 e 121 code points BMP
+    const bmp120 = 'A'.repeat(120);
+    assert.equal(validateAndNormalizeMemberName(bmp120).valid, true);
+    assert.equal(validateAndNormalizeMemberName(bmp120).normalizedName, bmp120);
+    assert.equal(validateAndNormalizeMemberName('A'.repeat(121)).valid, false);
 
     // Normalização NFD -> NFC e contagem em Unicode code points (alinhado a char_length do PostgreSQL)
     const nfd = 'Jose\u0301'; // 5 code units em NFD -> 4 code points em NFC ('José')
@@ -342,12 +363,28 @@ describe('Issue #147 / #164 — Editar nome de membro somente para administrador
     assert.equal(/update\s+auth\.users/i.test(sql), false, 'SQL 031 não pode alterar auth.users');
     assert.equal(/(insert\s+into|update\s+(only\s+)?|delete\s+from)\s*(app_private\.)?access_invitations/i.test(sql), false, 'SQL 031 não pode alterar access_invitations');
 
-    // Alinhamento de normalização Unicode NFC + trim incluindo tabulação e NBSP + char_length
+    // Alinhamento de normalização Unicode NFC + trim incluindo tabulação vertical \u000B (sem \v) e NBSP + char_length
     assert.match(sql, /pg_catalog\.regexp_replace\(/);
     assert.match(sql, /normalize\(p_display_name, NFC\)/);
-    assert.match(sql, /\\t\\n\\r/);
-    assert.match(sql, /\\u00A0/);
+    assert.match(
+      sql,
+      /E'\^\[ \\t\\n\\r\\f\\u000B\\u00A0\\u1680\\u2000-\\u200A\\u2028\\u2029\\u202F\\u205F\\u3000\\uFEFF\]\+\|\[ \\t\\n\\r\\f\\u000B\\u00A0\\u1680\\u2000-\\u200A\\u2028\\u2029\\u202F\\u205F\\u3000\\uFEFF\]\+\$'/
+    );
+    assert.equal(/\\v/.test(sql), false, 'SQL 031 não pode usar \\v em literal E\'...\' (PostgreSQL trata \\v como letra v)');
     assert.match(sql, /char_length\(v_name_clean\) < 1 or char_length\(v_name_clean\) > 120/);
+
+    // Paridade exata: todos os code points removidos por String.prototype.trim() em JS são exatamente os 25 da regex SQL
+    const jsTrimmedCodePoints = [];
+    for (let cp = 0; cp <= 0x10FFFF; cp++) {
+      if (cp >= 0xD800 && cp <= 0xDFFF) continue;
+      if (String.fromCodePoint(cp).trim() === '') jsTrimmedCodePoints.push(cp);
+    }
+    const sqlTrimmedCodePoints = [
+      0x0009, 0x000A, 0x000B, 0x000C, 0x000D, 0x0020, 0x00A0, 0x1680,
+      0x2000, 0x2001, 0x2002, 0x2003, 0x2004, 0x2005, 0x2006, 0x2007,
+      0x2008, 0x2009, 0x200A, 0x2028, 0x2029, 0x202F, 0x205F, 0x3000, 0xFEFF,
+    ];
+    assert.deepEqual(jsTrimmedCodePoints, sqlTrimmedCodePoints);
 
     // Locks que sustentam a autoridade + revisão monotônica + versão obrigatória
     assert.match(sql, /church_admin_continuity/);
@@ -359,13 +396,22 @@ describe('Issue #147 / #164 — Editar nome de membro somente para administrador
     assert.match(sql, /Precondição de versão \(p_expected_updated_at\) é obrigatória/i);
     assert.match(sql, /c_auth_err constant text := 'Acesso administrativo não autorizado nesta igreja\.'/);
 
-    // Rehearsal: fixtures canônicas + 2 admins + casos Unicode + ensaio mesmo comando + convites intocados
+    // Rehearsal: fixtures canônicas + 2 admins + 3 convites (pendente/expirado/revogado) + casos Unicode (U+000B, 'v', 120/121) + conferência no banco + chaves sem e-mail
     assert.match(rehearsalSql, /insert into app_private\.churches \(id, name, timezone, default_duration_policy, status\)/i);
     assert.match(rehearsalSql, /v_admin2_user/);
     assert.match(rehearsalSql, /granted_by_user_id/);
     assert.match(rehearsalSql, /SAME_STATEMENT_MONOTONIC_P0019_OK/);
     assert.match(rehearsalSql, /Replay após revogação/i);
     assert.match(rehearsalSql, /\\U0001F600/);
+    assert.match(rehearsalSql, /\\u000B/);
+    assert.match(rehearsalSql, /vVivianv/);
+    assert.match(rehearsalSql, /v_persisted_name/);
+    assert.match(rehearsalSql, /v_inv_pending_id/);
+    assert.match(rehearsalSql, /v_inv_expired_id/);
+    assert.match(rehearsalSql, /v_inv_revoked_id/);
+    assert.match(rehearsalSql, /v_bad_audit_keys/);
+    assert.match(rehearsalSql, /v_bad_receipt_keys/);
+    assert.match(rehearsalSql, /rollback;/i);
 
     // Verify: 18/18 constraints (6 members + 12 church_access), assinatura 5 args, trigger monotônico, allowlist estrita, MAINTAIN, PostgREST, universo SECURITY DEFINER
     assert.match(verifySql, /raise exception 'VERIFY 031 FALHOU/i);
@@ -386,11 +432,13 @@ describe('Issue #147 / #164 — Editar nome de membro somente para administrador
     assert.match(verifySql, /MAINTAIN/);
     assert.match(verifySql, /pgrst\.db\\_schemas/i);
 
-    // Preflight específico somente leitura
+    // Preflight específico somente leitura (incluindo detecção de recibos legados de 6 argumentos)
     assert.match(preflightSql, /POS_031_ASSINATURA_5_ARGS/);
     assert.match(preflightSql, /has_monotonic_trigger_fn/);
     assert.match(preflightSql, /has_active_monotonic_trigger/);
     assert.match(preflightSql, /has_list_members_admin_rpc/);
+    assert.match(preflightSql, /legacy_6arg_receipts_count/);
+    assert.match(preflightSql, /legacy_6arg_receipts_warning/);
     assert.match(preflightSql, /NÃO extrapolar/i);
   });
 
@@ -414,6 +462,8 @@ describe('Issue #147 / #164 — Editar nome de membro somente para administrador
     const sql031Sha = crypto.createHash('sha256').update(sql031, 'utf8').digest('hex');
     assert.ok(proc.includes(sql031Sha), 'DEPLOY_PROCEDURE_031.md deve registrar o SHA-256 exato de docs/sql/031_update_church_member_admin.sql');
     assert.match(proc, /public\.update_church_member_admin\(uuid, uuid, uuid, text, text\)/);
+    assert.match(proc, /Condição de instalação inicial \(ausência de recibos legados da assinatura de 6 argumentos\)/);
+    assert.match(proc, /legacy_6arg_receipts_count = 0/);
 
     const expectedSec1 = [
       '## 1. Janelas e regras fixas',
@@ -549,9 +599,9 @@ describe('Issue #147 / #164 — Editar nome de membro somente para administrador
 
   // Verificação integral por SHA-256 do procedimento, runner e migração 031 (#147 / #164)
   test('Integridade SHA-256 dos arquivos DEPLOY_PROCEDURE_031.md, run_031.sql e 031_update_church_member_admin.sql (#147)', () => {
-    const APPROVED_PROCEDURE_SHA256 = '4ca0955f44f2d975d6584ba061032969e8551a6d1a9f5d82c5a2c5a136c1f2c0';
+    const APPROVED_PROCEDURE_SHA256 = 'd9e958dca52adbd6209c49d9ed48e0c684ba74b6eecec3dc9d176f8179cbabec';
     const APPROVED_RUNNER_SHA256 = 'ee8f70e9e8d23579c2de436fdd2b60fdf987e8fcea2ad1706d761c5cf3a9deb2';
-    const APPROVED_SQL_SHA256 = '98dd39b76ff4021e8d45823462991e32b599f898e28403cd4043609e9adb68c7';
+    const APPROVED_SQL_SHA256 = 'f2ed8d9d5906b0976e19587a79aaa5ac0c36c76201e2846158407e53d8786cab';
     const sha256 = (text) => crypto.createHash('sha256').update(text.replace(/\r\n/g, '\n'), 'utf8').digest('hex');
 
     const proc = fs.readFileSync(path.resolve('docs/sql/DEPLOY_PROCEDURE_031.md'), 'utf8');
