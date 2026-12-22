@@ -2,7 +2,7 @@
 
 > Referência única sobre quais ambientes existem, qual banco Supabase cada um usa e o que é permitido em cada um.
 > Relacionada à issue #124 (ambiente de teste separado do piloto) e à issue #72 (contenção de acesso MCP ao piloto).
-> Última atualização: 12/12/2026.
+> Última atualização: 21/12/2026.
 
 ## Projetos Supabase (identificação obrigatória)
 
@@ -84,6 +84,28 @@ Linha de identificação para prompts: `Supabase produção = jvpctgqudvjealzile
 - [ ] Configurar o callback do Google para o projeto de teste
 - [x] Conectar `teste.plataformadoreino.com` ao app de teste na Hostinger (site no ar; issue #124)
 - [x] Decidir o acesso do conector Claude ao piloto (06/12/2026, consolidado em 12/12/2026): conector mantido disponível ao Claude com autorização expressa por ação; Antigravity e Codex restritos ao projeto de teste (PR #132). Decisão final de contenção e procedimento sob demanda documentados neste arquivo (issue #72).
+
+## Comparação de estrutura: teste × piloto (21/12/2026)
+
+Leitura somente de catálogo nos projetos de teste (`yshmtmjqwwsjrclhaqaf`) e piloto (`jvpctgqudvjealzileib`):
+
+- **Colunas das tabelas comuns** (exceto `church_liturgy_leaders`): idênticas nos dois ambientes (`249` colunas, mesmo hash).
+- **Permissões de tabela** (`SELECT`, `INSERT`, `UPDATE`, `DELETE`, `TRUNCATE`, `REFERENCES`, `TRIGGER`, `MAINTAIN`) para `anon`, `authenticated` e `service_role`: nenhum privilégio nos dois ambientes.
+- **Papéis, `USAGE` no schema e `BYPASSRLS`:** iguais nos dois ambientes.
+- **Políticas de linha e RLS:** zero políticas nos dois ambientes; RLS ativo em todas as tabelas.
+- **Funções em `public`:** 75 de 78 idênticas no corpo e nos privilégios de execução. As 3 diferentes são `create_church_event`, `create_church_event_edition` e `assign_event_liturgy_leader` (substituídas pela `030`). Funções novas presentes só no teste: as 4 criadas pelas migrations `030` e `031`.
+- **Diferenças esperadas:**
+  - **(a)** Tabela `app_private.church_liturgy_leaders` (migration `030`) existe só no teste, com `FORCE RLS` ligado (a confirmar se é intencional na `030`).
+  - **(b)** Privilégios padrão de tabelas novas em `public` criadas por `postgres`: o piloto concede a `anon` `MAINTAIN`, `REFERENCES`, `TRIGGER` e `TRUNCATE`; o teste não. Atribuído à migration `029`.
+- **Diferença não explicada:**
+  - **(c)** Privilégios padrão de sequências novas em `public` criadas por `postgres`: o piloto concede `UPDATE` a `anon`, `authenticated` e `service_role`; o teste não. A `029` não altera sequências. Não há sequências em `public` nem em `app_private` nos dois ambientes. Não bloqueante para janela de deploy, desde que o pacote não crie nem dependa de sequência (`030` e `031` não criam). Pendente de revisão futura.
+
+### Pendências em aberto (21/12/2026)
+
+- Confirmar se o `FORCE RLS` da `app_private.church_liturgy_leaders` é intencional na `030`.
+- Explicar a origem do padrão de `UPDATE` em sequências novas no piloto.
+- Testes de tela pendentes (líder fora da lista; criação de evento), dependentes da tela de líder de liturgia.
+- Decisão do PO sobre o merge do PR #165.
 
 ## Referências
 
