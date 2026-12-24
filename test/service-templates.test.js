@@ -740,4 +740,240 @@ describe('Issue #27: Preparar modelos reutilizáveis de culto', () => {
       assert.match(directRpcRes.error, /desativado/i);
     });
   });
+
+  describe('Issue #138: Modelo de culto — cadastro inicial, duração editável e edição visível', () => {
+    test('5.1 Exibe atalhos claros para cadastrar tipo "Culto" (2h) e atividades padrão quando vazios', async () => {
+      const mockEmptyClient = {
+        rpc: async () => ({ data: [], error: null })
+      };
+
+      let renderer;
+      await act(async () => {
+        renderer = TestRenderer.create(
+          React.createElement(
+            AppProvider,
+            {
+              initialUserId: 'marcos',
+              churchId: '00000000-0000-4000-8000-000000000138',
+              supabaseClient: mockEmptyClient
+            },
+            React.createElement(AdminView, { initialTab: 'templates' })
+          )
+        );
+      });
+
+      const root = renderer.root;
+      const goTypeBtn = root.findByProps({ id: 'btn-go-create-event-type' });
+      const goActBtn = root.findByProps({ id: 'btn-go-create-standard-activity' });
+      assert.ok(goTypeBtn, 'Deve exibir atalho para cadastrar tipo Culto quando não há tipos');
+      assert.ok(goActBtn, 'Deve exibir atalho para cadastrar atividades padrão quando não há atividades');
+
+      // Clicar no atalho de tipo deve abrir aba event_types com "Culto" pré-preenchido
+      act(() => {
+        goTypeBtn.props.onClick();
+      });
+      const typeNameInput = root.findByProps({ id: 'new-event-type-name-input' });
+      const typeDescInput = root.findByProps({ id: 'new-event-type-desc-input' });
+      assert.equal(typeNameInput.props.value, 'Culto');
+      assert.match(typeDescInput.props.value, /2 horas/i);
+
+      // Voltar para templates e clicar no atalho de atividades padrão deve abrir aba activities
+      act(() => {
+        root.findByProps({ id: 'tab-admin-templates' }).props.onClick();
+      });
+      act(() => {
+        root.findByProps({ id: 'btn-go-create-standard-activity' }).props.onClick();
+      });
+      assert.ok(root.findByProps({ id: 'panel-admin-activities' }), 'Atalho deve levar à aba de Atividades & Durações');
+    });
+
+    test('5.2 Permite alterar duração de etapas no formulário do modelo e exibe texto "Editar" em modelos salvos (CA04)', () => {
+      const renderer = renderWithProvider(React.createElement(AdminView, { initialTab: 'templates' }));
+      const root = renderer.root;
+
+      // Duração editável na primeira etapa do formulário
+      const durationInput0 = root.findByProps({ id: 'template-activity-duration-0' });
+      assert.equal(durationInput0.props.value, 5);
+
+      act(() => {
+        durationInput0.props.onChange({ target: { value: '15' } });
+      });
+      assert.equal(root.findByProps({ id: 'template-activity-duration-0' }).props.value, '15');
+
+      // Validação de duração inválida (0 min) bloqueia salvamento com mensagem clara
+      act(() => {
+        root.findByProps({ id: 'template-name-input' }).props.onChange({ target: { value: 'Culto Teste 138' } });
+        root.findByProps({ id: 'template-activity-duration-0' }).props.onChange({ target: { value: '0' } });
+      });
+      act(() => {
+        const form = root.findByType('form');
+        form.props.onSubmit({ preventDefault: () => {} });
+      });
+      const errorText = JSON.stringify(renderer.toJSON());
+      assert.match(errorText, /entre 1 e 720 minutos/i);
+
+      // Botão de edição do modelo salvo exibe texto explícito "Editar" e ativa banner CA04
+      const editBtn = root.findByProps({ id: 'btn-edit-template-0' });
+      const hasEditarLabel = editBtn.children.some(c => typeof c === 'string' && c.includes('Editar'));
+      assert.equal(hasEditarLabel, true, 'Botão de edição deve exibir texto explícito "Editar"');
+
+      act(() => {
+        editBtn.props.onClick();
+      });
+      const editingBanner = root.findByProps({ id: 'template-editing-banner' });
+      assert.ok(editingBanner, 'Modo edição deve exibir aviso claro de preservação de eventos planejados (CA04)');
+    });
+
+    test('5.3 Validação estrita de duração inteira (1..720): bloqueia inválidos sem chamar RPC e aceita fronteiras 1 e 720', async () => {
+      const rpcCalls = [];
+      let createdSeq = 0;
+      const mockRpcClient = {
+        rpc: async (fn, params) => {
+          rpcCalls.push({ fn, params });
+          if (fn === 'create_service_template') {
+            createdSeq += 1;
+            const id = `00000000-0000-4000-8000-00000000090${createdSeq}`;
+            return {
+              data: [{
+                command_id: params.p_command_id,
+                action: 'create_service_template',
+                church_id: params.p_church_id,
+                result_entity_id: id,
+                result_payload: {
+                  template_id: id,
+                  name: params.p_name,
+                  description: params.p_description || '',
+                  event_type_id: params.p_event_type_id || null,
+                  activities: params.p_activities,
+                  parallel_services: params.p_parallel_services || [],
+                  active: true,
+                },
+                created_at: '2026-12-24T16:00:00.000Z',
+              }],
+              error: null,
+            };
+          }
+          return { data: [], error: null };
+        }
+      };
+
+      let renderer;
+      await act(async () => {
+        renderer = TestRenderer.create(
+          React.createElement(
+            AppProvider,
+            {
+              initialUserId: 'marcos',
+              churchId: '00000000-0000-4000-8000-000000000138',
+              supabaseClient: mockRpcClient
+            },
+            React.createElement(AdminView, { initialTab: 'templates' })
+          )
+        );
+      });
+
+      const root = renderer.root;
+      const writeCalls = () =>
+        rpcCalls.filter(c => c.fn === 'create_service_template' || c.fn === 'update_service_template');
+
+      // Valores inválidos: 721, 0, vazio, "15.5", "abc" — mantêm valor bruto na tela e não disparam RPC
+      const invalidValues = ['721', '0', '', '15.5', 'abc'];
+      for (const rawVal of invalidValues) {
+        act(() => {
+          root.findByProps({ id: 'template-name-input' }).props.onChange({ target: { value: `Modelo Invalido ${rawVal}` } });
+          root.findByProps({ id: 'template-activity-duration-0' }).props.onChange({ target: { value: rawVal } });
+        });
+        assert.equal(
+          root.findByProps({ id: 'template-activity-duration-0' }).props.value,
+          rawVal,
+          `Input deve manter valor bruto "${rawVal}" sem truncar no onChange`
+        );
+
+        await act(async () => {
+          await root.findByType('form').props.onSubmit({ preventDefault: () => {} });
+        });
+
+        assert.match(
+          JSON.stringify(renderer.toJSON()),
+          /número inteiro entre 1 e 720 minutos/i,
+          `Valor inválido "${rawVal}" deve exibir mensagem clara`
+        );
+        assert.equal(
+          writeCalls().length,
+          0,
+          `Valor inválido "${rawVal}" não pode disparar RPC de gravação`
+        );
+      }
+
+      // Valores válidos de fronteira: 1 e 720 — disparam RPC com inteiro convertido
+      for (const [idx, validVal] of ['1', '720'].entries()) {
+        act(() => {
+          root.findByProps({ id: 'template-name-input' }).props.onChange({ target: { value: `Modelo Valido ${validVal}` } });
+          root.findByProps({ id: 'template-activity-duration-0' }).props.onChange({ target: { value: validVal } });
+        });
+
+        await act(async () => {
+          await root.findByType('form').props.onSubmit({ preventDefault: () => {} });
+        });
+
+        const writes = writeCalls();
+        assert.equal(writes.length, idx + 1, `Valor válido "${validVal}" deve chamar create_service_template`);
+        const sentDuration = writes[idx].params.p_activities[0].planned_duration_minutes;
+        assert.strictEqual(sentDuration, Number(validVal), `Duração enviada deve ser inteiro ${validVal}`);
+      }
+    });
+
+    test('5.4 Edição de modelo já instanciado em evento atualiza o modelo e preserva intacto o evento planejado (CA04)', async () => {
+      let contextRef;
+      function TestConsumer() {
+        contextRef = useApp();
+        return null;
+      }
+
+      const renderer = renderWithProvider(
+        React.createElement(React.Fragment, null,
+          React.createElement(TestConsumer),
+          React.createElement(AdminView, { initialTab: 'templates' })
+        ),
+        'marcos'
+      );
+
+      // 1. Instancia o modelo st-1 em um evento planejado
+      act(() => {
+        const res = contextRef.applyServiceTemplateToEvent('st-1');
+        assert.equal(res.success, true);
+      });
+
+      const snapshotActivities = JSON.parse(JSON.stringify(contextRef.event.activities));
+      const snapshotServices = JSON.parse(JSON.stringify(contextRef.event.parallelServices));
+      assert.ok(snapshotActivities.length > 0);
+      const originalFirstDuration = snapshotActivities[0].plannedDurationMinutes;
+
+      // 2. Edita o modelo st-1 pela tela AdminView (altera nome e duração da 1ª etapa)
+      const root = renderer.root;
+      act(() => {
+        root.findByProps({ id: 'btn-edit-template-0' }).props.onClick();
+      });
+
+      const newDuration = originalFirstDuration === 42 ? 37 : 42;
+      act(() => {
+        root.findByProps({ id: 'template-name-input' }).props.onChange({ target: { value: 'Culto Dominical Editado #138' } });
+        root.findByProps({ id: 'template-activity-duration-0' }).props.onChange({ target: { value: String(newDuration) } });
+      });
+
+      await act(async () => {
+        await root.findByType('form').props.onSubmit({ preventDefault: () => {} });
+      });
+
+      // 3. Modelo atualizado com novos dados
+      const updatedTemplate = contextRef.serviceTemplates.find(t => t.id === 'st-1');
+      assert.equal(updatedTemplate.name, 'Culto Dominical Editado #138');
+      assert.strictEqual(updatedTemplate.activities[0].plannedDurationMinutes, newDuration);
+
+      // 4. Evento já planejado permanece 100% intacto (CA04)
+      assert.deepEqual(contextRef.event.activities, snapshotActivities);
+      assert.deepEqual(contextRef.event.parallelServices, snapshotServices);
+      assert.strictEqual(contextRef.event.activities[0].plannedDurationMinutes, originalFirstDuration);
+    });
+  });
 });
