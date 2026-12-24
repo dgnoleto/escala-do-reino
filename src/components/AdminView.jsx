@@ -594,17 +594,24 @@ export default function AdminView({ onBack, initialTab = 'event_types' } = {}) {
       return;
     }
 
+    const parsedDurations = [];
     for (const act of templateActivities) {
-      const dur = Number(act.plannedDurationMinutes);
+      const rawDuration = String(act.plannedDurationMinutes ?? '').trim();
+      if (!/^\d+$/.test(rawDuration)) {
+        setTemplateError(`A duração da etapa "${act.title}" deve ser um número inteiro entre 1 e 720 minutos.`);
+        return;
+      }
+      const dur = Number(rawDuration);
       if (!Number.isInteger(dur) || dur < 1 || dur > 720) {
         setTemplateError(`A duração da etapa "${act.title}" deve ser um número inteiro entre 1 e 720 minutos.`);
         return;
       }
+      parsedDurations.push(dur);
     }
 
     const orderedActivities = templateActivities.map((act, idx) => ({
       ...act,
-      plannedDurationMinutes: Number(act.plannedDurationMinutes),
+      plannedDurationMinutes: parsedDurations[idx],
       displayOrder: idx + 1
     }));
 
@@ -766,12 +773,7 @@ export default function AdminView({ onBack, initialTab = 'event_types' } = {}) {
   const handleTemplateActivityDurationChange = (idx, val) => {
     setTemplateError('');
     setTemplateActivities(prev =>
-      prev.map((a, i) => {
-        if (i !== idx) return a;
-        if (val === '') return { ...a, plannedDurationMinutes: '' };
-        const parsed = parseInt(val, 10);
-        return { ...a, plannedDurationMinutes: Number.isNaN(parsed) ? '' : parsed };
-      })
+      prev.map((a, i) => (i === idx ? { ...a, plannedDurationMinutes: String(val ?? '') } : a))
     );
   };
 
