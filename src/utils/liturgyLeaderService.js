@@ -8,6 +8,7 @@
  */
 
 import { isDefinitiveLiturgicalError } from './liturgicalCommandService.js';
+import { extractRpcErrorInfo, mapLiturgyP0020ErrorMessage } from './rpcErrorUtils.js';
 
 /**
  * Normaliza uma linha retornada por list_church_liturgy_leaders.
@@ -126,8 +127,7 @@ export function getEligibleMembersForLiturgyLeaderList(members = [], churchLitur
 }
 
 function classifyLiturgyLeaderErrorMessage(error, fallback) {
-  const code = String(error?.code || '');
-  const msg = String(error?.message || '');
+  const { code, message: msg } = extractRpcErrorInfo(error);
   const lower = msg.toLowerCase();
   if (code === '42501' || lower.includes('apenas administradores')) {
     return 'Permissão insuficiente. Apenas administradores ativos podem gerenciar a lista de líderes de liturgia.';
@@ -135,7 +135,10 @@ function classifyLiturgyLeaderErrorMessage(error, fallback) {
   if (code === '28000') {
     return 'Sessão expirada ou não autenticada. Faça login novamente.';
   }
-  if (code === 'P0020' || code === '23505') {
+  if (code === 'P0020') {
+    return mapLiturgyP0020ErrorMessage(error, fallback) || msg || fallback;
+  }
+  if (code === '23505') {
     return msg || fallback;
   }
   return msg || fallback;
@@ -150,10 +153,11 @@ export async function fetchChurchLiturgyLeadersRemote(supabaseClient, churchId) 
       p_church_id: churchId,
     });
     if (error) {
+      const extracted = extractRpcErrorInfo(error);
       return {
         success: false,
         data: [],
-        code: error.code,
+        code: extracted.code || error.code,
         error: classifyLiturgyLeaderErrorMessage(error, 'Não foi possível carregar a lista de líderes de liturgia.'),
       };
     }
@@ -189,10 +193,11 @@ export async function addChurchLiturgyLeaderRemote(supabaseClient, churchId, mem
       p_member_id: memberId,
     });
     if (error) {
+      const extracted = extractRpcErrorInfo(error);
       return {
         success: false,
         uncertain: !isDefinitiveLiturgicalError(error),
-        code: error.code,
+        code: extracted.code || error.code,
         error: classifyLiturgyLeaderErrorMessage(error, 'Não foi possível adicionar o membro à lista de líderes de liturgia.'),
       };
     }
@@ -228,10 +233,11 @@ export async function removeChurchLiturgyLeaderRemote(supabaseClient, churchId, 
       p_member_id: memberId,
     });
     if (error) {
+      const extracted = extractRpcErrorInfo(error);
       return {
         success: false,
         uncertain: !isDefinitiveLiturgicalError(error),
-        code: error.code,
+        code: extracted.code || error.code,
         error: classifyLiturgyLeaderErrorMessage(error, 'Não foi possível remover o membro da lista de líderes de liturgia.'),
       };
     }

@@ -14,6 +14,7 @@
  */
 
 import { isDefinitiveServerError as isDefinitiveMemberServerError } from './memberCommandService.js';
+import { extractRpcErrorInfo } from './rpcErrorUtils.js';
 
 // Chave canônica para retenção de comandos litúrgicos pendentes na sessão
 export const PENDING_LITURGICAL_COMMAND_KEY = 'escala_pending_liturgical_command_v1';
@@ -144,8 +145,9 @@ export function validateLiturgicalReceipt(data, commandId, churchId, action) {
  */
 export function isDefinitiveLiturgicalError(error) {
   if (!error) return false;
-  const code = String(error.code || '');
-  const status = Number(error.status || 0);
+  const extracted = extractRpcErrorInfo(error);
+  const code = extracted.code;
+  const status = extracted.status;
 
   // Códigos Postgres canônicos do sistema:
   // 42501 = Privilégio insuficiente / não autorizado
@@ -185,7 +187,7 @@ export function isDefinitiveLiturgicalError(error) {
     return true;
   }
 
-  const msg = String(error.message || '').toLowerCase();
+  const msg = String(extracted.message || error.message || '').toLowerCase();
   if (
     msg.includes('não autenticado') ||
     msg.includes('não autorizado') ||
@@ -275,14 +277,16 @@ async function dispatchLiturgicalRpc({ supabase, rpcName, action, churchId, comm
     const { data, error } = await supabase.rpc(rpcName, params);
 
     if (error) {
-      const code = error.code ? String(error.code) : null;
-      const isConcurrency = code === '40001' || /concorr|serialization_failure/i.test(error.message || '');
+      const extracted = extractRpcErrorInfo(error);
+      const code = extracted.code || null;
+      const errMessage = extracted.message || error.message || '';
+      const isConcurrency = code === '40001' || /concorr|serialization_failure/i.test(errMessage);
       return {
         status: isDefinitiveLiturgicalError(error) ? 'DEFINITIVE_ERROR' : 'UNCERTAIN',
         error,
         code,
         concurrencyConflict: isConcurrency,
-        message: error.message || `Erro ao executar ${action}.`,
+        message: errMessage || `Erro ao executar ${action}.`,
       };
     }
 
@@ -300,14 +304,16 @@ async function dispatchLiturgicalRpc({ supabase, rpcName, action, churchId, comm
       data: receipt.result_payload || receipt,
     };
   } catch (err) {
-    const code = err?.code ? String(err.code) : null;
-    const isConcurrency = code === '40001' || /concorr|serialization_failure/i.test(err?.message || '');
+    const extracted = extractRpcErrorInfo(err);
+    const code = extracted.code || null;
+    const errMessage = extracted.message || err?.message || '';
+    const isConcurrency = code === '40001' || /concorr|serialization_failure/i.test(errMessage);
     return {
       status: isDefinitiveLiturgicalError(err) ? 'DEFINITIVE_ERROR' : 'UNCERTAIN',
       error: err,
       code,
       concurrencyConflict: isConcurrency,
-      message: err?.message || `Falha de comunicação ao executar ${action}.`,
+      message: errMessage || `Falha de comunicação ao executar ${action}.`,
     };
   }
 }

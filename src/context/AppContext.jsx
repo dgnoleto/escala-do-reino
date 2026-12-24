@@ -18,6 +18,7 @@ import {
   addChurchLiturgyLeaderRemote,
   removeChurchLiturgyLeaderRemote,
 } from '../utils/liturgyLeaderService';
+import { extractRpcErrorInfo, mapLiturgyP0020ErrorMessage } from '../utils/rpcErrorUtils';
 import {
   toReasonObject,
   validateCancellationReason,
@@ -2760,14 +2761,20 @@ export function AppProvider({
         }
 
         // Erro definitivo
-        const errCode = String(res.code || res.error?.code || '');
-        const errMsg = res.message || res.error?.message || '';
+        const extracted = extractRpcErrorInfo(res.error || res);
+        const errCode = String(res.code || extracted.code || '');
+        const errMsg = extracted.message || res.message || res.error?.message || '';
         const lowerMsg = errMsg.toLowerCase();
 
         let friendlyError = errMsg || "Falha ao designar liderança da liturgia no servidor.";
         if (errCode === '42501' || lowerMsg.includes('não autorizado') || lowerMsg.includes('apenas administradores') || lowerMsg.includes('permissão insuficiente')) {
           friendlyError = "Permissão insuficiente. Apenas administradores ativos podem designar a liderança da liturgia.";
-        } else if ((errCode === 'P0020' && (lowerMsg.includes('versão') || lowerMsg.includes('conflito'))) || lowerMsg.includes('versão esperada divergente')) {
+        } else if (errCode === 'P0020') {
+          friendlyError = mapLiturgyP0020ErrorMessage(
+            { code: errCode, message: errMsg },
+            "Falha ao designar liderança da liturgia no servidor."
+          );
+        } else if (lowerMsg.includes('versão esperada divergente')) {
           friendlyError = "Versão esperada divergente da versão atual do evento. Recarregue os dados e tente novamente.";
         }
 
