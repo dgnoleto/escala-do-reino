@@ -19,6 +19,7 @@ import {
   RotateCcw,
   Trash2,
   Lock,
+  Edit2,
 } from 'lucide-react';
 import IssueInvitationModal from './IssueInvitationModal';
 import AdminInvitationsTab from './AdminInvitationsTab';
@@ -45,6 +46,7 @@ import {
 import {
   isDefinitiveServerError,
   isUncertainResponse,
+  countUnicodeCodePoints,
   validateAndNormalizeMemberName,
   savePendingMemberCommand,
   loadPendingMemberCommand,
@@ -56,6 +58,8 @@ import {
   dispatchMemberCreation,
   dispatchMemberRestoration,
   dispatchMemberDeactivation,
+  dispatchMemberUpdate,
+  formatMemberUpdateErrorMessage,
   createInitialMemberListState,
   applyMemberListTransition,
   getMemberListViewState,
@@ -154,6 +158,12 @@ export default function MembersPage({ onBack }) {
   const [managingPermission, setManagingPermission]       = useState(false);
   const [permissionError, setPermissionError]             = useState(null);
 
+  // Estado para modal de edição de nome do membro (Issue #147 / #164 — exclusivo admin)
+  const [editModalMember, setEditModalMember]             = useState(null);
+  const [editNameInput, setEditNameInput]                 = useState('');
+  const [editingMember, setEditingMember]                 = useState(false);
+  const [editError, setEditError]                         = useState(null);
+
 
   // Estado do formulário de criação
   const [showCreateModal, setShowCreateModal]   = useState(false);
@@ -194,6 +204,10 @@ export default function MembersPage({ onBack }) {
     setPermissionModal(null);
     setManagingPermission(false);
     setPermissionError(null);
+    setEditModalMember(null);
+    setEditNameInput('');
+    setEditingMember(false);
+    setEditError(null);
     setFormError(null);
     setSuccessMessage(null);
     setNameInput('');
@@ -842,6 +856,74 @@ export default function MembersPage({ onBack }) {
     }
   }
 
+  function handleOpenEditModal(member) {
+    if (!isAdmin || !member) return;
+    setEditModalMember(member);
+    setEditNameInput(member.display_name || '');
+    setEditError(null);
+  }
+
+  async function handleConfirmEditMember(e) {
+    if (e && e.preventDefault) e.preventDefault();
+    if (!editModalMember || editingMember) return;
+
+    const targetChurchId = churchId;
+    const targetUserId = currentUserId;
+    const targetGen = liveContextRef.current.generation;
+    if (!isCurrentContext(targetChurchId, targetUserId, targetGen)) {
+      setEditError('Ação bloqueada: apenas administradores ativos desta igreja podem editar membros.');
+      return;
+    }
+
+    if (!isOnline) {
+      setEditError('Sem conexão com a internet. Reconecte-se para salvar as alterações do membro.');
+      return;
+    }
+
+    const nameCheck = validateAndNormalizeMemberName(editNameInput);
+    if (!nameCheck.valid) {
+      setEditError(nameCheck.error);
+      return;
+    }
+
+    if (!editModalMember.updated_at) {
+      setEditError('Versão atual do cadastro não informada. Recarregue a lista antes de salvar.');
+      return;
+    }
+
+    setEditingMember(true);
+    setEditError(null);
+    try {
+      const res = await dispatchMemberUpdate({
+        supabase,
+        churchId: targetChurchId,
+        memberId: editModalMember.member_id || editModalMember.id,
+        displayName: nameCheck.normalizedName,
+        expectedUpdatedAt: editModalMember.updated_at,
+      });
+
+      if (!isMountedRef.current || !isCurrentContext(targetChurchId, targetUserId, targetGen)) return;
+
+      if (!res.success) {
+        setEditError(res.errorMessage);
+        return;
+      }
+
+      const updatedName = res.member?.display_name || nameCheck.normalizedName;
+      setEditModalMember(null);
+      setEditNameInput('');
+      setSuccessMessage(`Cadastro de "${updatedName}" atualizado com sucesso!`);
+      loadMembers(page);
+    } catch (err) {
+      if (!isMountedRef.current || !isCurrentContext(targetChurchId, targetUserId, targetGen)) return;
+      setEditError(formatMemberUpdateErrorMessage(err));
+    } finally {
+      if (isMountedRef.current && isCurrentContext(targetChurchId, targetUserId, targetGen)) {
+        setEditingMember(false);
+      }
+    }
+  }
+
   // Se não for admin, apresentar bloqueio claro de perfil
   if (!isAdmin) {
     return (
@@ -1291,7 +1373,9 @@ export default function MembersPage({ onBack }) {
                             <div className="member-avatar-initial" aria-hidden="true">
                               {m.display_name.charAt(0).toUpperCase()}
                             </div>
-                            <span className="member-name-text">{m.display_name}</span>
+                            <div style={{ display: 'flex', flexDirection: 'column', gap: '2px' }}>
+                              <span className="member-name-text">{m.display_name}</span>
+                            </div>
                             {m.is_admin && (
                               <span
                                 className="badge badge-admin"
@@ -1326,6 +1410,18 @@ export default function MembersPage({ onBack }) {
                           <div style={{ display: 'inline-flex', gap: '6px', alignItems: 'center', flexWrap: 'wrap' }}>
                             {isActive ? (
                               <>
+                                {isAdmin && (
+                                  <button
+                                    type="button"
+                                    className="btn btn-secondary btn-sm btn-edit-member"
+                                    onClick={() => handleOpenEditModal(m)}
+                                    id={`btn-edit-member-${m.member_id || m.id}`}
+                                    title={`Editar ${m.display_name}`}
+                                    style={{ fontSize: '0.75rem', padding: '3px 8px', display: 'inline-flex', alignItems: 'center', gap: '4px' }}
+                                  >
+                                    <Edit2 size={12} /> Editar
+                                  </button>
+                                )}
                                 <button
                                   type="button"
                                   className="btn btn-secondary btn-sm"
@@ -1566,7 +1662,7 @@ export default function MembersPage({ onBack }) {
                 <div style={{ marginTop: '12px', padding: '12px', background: '#fffbeb', borderRadius: '6px', border: '1px solid #fef3c7', color: '#92400e', fontSize: '0.85rem' }}>
                   <strong>Confirme a exclusão do cadastro nesta igreja</strong>
                   <p style={{ marginTop: '4px' }}>
-                    O cadastro ficará inativo e o acesso a esta igreja será revogado. O histórico e a conta da pessoa serão preservados. Convites abertos válidos serão invalidados e solicitações pendentes serão encerradas. A restauração reativa apenas o cadastro, sem devolver acesso ou liderança.
+                    O cadastro ficará inativo e o acesso a esta igreja será revogado. O histórico e a conta da pessoa serão preservados. Convites abertos válidos serão invalidados e solicitações pendentes serão encerradas. A restauração reativa apenas o cadastro, sem devolver acesso ou liderança. Caso cadastre a pessoa novamente com outro e-mail, o novo cadastro não herdará histórico de funções, escalas ou participações. Se o membro for líder de liturgia em um evento aberto, remova-o do evento antes de inativar.
                   </p>
                 </div>
               </div>
@@ -1702,6 +1798,98 @@ export default function MembersPage({ onBack }) {
                   )}
                 </button>
               </div>
+            </div>
+          </div>
+        )}
+
+        {/* Modal de Edição de Dados do Membro (Issue #147 — exclusivo administrador) */}
+        {editModalMember && isAdmin && (
+          <div
+            className="members-modal-backdrop"
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="modal-edit-member-title"
+            id="modal-edit-member"
+            onClick={(e) => {
+              if (e.target === e.currentTarget && !editingMember) {
+                setEditModalMember(null);
+              }
+            }}
+          >
+            <div className="members-modal-card">
+              <div className="members-modal-header">
+                <h2 id="modal-edit-member-title" style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+                  <Edit2 size={18} color="var(--primary)" /> Editar Membro
+                </h2>
+                <button
+                  type="button"
+                  className="members-modal-close"
+                  onClick={() => {
+                    if (!editingMember) setEditModalMember(null);
+                  }}
+                  disabled={editingMember}
+                  aria-label="Fechar modal de edição"
+                >
+                  <X size={18} />
+                </button>
+              </div>
+
+              <form onSubmit={handleConfirmEditMember}>
+                <div className="members-modal-body">
+                  {editError && (
+                    <div className="members-inline-error" role="alert" id="edit-member-error">
+                      <AlertCircle size={15} />
+                      <span>{editError}</span>
+                    </div>
+                  )}
+
+                  <div className="members-form-group" style={{ marginBottom: '14px' }}>
+                    <label htmlFor="edit-member-name" className="members-form-label">
+                      Nome completo <span aria-hidden="true">*</span>
+                    </label>
+                    <input
+                      id="edit-member-name"
+                      type="text"
+                      className="members-form-input"
+                      value={editNameInput}
+                      onChange={(e) => {
+                        setEditNameInput(e.target.value);
+                        if (editError) setEditError(null);
+                      }}
+                      disabled={editingMember}
+                      required
+                    />
+                    <div style={{ fontSize: '0.75rem', color: 'var(--text-muted)', marginTop: '4px' }}>
+                      Obrigatório, máximo de 120 caracteres ({countUnicodeCodePoints(editNameInput.normalize('NFC').trim())}/120).
+                    </div>
+                  </div>
+                </div>
+
+                <div className="members-modal-footer">
+                  <button
+                    type="button"
+                    className="btn btn-secondary"
+                    onClick={() => setEditModalMember(null)}
+                    disabled={editingMember}
+                  >
+                    Cancelar
+                  </button>
+                  <button
+                    type="submit"
+                    id="btn-confirm-edit-member"
+                    className="btn btn-primary"
+                    disabled={editingMember || !isOnline}
+                  >
+                    {editingMember ? (
+                      <>
+                        <RefreshCw size={14} className="spin-icon" /> Salvando…
+                      </>
+                    ) : (
+                      'Salvar Alterações'
+                    )}
+                  </button>
+                </div>
+              </form>
             </div>
           </div>
         )}

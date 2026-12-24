@@ -12,6 +12,7 @@ import {
   validateLiturgicalReceipt,
   fetchEventAssignments,
 } from './liturgicalCommandService.js';
+import { extractRpcErrorInfo, mapLiturgyP0020ErrorMessage } from './rpcErrorUtils.js';
 
 export const MAX_TITLE_LENGTH = 200;
 export const MIN_TITLE_LENGTH = 1;
@@ -269,14 +270,15 @@ export function validateEventEdition(eventData, church = {}, caller = {}) {
     return { valid: false, error: "Política de duração inválida. Opções: 'warn' ou 'block'." };
   }
 
-  // Designação da liderança da liturgia (CA03 de #28 e PRD §3.2 / M05, M40)
-  // Somente administrador da igreja pode designar/trocar
+  // Designação da liderança da liturgia (CA03 de #28, PRD §3.2 e Issue #150)
+  // Administrador da igreja ou membro ativo na lista de líderes de liturgia pode indicar dirigente da lista
   const isCallerAdmin = Boolean(
     caller?.roles?.includes('admin') ||
     caller?.isAdmin === true
   );
+  const isCallerChurchLiturgyLeader = Boolean(caller?.isChurchLiturgyLeader === true);
 
-  if (eventData?.liturgyLeaderId && !isCallerAdmin && caller?.id) {
+  if (eventData?.liturgyLeaderId && !isCallerAdmin && !isCallerChurchLiturgyLeader && caller?.id) {
     return {
       valid: false,
       error: 'Somente o administrador pode designar ou alterar a liderança da liturgia para este evento.'
@@ -923,7 +925,9 @@ export function eventPlanningErrorMessage(error) {
   if (!error) return 'Ocorreu um erro ao processar o planejamento do evento.';
   const rawMsg = typeof error === 'string' ? error : String(error?.message || '');
   const lower = rawMsg.toLowerCase();
-  const code = String(error?.code || '');
+  const rootCode = String(error?.code || '');
+  const extracted = extractRpcErrorInfo(error);
+  const code = extracted.code === 'P0020' ? 'P0020' : rootCode;
 
   if (
     lower.includes('failed to fetch') ||
@@ -951,12 +955,18 @@ export function eventPlanningErrorMessage(error) {
     return 'Parâmetros obrigatórios ausentes para a operação de evento.';
   }
   if (code === '23503') {
+    if (lower.includes('não está ativo na lista de líderes de liturgia')) {
+      return 'O líder de liturgia indicado precisa estar ativo na lista desta igreja. Escolha outro líder ou peça a um administrador para atualizar a lista.';
+    }
     return 'Referência a membro ou igreja inexistente ou inativa.';
+  }
+  if (code === 'P0020') {
+    return mapLiturgyP0020ErrorMessage(error, 'Falha na operação de planejamento litúrgico.') || extracted.message || 'Falha na operação de planejamento litúrgico.';
   }
   if (code === 'P0002') {
     return 'Evento litúrgico não encontrado.';
   }
-  return error.message || 'Falha na operação de planejamento litúrgico.';
+  return rawMsg || 'Falha na operação de planejamento litúrgico.';
 }
 
 /**

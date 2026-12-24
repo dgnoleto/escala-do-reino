@@ -1,0 +1,45 @@
+Registro histórico de laboratório, não vigente.
+=== PR #154 (026 + 030) ===
+DATE: 2026-12-13 11:12:50 -03:00
+DB_OWNER=postgres PSQL_USER=postgres PGRST_DB_SCHEMAS=public
+CREATE_DB_EXIT=0
+INSTALL_026_EXIT=0
+INSTALL_MIG_EXIT=0
+PRE_ROLLBACK_VERIFY_EXIT=0
+--- PRE_ROLLBACK_VERIFY_OUTPUT ---
+ set_config 
+------------
+ public
+(1 row)
+
+DO
+psql:/tmp/pv_ver.sql:352: NOTICE:  VERIFY 030 (#150) APROVADO: 17/17 constraints conferidas por definição, RLS/FORCE RLS, sobrecargas=1, dono, allowlist ACL estrita (postgres / authenticated), MAINTAIN/escape/PostgREST e universo SECURITY DEFINER (75 funções, 0 com PUBLIC/NULL) conferidos.
+ROLLBACK_EXIT=0
+--- ROLLBACK_OUTPUT ---
+BEGIN
+SET
+SET
+DO
+CREATE FUNCTION
+ALTER FUNCTION
+REVOKE
+CREATE FUNCTION
+ALTER FUNCTION
+REVOKE
+CREATE FUNCTION
+ALTER FUNCTION
+REVOKE
+DROP FUNCTION
+DROP FUNCTION
+DROP FUNCTION
+DROP TABLE
+COMMIT
+POST_ROLLBACK_VERIFY_EXIT=3
+--- POST_ROLLBACK_VERIFY_OUTPUT ---
+ set_config 
+------------
+ public
+(1 row)
+
+psql:/tmp/pv_ver.sql:352: ERROR:  VERIFY 030 FALHOU: tabela app_private.church_liturgy_leaders não existe.
+CONTEXT:  PL/pgSQL function inline_code_block line 52 at RAISE

@@ -133,6 +133,26 @@ describe('Integração Frontend-RPCs Supabase (Issues #25 a #30)', () => {
       const uuid = generateCommandUuid();
       assert.match(uuid, /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i);
     });
+
+    test('1.6 Erro 23503 em eventPlanningErrorMessage diferencia líder fora da lista de liturgia do fallback genérico', () => {
+      const leaderOutsideListErr = {
+        code: '23503',
+        message: 'Membro designado como líder da liturgia não está ativo na lista de líderes de liturgia desta igreja.',
+      };
+      assert.equal(
+        eventPlanningErrorMessage(leaderOutsideListErr),
+        'O líder de liturgia indicado precisa estar ativo na lista desta igreja. Escolha outro líder ou peça a um administrador para atualizar a lista.'
+      );
+
+      const inactiveMemberErr = {
+        code: '23503',
+        message: 'Membro designado como líder da liturgia não existe ou está inativo.',
+      };
+      assert.equal(
+        eventPlanningErrorMessage(inactiveMemberErr),
+        'Referência a membro ou igreja inexistente ou inativa.'
+      );
+    });
   });
 
   describe('2. Camadas de Serviço: Chamadas de RPC e Parâmetros Multi-tenant', () => {
