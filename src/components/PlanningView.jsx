@@ -1099,7 +1099,10 @@ export default function PlanningView({ onBack } = {}) {
               </select>
             </div>
 
-            <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+            <div
+              className="program-publish-actions"
+              style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap', maxWidth: '100%' }}
+            >
               <button
                 type="button"
                 id="btn-save-program-draft"
