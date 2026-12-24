@@ -157,7 +157,11 @@ test('Issue #168 — serviços de liturgia e edição de culto mapeiam P0020 sem
     assert.equal(res.success, false);
     assert.equal(res.uncertain, false);
     assert.equal(res.code, 'P0020');
-    assert.match(res.error, /lista/i);
+    assert.equal(res.error, 'O membro indicado não está na lista de líderes de liturgia desta igreja.');
+    assert.notEqual(
+      res.error,
+      'O líder de liturgia indicado precisa estar ativo na lista desta igreja. Escolha outro líder ou peça a um administrador para atualizar a lista.'
+    );
   });
 
   await t.test('assignEventLiturgyLeader devolve DEFINITIVE_ERROR com code P0020 mesmo quando code vem só no corpo', async () => {
@@ -217,5 +221,126 @@ test('Issue #168 — serviços de liturgia e edição de culto mapeiam P0020 sem
       'Parâmetros obrigatórios ausentes para a operação de evento.'
     );
     assert.equal(mapLiturgyP0020ErrorMessage({ code: '42501', message: 'Forbidden' }), null);
+  });
+});
+
+test('Issue #168 — mapeamento exato de todos os 14 textos de P0020 da migração 030', async (t) => {
+  const EVENT_LEADER_NOT_IN_LIST_MSG =
+    'O líder de liturgia indicado precisa estar ativo na lista desta igreja. Escolha outro líder ou peça a um administrador para atualizar a lista.';
+  const COMMAND_CONFLICT_MSG =
+    'Esta operação já foi registrada com outros dados. Recarregue os dados antes de tentar novamente.';
+
+  const cases = [
+    {
+      name: '01. add_church_liturgy_leader (L308) — membro não encontrado ou inativo',
+      dbMessage: 'Membro não encontrado ou inativo nesta igreja.',
+      expected: 'O membro indicado não foi encontrado ou está inativo nesta igreja.',
+    },
+    {
+      name: '02. add_church_liturgy_leader (L323) — membro já ativo na lista',
+      dbMessage: 'Membro já está ativo na lista de líderes de liturgia desta igreja.',
+      expected: 'Este membro já está ativo na lista de líderes de liturgia desta igreja.',
+    },
+    {
+      name: '03. remove_church_liturgy_leader (L588) — membro não ativo na lista',
+      dbMessage: 'Membro não está ativo na lista de líderes de liturgia desta igreja.',
+      expected: 'O membro indicado não está na lista de líderes de liturgia desta igreja.',
+    },
+    {
+      name: '04. create_church_event (L1146) — command_id usado em outra operação',
+      dbMessage: 'Identificador de comando já utilizado para outra operação.',
+      expected: COMMAND_CONFLICT_MSG,
+    },
+    {
+      name: '05. create_church_event (L1149) — parâmetros divergentes',
+      dbMessage: 'Comando já executado com parâmetros divergentes.',
+      expected: COMMAND_CONFLICT_MSG,
+    },
+    {
+      name: '06. create_church_event (L1163) — líder indicado não encontrado ou inativo',
+      dbMessage: 'Líder de liturgia indicado não encontrado ou inativo nesta igreja.',
+      expected: 'O membro indicado não foi encontrado ou está inativo nesta igreja.',
+    },
+    {
+      name: '07. create_church_event (L1170) — líder indicado fora da lista',
+      dbMessage: 'Líder de liturgia indicado não está ativo na lista de líderes de liturgia desta igreja.',
+      expected: EVENT_LEADER_NOT_IN_LIST_MSG,
+    },
+    {
+      name: '08. assign_event_liturgy_leader (L1364) — command_id usado em outra operação',
+      dbMessage: 'Identificador de comando já utilizado para outra operação.',
+      expected: COMMAND_CONFLICT_MSG,
+    },
+    {
+      name: '09. assign_event_liturgy_leader (L1367) — parâmetros divergentes',
+      dbMessage: 'Comando já executado com parâmetros divergentes.',
+      expected: COMMAND_CONFLICT_MSG,
+    },
+    {
+      name: '10. assign_event_liturgy_leader (L1381) — novo líder não encontrado ou inativo',
+      dbMessage: 'Novo líder de liturgia não encontrado ou inativo nesta igreja.',
+      expected: 'O membro indicado não foi encontrado ou está inativo nesta igreja.',
+    },
+    {
+      name: '11. assign_event_liturgy_leader (L1392) — novo líder fora da lista',
+      dbMessage: 'Novo líder de liturgia não está ativo na lista de líderes de liturgia desta igreja.',
+      expected: EVENT_LEADER_NOT_IN_LIST_MSG,
+    },
+    {
+      name: '12. assign_event_liturgy_leader (L1403) — evento não encontrado',
+      dbMessage: 'Evento não encontrado nesta igreja.',
+      expected: 'Evento não encontrado nesta igreja.',
+    },
+    {
+      name: '13. assign_event_liturgy_leader (L1407) — evento finalizado ou cancelado',
+      dbMessage: 'Não é possível alterar a liturgia de um evento finalizado ou cancelado.',
+      expected: 'Não é possível alterar a liturgia de um evento finalizado ou cancelado.',
+    },
+    {
+      name: '14. assign_event_liturgy_leader (L1411) — versão esperada divergente',
+      dbMessage: 'Versão esperada divergente da versão atual do evento.',
+      expected: 'Versão esperada divergente da versão atual do evento. Recarregue os dados e tente novamente.',
+    },
+  ];
+
+  for (const c of cases) {
+    await t.test(c.name, () => {
+      const actual = mapLiturgyP0020ErrorMessage({
+        status: 500,
+        body: JSON.stringify({ code: 'P0020', details: null, hint: null, message: c.dbMessage }),
+      });
+      assert.equal(actual, c.expected);
+    });
+  }
+
+  await t.test('remove_church_liturgy_leader (L588) não retorna mensagem de líder de evento', () => {
+    const actual = mapLiturgyP0020ErrorMessage({
+      code: 'P0020',
+      message: 'Membro não está ativo na lista de líderes de liturgia desta igreja.',
+      status: 500,
+    });
+    assert.equal(actual, 'O membro indicado não está na lista de líderes de liturgia desta igreja.');
+    assert.notEqual(actual, EVENT_LEADER_NOT_IN_LIST_MSG);
+  });
+
+  await t.test('eventPlanningErrorMessage lê P0020 do corpo JSON e mantém escopo restrito para outros códigos', () => {
+    const p0020FromBody = eventPlanningErrorMessage({
+      status: 500,
+      body: JSON.stringify({
+        code: 'P0020',
+        details: null,
+        hint: null,
+        message: 'Comando já executado com parâmetros divergentes.',
+      }),
+    });
+    assert.equal(p0020FromBody, COMMAND_CONFLICT_MSG);
+
+    // Código diferente de P0020 apenas no corpo JSON não altera o comportamento anterior
+    const nonP0020OnlyInBody = eventPlanningErrorMessage({
+      status: 500,
+      message: 'Erro genérico original',
+      body: JSON.stringify({ code: '42501', message: 'Forbidden no corpo' }),
+    });
+    assert.equal(nonP0020OnlyInBody, 'Erro genérico original');
   });
 });

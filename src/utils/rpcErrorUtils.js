@@ -105,10 +105,19 @@ export function mapLiturgyP0020ErrorMessage(error, fallback = '') {
 
   const lower = message.toLowerCase();
 
-  if (lower.includes('não está ativo na lista de líderes de liturgia')) {
+  if (lower.includes('membro não está ativo na lista de líderes de liturgia')) {
+    return 'O membro indicado não está na lista de líderes de liturgia desta igreja.';
+  }
+  if (
+    lower.includes('não está ativo na lista de líderes de liturgia desta igreja') &&
+    (lower.includes('líder de liturgia indicado') || lower.includes('novo líder de liturgia'))
+  ) {
     return 'O líder de liturgia indicado precisa estar ativo na lista desta igreja. Escolha outro líder ou peça a um administrador para atualizar a lista.';
   }
-  if (lower.includes('versão esperada divergente') || lower.includes('versão') || lower.includes('conflito')) {
+  if (lower.includes('já utilizado para outra operação') || lower.includes('parâmetros divergentes')) {
+    return 'Esta operação já foi registrada com outros dados. Recarregue os dados antes de tentar novamente.';
+  }
+  if (lower.includes('versão esperada divergente')) {
     return 'Versão esperada divergente da versão atual do evento. Recarregue os dados e tente novamente.';
   }
   if (lower.includes('já está ativo na lista de líderes de liturgia')) {
