@@ -27,3 +27,6 @@ dist-ssr
 *.njsproj
 *.sln
 *.sw?
+
+# Worktrees locais do projeto (isolamento de trabalho em paralelo)
+worktrees/
