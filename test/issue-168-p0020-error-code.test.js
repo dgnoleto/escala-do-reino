@@ -343,4 +343,9 @@ test('Issue #168 — mapeamento exato de todos os 14 textos de P0020 da migraç�
     });
     assert.equal(nonP0020OnlyInBody, 'Erro genérico original');
   });
+
+  await t.test('eventPlanningErrorMessage preserva erro passado como string e fallback para null', () => {
+    assert.equal(eventPlanningErrorMessage('Erro qualquer de texto'), 'Erro qualquer de texto');
+    assert.equal(eventPlanningErrorMessage(null), 'Ocorreu um erro ao processar o planejamento do evento.');
+  });
 });

@@ -966,7 +966,7 @@ export function eventPlanningErrorMessage(error) {
   if (code === 'P0002') {
     return 'Evento litúrgico não encontrado.';
   }
-  return error.message || 'Falha na operação de planejamento litúrgico.';
+  return rawMsg || 'Falha na operação de planejamento litúrgico.';
 }
 
 /**
