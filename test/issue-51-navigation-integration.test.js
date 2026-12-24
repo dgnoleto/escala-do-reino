@@ -586,5 +586,12 @@ describe('Issue #51: Integração de Cadastros e Planejamento à Jornada Autenti
       return text.includes('Testar Conflito') || id.startsWith('btn-test-prep-conflict-');
     });
     assert.equal(demoButtons.length, 0, 'Botões de demonstração Testar Conflito (M22/CA03) não devem aparecer em ambiente real');
+
+    // CA07 mobile (375 px): container de "Salvar Rascunho" e "Publicar Programação" deve quebrar linha sem estourar 375 px
+    const publishActionsContainer = renderer.root.findByProps({ className: 'program-publish-actions' });
+    assert.equal(publishActionsContainer.props.style?.flexWrap, 'wrap', 'Container de publicação deve ter flexWrap: wrap para caber em 375 px');
+    assert.equal(publishActionsContainer.props.style?.maxWidth, '100%', 'Container de publicação deve limitar maxWidth a 100%');
+    assert.ok(publishActionsContainer.findByProps({ id: 'btn-save-program-draft' }));
+    assert.ok(publishActionsContainer.findByProps({ id: 'btn-publish-program' }));
   });
 });
