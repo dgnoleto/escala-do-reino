@@ -8,7 +8,8 @@ import path from 'node:path';
 import fs from 'node:fs';
 import crypto from 'node:crypto';
 import {
-  validateMemberEmail,
+  countUnicodeCodePoints,
+  validateAndNormalizeMemberName,
   validateMemberUpdateReceipt,
   dispatchMemberUpdate,
   isDefinitiveServerError,
@@ -16,8 +17,8 @@ import {
 
 const CHURCH_ID = '00000000-0000-4000-8000-000000000147';
 const ADMIN_UID = '00000000-0000-4000-8000-000000000010';
-const MEMBER_UNVALIDATED_ID = '00000000-0000-4000-8000-000000000021';
-const MEMBER_VALIDATED_ID = '00000000-0000-4000-8000-000000000022';
+const MEMBER_ONE_ID = '00000000-0000-4000-8000-000000000021';
+const MEMBER_TWO_ID = '00000000-0000-4000-8000-000000000022';
 
 const cacheDir = path.resolve('node_modules/.cache');
 fs.mkdirSync(cacheDir, { recursive: true });
@@ -95,8 +96,7 @@ await build({
 
 const { MembersPage } = await import(pathToFileURL(bundlePath).href);
 
-// Recibo canônico SEM e-mail em texto puro (Achado #9 Codex)
-function makeUpdateReceipt(params, isValidated = false) {
+function makeUpdateReceipt(params) {
   return {
     data: [{
       command_id: params.p_command_id,
@@ -106,29 +106,69 @@ function makeUpdateReceipt(params, isValidated = false) {
       result_payload: {
         member_id: params.p_member_id,
         display_name: params.p_display_name,
-        email_changed: Boolean(params.p_email),
-        pending_invitations_updated: params.p_email ? 1 : 0,
-        email_locked: isValidated,
         status: 'active',
-        updated_at: '2026-12-12T20:20:00.000000Z',
+        updated_at: '2026-12-15T20:20:00.000000Z',
       },
-      created_at: '2026-12-12T20:20:00Z',
+      created_at: '2026-12-15T20:20:00Z',
     }],
     error: null,
   };
 }
 
-describe('Issue #147 — Editar dados de membro somente para administrador (pós-revisão Codex)', () => {
-  test('Validações puras: e-mail em branco = sem alteração, versão obrigatória, recibo sem e-mail puro, erros 42501/P0026 e limite de 120 caracteres', async () => {
-    const blankEmail = validateMemberEmail('   ');
-    assert.equal(blankEmail.valid, true);
-    assert.equal(blankEmail.normalized, null);
-    assert.equal(blankEmail.unchanged, true);
-    assert.equal(validateMemberEmail('  Teste.User@Exemplo.COM  ').normalized, 'teste.user@exemplo.com');
-    assert.equal(validateMemberEmail('email-invalido').valid, false);
+describe('Issue #147 / #164 — Editar nome de membro somente para administrador (sem edição de e-mail)', () => {
+  test('Regra de nome obrigatório alinhada com SQL: espaços/tabulação, NFD->NFC, contagem por code points Unicode (1..120), versão obrigatória e recusa 42501', async () => {
+    // Casos-limite de espaços e tabulação (incluindo tabulação vertical U+000B e letra 'v' literal)
+    assert.equal(validateAndNormalizeMemberName('   ').valid, false);
+    assert.equal(validateAndNormalizeMemberName('\t\n\r \u00A0\uFEFF\t').valid, false);
+    assert.equal(validateAndNormalizeMemberName('\u000B').valid, false);
+    assert.equal(validateAndNormalizeMemberName('\u000B\u000B').valid, false);
+    const trimmedTab = validateAndNormalizeMemberName('\t  Maria \u00A0\n');
+    assert.equal(trimmedTab.valid, true);
+    assert.equal(trimmedTab.normalizedName, 'Maria');
 
+    // U+000B nas bordas de um nome válido -> removido
+    const trimmedVtab = validateAndNormalizeMemberName('\u000BMaria Clara\u000B');
+    assert.equal(trimmedVtab.valid, true);
+    assert.equal(trimmedVtab.normalizedName, 'Maria Clara');
+
+    // Letra 'v' literal nas bordas -> preservada intacta (regressão contra \v em literal E'...' do PostgreSQL)
+    const literalV = validateAndNormalizeMemberName('vVivianv');
+    assert.equal(literalV.valid, true);
+    assert.equal(literalV.normalizedName, 'vVivianv');
+    const singleV = validateAndNormalizeMemberName('v');
+    assert.equal(singleV.valid, true);
+    assert.equal(singleV.normalizedName, 'v');
+
+    // 120 e 121 code points BMP
+    const bmp120 = 'A'.repeat(120);
+    assert.equal(validateAndNormalizeMemberName(bmp120).valid, true);
+    assert.equal(validateAndNormalizeMemberName(bmp120).normalizedName, bmp120);
+    assert.equal(validateAndNormalizeMemberName('A'.repeat(121)).valid, false);
+
+    // Normalização NFD -> NFC e contagem em Unicode code points (alinhado a char_length do PostgreSQL)
+    const nfd = 'Jose\u0301'; // 5 code units em NFD -> 4 code points em NFC ('José')
+    const nfdCheck = validateAndNormalizeMemberName(`\t${nfd}\u00A0`);
+    assert.equal(nfdCheck.valid, true);
+    assert.equal(nfdCheck.normalizedName, 'José');
+    assert.equal(countUnicodeCodePoints(nfdCheck.normalizedName), 4);
+
+    // 120 code points com caracteres astrais (emojis: 240 UTF-16 code units, 120 Unicode code points) -> VÁLIDO
+    const astral120 = '\u{1F600}'.repeat(120);
+    assert.equal(astral120.length, 240);
+    assert.equal(countUnicodeCodePoints(astral120), 120);
+    assert.equal(validateAndNormalizeMemberName(astral120).valid, true);
+
+    // 121 code points astrais -> REJEITADO
+    const astral121 = '\u{1F600}'.repeat(121);
+    assert.equal(validateAndNormalizeMemberName(astral121).valid, false);
+
+    // 120 caracteres NFD que viram 120 code points em NFC -> VÁLIDO
+    const nfd120 = 'e\u0301'.repeat(120);
+    assert.equal(validateAndNormalizeMemberName(nfd120).valid, true);
+    assert.equal(countUnicodeCodePoints(validateAndNormalizeMemberName(nfd120).normalizedName), 120);
+
+    // Recusa 42501 definitiva
     assert.equal(isDefinitiveServerError({ code: '42501', message: 'Acesso administrativo não autorizado nesta igreja.' }), true);
-    assert.equal(isDefinitiveServerError({ code: 'P0026', message: 'E-mail travado após resgate do convite' }), true);
 
     const calls = [];
     const mockSupabase = {
@@ -144,68 +184,76 @@ describe('Issue #147 — Editar dados de membro somente para administrador (pós
     const noVersion = await dispatchMemberUpdate({
       supabase: mockSupabase,
       churchId: CHURCH_ID,
-      memberId: MEMBER_UNVALIDATED_ID,
+      memberId: MEMBER_ONE_ID,
       displayName: 'Nome Válido',
       expectedUpdatedAt: '',
     });
     assert.equal(noVersion.success, false);
     assert.equal(calls.length, 0);
 
-    // Nome > 120 caracteres -> bloqueado antes da RPC
+    // Nome > 120 code points -> bloqueado antes da RPC
     const tooLong = await dispatchMemberUpdate({
       supabase: mockSupabase,
       churchId: CHURCH_ID,
-      memberId: MEMBER_UNVALIDATED_ID,
+      memberId: MEMBER_ONE_ID,
       displayName: 'A'.repeat(121),
-      expectedUpdatedAt: '2026-12-12T10:00:00.000000Z',
+      expectedUpdatedAt: '2026-12-15T10:00:00.000000Z',
     });
     assert.equal(tooLong.success, false);
     assert.equal(calls.length, 0);
 
-    // Chamada direta recusada pelo servidor com 42501 uniforme
+    // Chamada direta recusada pelo servidor com 42501 uniforme e exatamente 5 parâmetros (sem e-mail)
     const forbidden = await dispatchMemberUpdate({
       supabase: mockSupabase,
       churchId: CHURCH_ID,
-      memberId: MEMBER_UNVALIDATED_ID,
-      displayName: 'Nome Válido',
-      email: 'novo@exemplo.com',
-      expectedUpdatedAt: '2026-12-12T10:00:00.000000Z',
+      memberId: MEMBER_ONE_ID,
+      displayName: '\tNome Válido\t',
+      expectedUpdatedAt: '2026-12-15T10:00:00.000000Z',
       commandId: 'cmd-42501',
     });
     assert.equal(forbidden.success, false);
     assert.equal(forbidden.uncertain, false);
     assert.equal(forbidden.code, '42501');
     assert.equal(calls.length, 1);
+    assert.deepEqual(
+      Object.keys(calls[0].params).sort(),
+      ['p_church_id', 'p_command_id', 'p_display_name', 'p_expected_updated_at', 'p_member_id']
+    );
+    assert.equal(calls[0].params.p_display_name, 'Nome Válido');
 
-    // Recibo sem updated_at ou email_changed é rejeitado
-    assert.equal(validateMemberUpdateReceipt([], 'cmd-1', CHURCH_ID, MEMBER_UNVALIDATED_ID), null);
+    // Validação do recibo canônico (sem campos de e-mail)
+    assert.equal(validateMemberUpdateReceipt([], 'cmd-1', CHURCH_ID, MEMBER_ONE_ID), null);
+    const validReceipt = makeUpdateReceipt({
+      p_command_id: 'cmd-ok',
+      p_church_id: CHURCH_ID,
+      p_member_id: MEMBER_ONE_ID,
+      p_display_name: 'Nome Ok',
+    }).data;
+    assert.ok(validateMemberUpdateReceipt(validReceipt, 'cmd-ok', CHURCH_ID, MEMBER_ONE_ID));
   });
 
-  test('MembersPage: admin edita nome e e-mail pré-resgate (recarregando lista autorizada); e-mail em branco envia null; membro resgatado trava e-mail e avisa sobre não herdar histórico e liderança em evento aberto', async () => {
+  test('MembersPage: admin edita apenas o nome; modal e lista não exibem e-mail nem avisos de travamento; convites não são tocados', async () => {
     const rpcCalls = [];
+    const invitationsDb = [
+      { id: 'inv-1', member_id: MEMBER_ONE_ID, status: 'pending' },
+    ];
+    const invitationsSnapshotBefore = JSON.stringify(invitationsDb);
     const membersDb = [
       {
-        member_id: MEMBER_UNVALIDATED_ID,
-        display_name: 'Membro Pendente',
-        email: 'antigo@exemplo.com',
+        member_id: MEMBER_ONE_ID,
+        display_name: 'Membro Um',
+        email: 'nao-deve-aparecer@exemplo.com',
         status: 'active',
-        updated_at: '2026-12-12T10:00:00.000000Z',
-        is_validated: false,
-        email_locked: false,
-        has_redeemed_invitation: false,
+        updated_at: '2026-12-15T10:00:00.000000Z',
         has_active_access: false,
         is_admin: false,
         is_current_user: false,
       },
       {
-        member_id: MEMBER_VALIDATED_ID,
-        display_name: 'Membro Resgatado',
-        email: 'resgatado@exemplo.com',
+        member_id: MEMBER_TWO_ID,
+        display_name: 'Membro Dois',
         status: 'active',
-        updated_at: '2026-12-12T10:00:00.000000Z',
-        is_validated: true,
-        email_locked: true,
-        has_redeemed_invitation: true,
+        updated_at: '2026-12-15T10:00:00.000000Z',
         has_active_access: true,
         is_admin: false,
         is_current_user: false,
@@ -228,11 +276,8 @@ describe('Issue #147 — Editar dados de membro somente para administrador (pós
       if (fn === 'update_church_member_admin') {
         const target = membersDb.find(m => m.member_id === params.p_member_id);
         target.display_name = params.p_display_name;
-        if (!target.email_locked && params.p_email !== null) {
-          target.email = params.p_email;
-        }
-        target.updated_at = '2026-12-12T20:20:00.000000Z';
-        return makeUpdateReceipt(params, target.email_locked);
+        target.updated_at = '2026-12-15T20:20:00.000000Z';
+        return makeUpdateReceipt(params);
       }
       return { data: [], error: null };
     };
@@ -242,20 +287,26 @@ describe('Issue #147 — Editar dados de membro somente para administrador (pós
       renderer = TestRenderer.create(React.createElement(MembersPage, { onBack: () => {} }));
     });
 
-    // 1. Admin edita nome e e-mail do membro não resgatado
-    const editBtnPending = renderer.root.findByProps({ id: `btn-edit-member-${MEMBER_UNVALIDATED_ID}` });
+    // Lista não exibe e-mail
+    const initialTreeJson = JSON.stringify(renderer.toJSON());
+    assert.equal(initialTreeJson.includes('nao-deve-aparecer@exemplo.com'), false, 'Lista não deve exibir e-mail do membro');
+
+    // Abre modal de edição
+    const editBtn = renderer.root.findByProps({ id: `btn-edit-member-${MEMBER_ONE_ID}` });
     await act(async () => {
-      editBtnPending.props.onClick();
+      editBtn.props.onClick();
     });
 
     const nameInput = renderer.root.findByProps({ id: 'edit-member-name' });
-    const emailInput = renderer.root.findByProps({ id: 'edit-member-email' });
-    assert.equal(emailInput.props.disabled, false);
-    assert.match(JSON.stringify(renderer.root.findByProps({ id: 'notice-edit-email-unlocked' }).children), /em branco/i);
+    assert.ok(nameInput);
+    // Modal não deve conter input de e-mail nem avisos de travamento
+    assert.equal(renderer.root.findAll(n => n.props?.id === 'edit-member-email').length, 0);
+    assert.equal(renderer.root.findAll(n => n.props?.id === 'notice-edit-email-locked').length, 0);
+    assert.equal(renderer.root.findAll(n => n.props?.id === 'notice-edit-email-unlocked').length, 0);
+    assert.equal(renderer.root.findAll(n => n.props?.id === 'badge-edit-email-locked').length, 0);
 
     await act(async () => {
-      nameInput.props.onChange({ target: { value: 'Membro Pendente Editado' } });
-      emailInput.props.onChange({ target: { value: 'novo.pendente@exemplo.com' } });
+      nameInput.props.onChange({ target: { value: '\tMembro Um Editado\t' } });
     });
 
     const modalForm = renderer.root.findByProps({ id: 'modal-edit-member' }).findByType('form');
@@ -263,41 +314,19 @@ describe('Issue #147 — Editar dados de membro somente para administrador (pós
       await modalForm.props.onSubmit({ preventDefault: () => {} });
     });
 
-    const updateCall = rpcCalls.find(c => c.fn === 'update_church_member_admin' && c.params.p_member_id === MEMBER_UNVALIDATED_ID);
+    const updateCall = rpcCalls.find(c => c.fn === 'update_church_member_admin' && c.params.p_member_id === MEMBER_ONE_ID);
     assert.ok(updateCall);
-    assert.equal(updateCall.params.p_display_name, 'Membro Pendente Editado');
-    assert.equal(updateCall.params.p_email, 'novo.pendente@exemplo.com');
-    assert.equal(updateCall.params.p_expected_updated_at, '2026-12-12T10:00:00.000000Z');
+    assert.deepEqual(
+      Object.keys(updateCall.params).sort(),
+      ['p_church_id', 'p_command_id', 'p_display_name', 'p_expected_updated_at', 'p_member_id']
+    );
+    assert.equal(updateCall.params.p_display_name, 'Membro Um Editado');
+    assert.equal(updateCall.params.p_expected_updated_at, '2026-12-15T10:00:00.000000Z');
+    assert.equal(JSON.stringify(invitationsDb), invitationsSnapshotBefore, 'Convites não podem ser alterados');
 
-    const treeJson = JSON.stringify(renderer.toJSON());
-    assert.match(treeJson, /Membro Pendente Editado/);
-    assert.match(treeJson, /novo\.pendente@exemplo\.com/);
-
-    // 2. Membro com convite resgatado: e-mail travado + aviso explícito de histórico não herdado + evento aberto
-    const editBtnValidated = renderer.root.findByProps({ id: `btn-edit-member-${MEMBER_VALIDATED_ID}` });
-    await act(async () => {
-      editBtnValidated.props.onClick();
-    });
-
-    const lockedEmailInput = renderer.root.findByProps({ id: 'edit-member-email' });
-    assert.equal(lockedEmailInput.props.disabled, true);
-    const lockedTreeText = JSON.stringify(renderer.toJSON());
-    assert.match(lockedTreeText, /não herda o histórico/i);
-    assert.match(lockedTreeText, /líder de liturgia/i);
-    assert.match(lockedTreeText, /remova-o do evento antes/i);
-
-    // Salva apenas o nome do membro resgatado -> envia p_email: null ("sem alteração")
-    const lockedNameInput = renderer.root.findByProps({ id: 'edit-member-name' });
-    await act(async () => {
-      lockedNameInput.props.onChange({ target: { value: 'Membro Resgatado Renomeado' } });
-    });
-    const modalForm2 = renderer.root.findByProps({ id: 'modal-edit-member' }).findByType('form');
-    await act(async () => {
-      await modalForm2.props.onSubmit({ preventDefault: () => {} });
-    });
-    const updateValidatedCall = rpcCalls.find(c => c.fn === 'update_church_member_admin' && c.params.p_member_id === MEMBER_VALIDATED_ID);
-    assert.ok(updateValidatedCall);
-    assert.equal(updateValidatedCall.params.p_email, null, 'Membro travado deve enviar p_email null (sem alteração)');
+    const treeJsonAfter = JSON.stringify(renderer.toJSON());
+    assert.match(treeJsonAfter, /Membro Um Editado/);
+    assert.equal(treeJsonAfter.includes('nao-deve-aparecer@exemplo.com'), false);
   });
 
   test('MembersPage (CA3): membro comum e líder de equipe (is_admin: false) NÃO veem ação Editar', async () => {
@@ -319,51 +348,78 @@ describe('Issue #147 — Editar dados de membro somente para administrador (pós
     assert.match(JSON.stringify(renderer.toJSON()), /Acesso Restrito/);
   });
 
-  test('Contrato SQL 031, verify e preflight (#147)', () => {
+  test('Contrato SQL 031, verify, preflight e rehearsal (#147 / #164 — somente edição de nome)', () => {
     const sql = fs.readFileSync(path.resolve('docs/sql/031_update_church_member_admin.sql'), 'utf8');
     const verifySql = fs.readFileSync(path.resolve('docs/sql/031_verify_update_church_member_admin.sql'), 'utf8');
     const rehearsalSql = fs.readFileSync(path.resolve('docs/sql/031_rehearsal_update_church_member_admin.sql'), 'utf8');
     const preflightSql = fs.readFileSync(path.resolve('docs/sql/031_preflight_update_church_member_admin.sql'), 'utf8');
 
-    // Achado #1 (2ª rodada): ZERO UPDATE auth.users + predicado unificado 5 condições em listagem e mutação
+    // Assinatura de 5 argumentos + remoção defensiva de assinatura antiga de 6 argumentos
+    assert.match(sql, /drop function if exists public\.update_church_member_admin\(uuid, uuid, uuid, text, text, text\);/i);
+    assert.match(sql, /alter function public\.update_church_member_admin\(uuid, uuid, uuid, text, text\) owner to postgres;/i);
+    assert.match(sql, /grant execute on function public\.update_church_member_admin\(uuid, uuid, uuid, text, text\) to authenticated;/i);
+
+    // Zero escrita em auth.users e zero escrita em access_invitations
     assert.equal(/update\s+auth\.users/i.test(sql), false, 'SQL 031 não pode alterar auth.users');
-    assert.match(sql, /redeemed_at is not null/i);
-    assert.match(sql, /errcode = 'P0026'/i);
-    const listSection = sql.slice(sql.indexOf('create or replace function public.list_church_members_admin'), sql.indexOf('create or replace function public.update_church_member_admin'));
-    const mutSection = sql.slice(sql.indexOf('create or replace function public.update_church_member_admin'));
-    assert.match(listSection, /ai\.recipient_email[\s\S]*auth\.users/i, 'list_church_members_admin deve verificar recipient_email de convite pendente em auth.users');
-    assert.match(listSection, /m\.contact_email[\s\S]*ai\.recipient_email/i, 'list_church_members_admin deve verificar divergência contact_email vs recipient_email');
-    assert.match(mutSection, /ai\.recipient_email[\s\S]*auth\.users/i, 'update_church_member_admin deve verificar recipient_email de convite pendente em auth.users');
-    assert.match(mutSection, /v_target_member\.contact_email[\s\S]*ai\.recipient_email/i, 'update_church_member_admin deve verificar divergência contact_email vs recipient_email');
+    assert.equal(/(insert\s+into|update\s+(only\s+)?|delete\s+from)\s*(app_private\.)?access_invitations/i.test(sql), false, 'SQL 031 não pode alterar access_invitations');
 
-    // Achado #2 (3ª/4ª rodada): ordem física alinhada à SQL 028 + revisão monotônica independente de statement_timestamp()
+    // Alinhamento de normalização Unicode NFC + trim incluindo tabulação vertical \u000B (sem \v) e NBSP + char_length
+    assert.match(sql, /pg_catalog\.regexp_replace\(/);
+    assert.match(sql, /normalize\(p_display_name, NFC\)/);
+    assert.match(
+      sql,
+      /E'\^\[ \\t\\n\\r\\f\\u000B\\u00A0\\u1680\\u2000-\\u200A\\u2028\\u2029\\u202F\\u205F\\u3000\\uFEFF\]\+\|\[ \\t\\n\\r\\f\\u000B\\u00A0\\u1680\\u2000-\\u200A\\u2028\\u2029\\u202F\\u205F\\u3000\\uFEFF\]\+\$'/
+    );
+    assert.equal(/\\v/.test(sql), false, 'SQL 031 não pode usar \\v em literal E\'...\' (PostgreSQL trata \\v como letra v)');
+    assert.match(sql, /char_length\(v_name_clean\) < 1 or char_length\(v_name_clean\) > 120/);
+
+    // Paridade exata: todos os code points removidos por String.prototype.trim() em JS são exatamente os 25 da regex SQL
+    const jsTrimmedCodePoints = [];
+    for (let cp = 0; cp <= 0x10FFFF; cp++) {
+      if (cp >= 0xD800 && cp <= 0xDFFF) continue;
+      if (String.fromCodePoint(cp).trim() === '') jsTrimmedCodePoints.push(cp);
+    }
+    const sqlTrimmedCodePoints = [
+      0x0009, 0x000A, 0x000B, 0x000C, 0x000D, 0x0020, 0x00A0, 0x1680,
+      0x2000, 0x2001, 0x2002, 0x2003, 0x2004, 0x2005, 0x2006, 0x2007,
+      0x2008, 0x2009, 0x200A, 0x2028, 0x2029, 0x202F, 0x205F, 0x3000, 0xFEFF,
+    ];
+    assert.deepEqual(jsTrimmedCodePoints, sqlTrimmedCodePoints);
+
+    // Locks que sustentam a autoridade + revisão monotônica + versão obrigatória
     assert.match(sql, /church_admin_continuity/);
-    assert.match(sql, /escala_elegibilidade_email:/);
-    assert.match(sql, /escala_elegibilidade_usuario:/);
-    assert.match(sql, /ORDEM FÍSICA GLOBAL DE LOCKS/i);
-    assert.match(sql, /JUSTIFICATIVA DE COMPATIBILIDADE DE LOCKS COM O RESGATE DA SQL 028/i);
-    const authSharePos = mutSection.search(/from auth\.users u[\s\S]{0,350}for share;/i);
-    const emailAdvPos = mutSection.indexOf("escala_elegibilidade_email:");
-    assert.ok(authSharePos > -1 && emailAdvPos > -1 && authSharePos < emailAdvPos, 'auth.users FOR SHARE deve preceder advisories de e-mail/usuário (alinhado à SQL 028)');
-    assert.match(mutSection, /greatest\(clock_timestamp\(\),\s*m\.updated_at\s*\+\s*interval\s*'1 microsecond'\)/i);
-    assert.match(mutSection, /returning m\.updated_at into v_now/i);
-    assert.match(mutSection, /v_now <= v_target_member\.updated_at/i);
+    assert.match(sql, /from auth\.users u[\s\S]{0,350}for share;/i);
+    assert.match(sql, /greatest\(clock_timestamp\(\),\s*m\.updated_at\s*\+\s*interval\s*'1 microsecond'\)/i);
+    assert.match(sql, /returning m\.updated_at into v_now/i);
+    assert.match(sql, /v_now <= v_target_member\.updated_at/i);
+    assert.match(sql, /p_expected_updated_at text\s*\)/);
+    assert.match(sql, /Precondição de versão \(p_expected_updated_at\) é obrigatória/i);
+    assert.match(sql, /c_auth_err constant text := 'Acesso administrativo não autorizado nesta igreja\.'/);
 
-    // Achado #4 (4ª/5ª rodada): fixtures canônicas + 2 admins + ensaio mesmo comando
+    // Rehearsal: fixtures canônicas + 2 admins + 3 convites (pendente/expirado/revogado) + casos Unicode (U+000B, 'v', 120/121) + conferência no banco + chaves sem e-mail
     assert.match(rehearsalSql, /insert into app_private\.churches \(id, name, timezone, default_duration_policy, status\)/i);
     assert.match(rehearsalSql, /v_admin2_user/);
     assert.match(rehearsalSql, /granted_by_user_id/);
-    assert.match(rehearsalSql, /interval '72 hours'/);
     assert.match(rehearsalSql, /SAME_STATEMENT_MONOTONIC_P0019_OK/);
     assert.match(rehearsalSql, /Replay após revogação/i);
-    assert.match(rehearsalSql, /divergente/i);
+    assert.match(rehearsalSql, /\\U0001F600/);
+    assert.match(rehearsalSql, /\\u000B/);
+    assert.match(rehearsalSql, /vVivianv/);
+    assert.match(rehearsalSql, /v_persisted_name/);
+    assert.match(rehearsalSql, /v_inv_pending_id/);
+    assert.match(rehearsalSql, /v_inv_expired_id/);
+    assert.match(rehearsalSql, /v_inv_revoked_id/);
+    assert.match(rehearsalSql, /v_bad_audit_keys/);
+    assert.match(rehearsalSql, /v_bad_receipt_keys/);
+    assert.match(rehearsalSql, /rollback;/i);
 
-    // Achado #6 (4ª/5ª/6ª rodada): verify cobre 35/35 constraints, trigger BEFORE UPDATE FOR EACH ROW ligado a tgfoid canônico, allowlist estrita postgres e 100% do inventário automático
+    // Verify: 18/18 constraints (6 members + 12 church_access), assinatura 5 args, trigger monotônico, allowlist estrita, MAINTAIN, PostgREST, universo SECURITY DEFINER
     assert.match(verifySql, /raise exception 'VERIFY 031 FALHOU/i);
     assert.match(verifySql, /DELIMITAÇÃO EXPLÍCITA DE ESCOPO/i);
+    assert.match(verifySql, /\('app_private\.members', 6\)/);
+    assert.match(verifySql, /\('app_private\.church_access', 12\)/);
+    assert.match(verifySql, /public\.update_church_member_admin\(uuid,uuid,uuid,text,text\)/);
     assert.match(verifySql, /pg_get_constraintdef/i);
-    assert.match(verifySql, /access_invitations_redemption_time/);
-    assert.match(verifySql, /access_invitations_revocation_time/);
     assert.match(verifySql, /church_access_revocation_time/);
     assert.match(verifySql, /members_touch_updated_at/);
     assert.match(verifySql, /v_actual_tgtype <> 19/);
@@ -376,24 +432,16 @@ describe('Issue #147 — Editar dados de membro somente para administrador (pós
     assert.match(verifySql, /MAINTAIN/);
     assert.match(verifySql, /pgrst\.db\\_schemas/i);
 
-    // Achado #7 (4ª rodada): preflight executável PRÉ e PÓS-031 via to_jsonb(m)->>'contact_email'
-    assert.match(preflightSql, /PRE_031_SEM_CONTACT_EMAIL/);
-    assert.match(preflightSql, /POS_031_COM_CONTACT_EMAIL/);
-    assert.match(preflightSql, /to_jsonb\(m\)->>'contact_email'/);
-    assert.match(preflightSql, /open_invitations_linked_to_auth_users/);
-    assert.match(preflightSql, /members_with_contact_diverging_from_open_invitation/);
-    assert.match(preflightSql, /diagnostic_open_invitations_without_contact_email/);
+    // Preflight específico somente leitura (incluindo detecção de recibos legados de 6 argumentos)
+    assert.match(preflightSql, /POS_031_ASSINATURA_5_ARGS/);
+    assert.match(preflightSql, /has_monotonic_trigger_fn/);
+    assert.match(preflightSql, /has_active_monotonic_trigger/);
+    assert.match(preflightSql, /has_list_members_admin_rpc/);
+    assert.match(preflightSql, /legacy_6arg_receipts_count/);
+    assert.match(preflightSql, /legacy_6arg_receipts_warning/);
     assert.match(preflightSql, /NÃO extrapolar/i);
-
-    // Garantias preservadas da 1ª rodada
-    assert.match(sql, /p_expected_updated_at text\s*\)/);
-    assert.match(sql, /Precondição de versão \(p_expected_updated_at\) é obrigatória/i);
-    assert.match(sql, /c_auth_err constant text := 'Acesso administrativo não autorizado nesta igreja\.'/);
-    assert.equal(/'email', case when v_email_changed/i.test(sql), false);
   });
 
-  // Reprova regressão caso Seções 1, 3 ou 4 sejam alteradas (ex.: aplicar 026, omitir to_regprocedure,
-  // reordenar Janela A/B ou etapas, juntar 030 e 031 na mesma janela ou omitir restauração condicionada ao COMMIT).
   test('Contrato de ordem e condições de DEPLOY_PROCEDURE_031.md (#147)', () => {
     const proc = fs.readFileSync(path.resolve('docs/sql/DEPLOY_PROCEDURE_031.md'), 'utf8').replace(/\r\n/g, '\n');
     const sec1Start = proc.indexOf('## 1. Janelas e regras fixas\n');
@@ -409,7 +457,14 @@ describe('Issue #147 — Editar dados de membro somente para administrador (pós
     const sec3 = proc.slice(sec3Start, sec4Start);
     const sec4 = proc.slice(sec4Start, sec5Start);
 
-    // Texto exato da Seção 1 (reprova se janelas ou regras fixas forem alteradas)
+    // Descrição funcional atualizada (Issue #147 / #164 — 5 args e SHA-256 da 031)
+    const sql031 = fs.readFileSync(path.resolve('docs/sql/031_update_church_member_admin.sql'), 'utf8').replace(/\r\n/g, '\n');
+    const sql031Sha = crypto.createHash('sha256').update(sql031, 'utf8').digest('hex');
+    assert.ok(proc.includes(sql031Sha), 'DEPLOY_PROCEDURE_031.md deve registrar o SHA-256 exato de docs/sql/031_update_church_member_admin.sql');
+    assert.match(proc, /public\.update_church_member_admin\(uuid, uuid, uuid, text, text\)/);
+    assert.match(proc, /Condição de instalação inicial \(ausência de recibos legados da assinatura de 6 argumentos\)/);
+    assert.match(proc, /legacy_6arg_receipts_count = 0/);
+
     const expectedSec1 = [
       '## 1. Janelas e regras fixas',
       '',
@@ -428,7 +483,6 @@ describe('Issue #147 — Editar dados de membro somente para administrador (pós
     ].join('\n');
     assert.ok(sec1.includes(expectedSec1), 'Seção 1 deve corresponder exatamente ao texto aprovado');
 
-    // a) Texto exato da Seção 3, Etapa 2 da Janela A (reprova se 026 voltar a ser aplicada ou to_regprocedure mudar)
     const expectedStep2 = [
       '  2. **Conferência da 026 e aplicação exclusiva da 031** *(evidência: `026 confirmado aplicado no piloto em 2026-12-13 por consulta de leitura`)*:',
       '     - a) Conferir no alvo que a `026` está presente com resolução positiva das duas assinaturas usando `to_regprocedure`:',
@@ -448,7 +502,6 @@ describe('Issue #147 — Editar dados de membro somente para administrador (pós
     ].join('\n');
     assert.ok(sec3.includes(expectedStep2), 'Etapa 2 da Janela A deve corresponder exatamente ao texto aprovado');
 
-    // b) Texto exato da Seção 4 (reprova se perder desfazimento antes do COMMIT, parada em COMMIT inconclusivo, correção para frente após COMMIT, ou não restauração de banco)
     const expectedSec4 = [
       '## 4. Caminho de volta',
       '',
@@ -463,7 +516,6 @@ describe('Issue #147 — Editar dados de membro somente para administrador (pós
     ].join('\n');
     assert.ok(sec4.includes(expectedSec4), 'Seção 4 deve corresponder exatamente ao texto aprovado');
 
-    // c) Ordem das etapas da Seção 3 por índice: Janela A -> confirmar pré-condições -> 026 -> 031 -> verify -> Janela B -> deploy front -> verificação funcional
     const posJanelaA = sec3.indexOf('### Janela A — Equalização do banco (sem deploy de front)');
     const posPrecondA = sec3.indexOf('Confirmar pré-condições (`verify` da `030` aprovado, horário compatível com conclusão até **11:00**, confirmação da product owner sobre ausência de outras sessões ativas na base piloto, checagem de atividade recente sem atividade, DDL congelado e dump manual da `031` concluído com SHA-256 registrado fora do repositório).');
     const pos026Check = sec3.indexOf('to_regprocedure(\'public.update_event_item(uuid,uuid,uuid,uuid,text,integer,integer,uuid,uuid,timestamptz)\')');
@@ -477,15 +529,12 @@ describe('Issue #147 — Editar dados de membro somente para administrador (pós
       'Seção 3 deve preservar a ordem completa da Janela A e da Janela B'
     );
 
-    // d) Seção 3 não contém a migração do outro PR como ação (reprova se 030 aparecer como script na Seção 3)
     assert.equal(sec3.includes('docs/sql/030_church_liturgy_leaders.sql'), false, 'Seção 3 do 031 não pode conter o script da 030');
 
-    // Estado autorizado entre as janelas da Seção 3 (reprova se mencionar P0020/líderes ou omitir compatibilidade estática da 031 e referência à 030)
     const expectedInterWindowState = '- **Estado autorizado entre as janelas:** banco na versão nova e front antigo no ar, com compatibilidade verificada por leitura estática do front (`list_church_members_admin` mantém assinatura e retorno, e as chamadas em `MembersPage.jsx` e `TeamsPage.jsx` seguem válidas), ficando a verificação funcional com o front antigo marcada como pendente. A `030` permanece instalada durante a Janela A da `031`, mantendo-se vigente a restrição de eventos definida em `docs/sql/DEPLOY_PROCEDURE_030.md`.';
     assert.ok(sec3.includes(expectedInterWindowState), 'Estado autorizado entre as janelas da 031 deve corresponder ao texto aprovado');
     assert.equal(proc.includes('P0020'), false, 'DEPLOY_PROCEDURE_031.md não deve mencionar P0020');
 
-    // e) Runner docs/sql/run_031.sql existe, valida exatamente os predicados de current_user e search_path seguidos de RAISE EXCEPTION antes de \ir 031, sem SQL após \ir e sem --single-transaction no comando
     const rolePredicate = "if v_user <> 'postgres' then";
     const roleRaise = "raise exception 'Papel executor inesperado: current_user=% (esperado: postgres). Abortando antes de qualquer alteracao.', v_user;";
     const searchPathPredicate = "if 'auth' = any(current_schemas(false)) or not ('public' = any(current_schemas(false))) then";
@@ -511,31 +560,12 @@ describe('Issue #147 — Editar dados de membro somente para administrador (pós
       return text.slice(posInclude + includeLine.length).trim() === '';
     };
     const runner031 = fs.readFileSync(path.resolve('docs/sql/run_031.sql'), 'utf8').replace(/\r\n/g, '\n');
-    assert.equal(
-      hasValidRunnerGuards(runner031),
-      true,
-      'docs/sql/run_031.sql deve configurar ON_ERROR_STOP, validar predicados exatos de current_user e search_path com seus RAISE EXCEPTION e incluir 031 via \\ir sem SQL posterior'
-    );
-    // Testes negativos em memória (sem alterar arquivo em disco): desativar qualquer guarda deve reprovar
-    assert.equal(
-      hasValidRunnerGuards(runner031.replace(rolePredicate, 'if false then')),
-      false,
-      'Teste negativo: desativar guarda de papel com if false then deve reprovar'
-    );
-    assert.equal(
-      hasValidRunnerGuards(runner031.replace(searchPathPredicate, 'if false then')),
-      false,
-      'Teste negativo: desativar guarda de search_path com if false then deve reprovar'
-    );
-    assert.equal(
-      sec3.includes('psql "<conexão>" --single-transaction'),
-      false,
-      'Comando psql da Seção 3 não pode usar --single-transaction'
-    );
+    assert.equal(hasValidRunnerGuards(runner031), true);
+    assert.equal(hasValidRunnerGuards(runner031.replace(rolePredicate, 'if false then')), false);
+    assert.equal(hasValidRunnerGuards(runner031.replace(searchPathPredicate, 'if false then')), false);
+    assert.equal(sec3.includes('psql "<conexão>" --single-transaction'), false);
   });
 
-  // Reprova se a Janela B aparecer antes da Janela A no documento DEPLOY_PROCEDURE_031.md
-  // (caso reprovado: texto com "### Janela B" antes de "### Janela A").
   test('Ordem estrita Janela A antes da Janela B em DEPLOY_PROCEDURE_031.md (#147)', () => {
     const hasJanelaABeforeB = (text) => {
       const idxA = text.indexOf('### Janela A');
@@ -543,13 +573,10 @@ describe('Issue #147 — Editar dados de membro somente para administrador (pós
       return idxA > -1 && idxB > -1 && idxA < idxB;
     };
     const proc = fs.readFileSync(path.resolve('docs/sql/DEPLOY_PROCEDURE_031.md'), 'utf8');
-    assert.equal(hasJanelaABeforeB(proc), true, 'Janela A deve preceder Janela B em DEPLOY_PROCEDURE_031.md');
-    assert.equal(hasJanelaABeforeB('### Janela B\n...\n### Janela A\n'), false, 'Deve reprovar quando Janela B aparece antes de Janela A');
+    assert.equal(hasJanelaABeforeB(proc), true);
+    assert.equal(hasJanelaABeforeB('### Janela B\n...\n### Janela A\n'), false);
   });
 
-  // Reprova se a Janela A da 031 aparecer antes da Janela A da 030 na Seção 1,
-  // ou se a Janela B aparecer antes de qualquer uma das duas
-  // (casos reprovados: "A Janela A da 031 ... A Janela A da 030" e "Janela B ... Janela A da 030 ... Janela A da 031").
   test('Ordem das duas Janelas A (030 antes da 031) e Janela B depois na Seção 1 de DEPLOY_PROCEDURE_031.md (#147)', () => {
     const hasValidWindowOrder = (sec1Text) => {
       const idxA030 = sec1Text.indexOf('A Janela A da `030`');
@@ -559,37 +586,41 @@ describe('Issue #147 — Editar dados de membro somente para administrador (pós
     };
     const proc = fs.readFileSync(path.resolve('docs/sql/DEPLOY_PROCEDURE_031.md'), 'utf8').replace(/\r\n/g, '\n');
     const sec1 = proc.slice(proc.indexOf('## 1. Janelas e regras fixas\n'), proc.indexOf('## 2. Pré-condições\n'));
-    assert.equal(hasValidWindowOrder(sec1), true, 'Seção 1 deve ordenar Janela A da 030 -> Janela A da 031 -> Janela B');
+    assert.equal(hasValidWindowOrder(sec1), true);
     assert.equal(
       hasValidWindowOrder('a Janela A da `031` ... A Janela A da `030` ... A Janela B só começa com as duas Janelas A aprovadas.'),
-      false,
-      'Deve reprovar se Janela A da 031 aparecer antes da Janela A da 030'
+      false
     );
     assert.equal(
       hasValidWindowOrder('A Janela B só começa com as duas Janelas A aprovadas. ... A Janela A da `030` ... a Janela A da `031`'),
-      false,
-      'Deve reprovar se Janela B aparecer antes de qualquer das duas Janelas A'
+      false
     );
   });
 
-  // Verificação integral por SHA-256 do procedimento aprovado:
-  // Qualquer alteração em docs/sql/DEPLOY_PROCEDURE_031.md exige nova aprovação e novo registro do hash SHA-256.
-  test('Integridade SHA-256 do arquivo inteiro DEPLOY_PROCEDURE_031.md (#147)', () => {
-    const APPROVED_SHA256 = 'e8b45a94daf4bb14c1bc09d7865ec0dcaebaa6848fd6f314d55a519a6dfae647';
-    const APPROVED_RUNNER_SHA256 = '66cdefa7adb9a1c0bc5e868587dbc8b3542798c069bb46819a83fd3b11fd0947';
+  // Verificação integral por SHA-256 do procedimento, runner e migração 031 (#147 / #164)
+  test('Integridade SHA-256 dos arquivos DEPLOY_PROCEDURE_031.md, run_031.sql e 031_update_church_member_admin.sql (#147)', () => {
+    const APPROVED_PROCEDURE_SHA256 = 'd9e958dca52adbd6209c49d9ed48e0c684ba74b6eecec3dc9d176f8179cbabec';
+    const APPROVED_RUNNER_SHA256 = 'ee8f70e9e8d23579c2de436fdd2b60fdf987e8fcea2ad1706d761c5cf3a9deb2';
+    const APPROVED_SQL_SHA256 = 'f2ed8d9d5906b0976e19587a79aaa5ac0c36c76201e2846158407e53d8786cab';
     const sha256 = (text) => crypto.createHash('sha256').update(text.replace(/\r\n/g, '\n'), 'utf8').digest('hex');
 
     const proc = fs.readFileSync(path.resolve('docs/sql/DEPLOY_PROCEDURE_031.md'), 'utf8');
     assert.equal(
       sha256(proc),
-      APPROVED_SHA256,
-      'DEPLOY_PROCEDURE_031.md diverge do hash SHA-256 aprovado; qualquer alteração exige nova aprovação e atualização do hash'
+      APPROVED_PROCEDURE_SHA256,
+      'DEPLOY_PROCEDURE_031.md diverge do hash SHA-256 registrado'
     );
     const runner = fs.readFileSync(path.resolve('docs/sql/run_031.sql'), 'utf8');
     assert.equal(
       sha256(runner),
       APPROVED_RUNNER_SHA256,
-      'docs/sql/run_031.sql diverge do hash SHA-256 aprovado; qualquer alteração exige nova aprovação e atualização do hash'
+      'docs/sql/run_031.sql diverge do hash SHA-256 registrado'
+    );
+    const sql031 = fs.readFileSync(path.resolve('docs/sql/031_update_church_member_admin.sql'), 'utf8');
+    assert.equal(
+      sha256(sql031),
+      APPROVED_SQL_SHA256,
+      'docs/sql/031_update_church_member_admin.sql diverge do hash SHA-256 registrado'
     );
   });
 });

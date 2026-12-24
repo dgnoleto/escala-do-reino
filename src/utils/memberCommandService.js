@@ -38,10 +38,9 @@ export function isDefinitiveServerError(error) {
   // P0023 = membro lidera liturgia em evento ativo
   // P0024 = membro alocado ou nominalmente responsável em evento ativo
   // P0025 = evento expirado sem encerramento formal registrado
-  // P0026 = e-mail travado após validação do membro (Issue #147)
   if ([
     '42501', '23514', '22004', '22000', '23505', 'P0002', 'P0004', 'P0015', 'P0016',
-    'P0018', 'P0019', 'P0020', 'P0021', 'P0022', 'P0023', 'P0024', 'P0025', 'P0026'
+    'P0018', 'P0019', 'P0020', 'P0021', 'P0022', 'P0023', 'P0024', 'P0025'
   ].includes(code)) {
     return true;
   }
@@ -83,9 +82,7 @@ export function isDefinitiveServerError(error) {
     msg.includes('responsável nominal') ||
     msg.includes('p0024') ||
     msg.includes('sem encerramento formal') ||
-    msg.includes('p0025') ||
-    msg.includes('e-mail travado') ||
-    msg.includes('p0026')
+    msg.includes('p0025')
   ) {
     return true;
   }
@@ -166,7 +163,21 @@ export function isUncertainResponse(error, data, expectedContext = null) {
 }
 
 /**
- * Normaliza o nome do membro em Unicode canônico (NFC) e valida limites de comprimento (1 a 120 caracteres).
+ * Conta o comprimento de uma string em Unicode code points (escalares Unicode),
+ * alinhado à unidade de contagem de `char_length(...)` do PostgreSQL.
+ *
+ * @param {string} value
+ * @returns {number}
+ */
+export function countUnicodeCodePoints(value) {
+  if (typeof value !== 'string' || value.length === 0) return 0;
+  return Array.from(value).length;
+}
+
+/**
+ * Normaliza o nome do membro em Unicode canônico (NFC), remove espaços em branco
+ * Unicode nas bordas (incluindo tabulação, quebras de linha e NBSP) e valida limites
+ * de comprimento em Unicode code points (1 a 120), alinhado à SQL 031.
  * Preserva acentos, cedilhas e apóstrofos intactos.
  *
  * @param {string} rawName
@@ -176,12 +187,12 @@ export function validateAndNormalizeMemberName(rawName) {
   if (typeof rawName !== 'string') {
     return { valid: false, normalizedName: '', error: 'Informe o nome do membro.' };
   }
-  const trimmed = rawName.trim();
-  if (!trimmed) {
+  const normalized = rawName.normalize('NFC').trim();
+  const codePointLength = countUnicodeCodePoints(normalized);
+  if (codePointLength < 1) {
     return { valid: false, normalizedName: '', error: 'Informe o nome do membro.' };
   }
-  const normalized = trimmed.normalize('NFC');
-  if (normalized.length < 1 || normalized.length > 120) {
+  if (codePointLength > 120) {
     return { valid: false, normalizedName: normalized, error: 'O nome deve ter entre 1 e 120 caracteres.' };
   }
   return { valid: true, normalizedName: normalized };
@@ -1475,35 +1486,11 @@ export function createListRequestCoordinator() {
 }
 
 // ============================================================================
-// Issue #147: Edição de dados de membro (nome e e-mail) exclusiva de admin
+// Issue #147 / #164: Edição de nome de membro exclusiva de admin
 // ============================================================================
-
-const SIMPLE_EMAIL_REGEX = /^[^@\s]+@[^@\s]+\.[^@\s]+$/;
-
-/**
- * Valida e normaliza o e-mail pré-resgate do membro (Issue #147).
- * Campo em branco ou nulo significa explicitamente "sem alteração" no e-mail
- * (pois o convite exige e-mail válido e não pode ser limpo).
- */
-export function validateMemberEmail(rawEmail) {
-  if (rawEmail === null || rawEmail === undefined || String(rawEmail).trim() === '') {
-    return { valid: true, normalized: null, unchanged: true, error: null };
-  }
-  const normalized = String(rawEmail).trim().toLowerCase();
-  if (normalized.length > 254 || !SIMPLE_EMAIL_REGEX.test(normalized)) {
-    return {
-      valid: false,
-      normalized: null,
-      unchanged: false,
-      error: 'Informe um endereço de e-mail válido (máximo de 254 caracteres) ou deixe em branco para manter sem alteração.',
-    };
-  }
-  return { valid: true, normalized, unchanged: false, error: null };
-}
 
 /**
  * Valida estritamente o recibo retornado por public.update_church_member_admin.
- * O recibo não carrega e-mail em texto puro — apenas identificadores, versão e indicadores de replay.
  */
 export function validateMemberUpdateReceipt(data, commandId, churchId, memberId) {
   if (!Array.isArray(data) || data.length !== 1) return null;
@@ -1523,8 +1510,7 @@ export function validateMemberUpdateReceipt(data, commandId, churchId, memberId)
     typeof payload.display_name !== 'string' ||
     !payload.display_name.trim() ||
     typeof payload.updated_at !== 'string' ||
-    !payload.updated_at.trim() ||
-    typeof payload.email_changed !== 'boolean'
+    !payload.updated_at.trim()
   ) {
     return null;
   }
@@ -1541,17 +1527,11 @@ export function formatMemberUpdateErrorMessage(error) {
   if (code === '42501' || lower.includes('acesso administrativo não autorizado') || lower.includes('apenas administradores')) {
     return 'Acesso administrativo não autorizado nesta igreja.';
   }
-  if (code === 'P0026' || lower.includes('e-mail travado') || lower.includes('conta de usuário associada')) {
-    return msg || 'E-mail travado após resgate do convite (ou conta já associada). Inative o membro e cadastre-o novamente com outro e-mail — atenção: inativar e recadastrar não herda o histórico (funções, escalas e participações). Se for líder de liturgia em evento aberto, remova-o do evento antes de inativar.';
-  }
   if (code === '23514' || lower.includes('entre 1 e 120')) {
     return 'O nome do membro é obrigatório e deve ter no máximo 120 caracteres.';
   }
   if (code === '22004' && lower.includes('p_expected_updated_at')) {
     return 'Versão atual do cadastro não informada. Recarregue a lista antes de salvar.';
-  }
-  if (code === '22000' || lower.includes('e-mail inválido')) {
-    return msg || 'Formato de e-mail inválido.';
   }
   if (code === '23505') {
     return msg || 'Comando já utilizado com parâmetros diferentes.';
@@ -1566,9 +1546,9 @@ export function formatMemberUpdateErrorMessage(error) {
 }
 
 /**
- * Envia o comando idempotente update_church_member_admin ao servidor (Issue #147).
+ * Envia o comando idempotente update_church_member_admin ao servidor (Issue #147 / #164).
+ * - Edita apenas o nome do membro (sem alteração de e-mail nem de convites).
  * - Exige precondição otimista de versão (expectedUpdatedAt obrigatório).
- * - email nulo ou em branco significa explicitamente "sem alteração".
  * - Nunca altera auth.users; a tela recarrega list_church_members_admin para exibir o estado atual.
  */
 export async function dispatchMemberUpdate({
@@ -1576,7 +1556,6 @@ export async function dispatchMemberUpdate({
   churchId,
   memberId,
   displayName,
-  email = null,
   expectedUpdatedAt,
   commandId,
 }) {
@@ -1602,14 +1581,6 @@ export async function dispatchMemberUpdate({
       errorMessage: nameCheck.error,
     };
   }
-  const emailCheck = validateMemberEmail(email);
-  if (!emailCheck.valid) {
-    return {
-      success: false,
-      uncertain: false,
-      errorMessage: emailCheck.error,
-    };
-  }
   const effectiveCommandId = commandId || (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
     ? crypto.randomUUID()
     : `cmd-${Date.now()}-${Math.random().toString(16).slice(2)}`);
@@ -1620,7 +1591,6 @@ export async function dispatchMemberUpdate({
       p_command_id: effectiveCommandId,
       p_member_id: memberId,
       p_display_name: nameCheck.normalizedName,
-      p_email: emailCheck.normalized,
       p_expected_updated_at: String(expectedUpdatedAt).trim(),
     });
 

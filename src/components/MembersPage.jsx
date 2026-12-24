@@ -46,8 +46,8 @@ import {
 import {
   isDefinitiveServerError,
   isUncertainResponse,
+  countUnicodeCodePoints,
   validateAndNormalizeMemberName,
-  validateMemberEmail,
   savePendingMemberCommand,
   loadPendingMemberCommand,
   removePendingMemberCommand,
@@ -158,10 +158,9 @@ export default function MembersPage({ onBack }) {
   const [managingPermission, setManagingPermission]       = useState(false);
   const [permissionError, setPermissionError]             = useState(null);
 
-  // Estado para modal de edição de dados do membro (Issue #147 — exclusivo admin)
+  // Estado para modal de edição de nome do membro (Issue #147 / #164 — exclusivo admin)
   const [editModalMember, setEditModalMember]             = useState(null);
   const [editNameInput, setEditNameInput]                 = useState('');
-  const [editEmailInput, setEditEmailInput]               = useState('');
   const [editingMember, setEditingMember]                 = useState(false);
   const [editError, setEditError]                         = useState(null);
 
@@ -207,7 +206,6 @@ export default function MembersPage({ onBack }) {
     setPermissionError(null);
     setEditModalMember(null);
     setEditNameInput('');
-    setEditEmailInput('');
     setEditingMember(false);
     setEditError(null);
     setFormError(null);
@@ -862,7 +860,6 @@ export default function MembersPage({ onBack }) {
     if (!isAdmin || !member) return;
     setEditModalMember(member);
     setEditNameInput(member.display_name || '');
-    setEditEmailInput(member.email || '');
     setEditError(null);
   }
 
@@ -889,28 +886,6 @@ export default function MembersPage({ onBack }) {
       return;
     }
 
-    const isEmailLocked = Boolean(
-      editModalMember.is_validated || editModalMember.email_locked || editModalMember.has_redeemed_invitation
-    );
-    const trimmedEmail = String(editEmailInput || '').trim();
-    const currentNormalizedEmail = String(editModalMember.email || '').trim().toLowerCase();
-    // E-mail em branco, inalterado ou travado envia null ("sem alteração")
-    const effectiveEmail = (
-      isEmailLocked ||
-      trimmedEmail === '' ||
-      trimmedEmail.toLowerCase() === currentNormalizedEmail
-    )
-      ? null
-      : trimmedEmail;
-
-    if (effectiveEmail !== null) {
-      const emailCheck = validateMemberEmail(effectiveEmail);
-      if (!emailCheck.valid) {
-        setEditError(emailCheck.error);
-        return;
-      }
-    }
-
     if (!editModalMember.updated_at) {
       setEditError('Versão atual do cadastro não informada. Recarregue a lista antes de salvar.');
       return;
@@ -924,7 +899,6 @@ export default function MembersPage({ onBack }) {
         churchId: targetChurchId,
         memberId: editModalMember.member_id || editModalMember.id,
         displayName: nameCheck.normalizedName,
-        email: effectiveEmail,
         expectedUpdatedAt: editModalMember.updated_at,
       });
 
@@ -938,7 +912,6 @@ export default function MembersPage({ onBack }) {
       const updatedName = res.member?.display_name || nameCheck.normalizedName;
       setEditModalMember(null);
       setEditNameInput('');
-      setEditEmailInput('');
       setSuccessMessage(`Cadastro de "${updatedName}" atualizado com sucesso!`);
       loadMembers(page);
     } catch (err) {
@@ -1402,17 +1375,6 @@ export default function MembersPage({ onBack }) {
                             </div>
                             <div style={{ display: 'flex', flexDirection: 'column', gap: '2px' }}>
                               <span className="member-name-text">{m.display_name}</span>
-                              {m.email && (
-                                <span
-                                  className="member-email-text"
-                                  style={{ fontSize: '0.76rem', color: 'var(--text-muted)', display: 'inline-flex', alignItems: 'center', gap: '4px' }}
-                                >
-                                  {m.email}
-                                  {(m.is_validated || m.email_locked) && (
-                                    <Lock size={10} title="E-mail travado após validação do convite" aria-label="E-mail travado" />
-                                  )}
-                                </span>
-                              )}
                             </div>
                             {m.is_admin && (
                               <span
@@ -1894,65 +1856,12 @@ export default function MembersPage({ onBack }) {
                         setEditNameInput(e.target.value);
                         if (editError) setEditError(null);
                       }}
-                      maxLength={120}
                       disabled={editingMember}
                       required
                     />
                     <div style={{ fontSize: '0.75rem', color: 'var(--text-muted)', marginTop: '4px' }}>
-                      Obrigatório, máximo de 120 caracteres ({editNameInput.trim().length}/120).
+                      Obrigatório, máximo de 120 caracteres ({countUnicodeCodePoints(editNameInput.normalize('NFC').trim())}/120).
                     </div>
-                  </div>
-
-                  <div className="members-form-group">
-                    <label htmlFor="edit-member-email" className="members-form-label" style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
-                      <span>E-mail</span>
-                      {(editModalMember.is_validated || editModalMember.email_locked || editModalMember.has_redeemed_invitation) && (
-                        <span
-                          id="badge-edit-email-locked"
-                          style={{
-                            display: 'inline-flex',
-                            alignItems: 'center',
-                            gap: '3px',
-                            fontSize: '0.72rem',
-                            color: '#b45309',
-                            background: '#fef3c7',
-                            padding: '1px 6px',
-                            borderRadius: '4px',
-                            fontWeight: 600,
-                          }}
-                        >
-                          <Lock size={11} aria-hidden="true" /> Travado após resgate
-                        </span>
-                      )}
-                    </label>
-                    <input
-                      id="edit-member-email"
-                      type="email"
-                      className="members-form-input"
-                      value={editEmailInput}
-                      onChange={(e) => {
-                        if (!(editModalMember.is_validated || editModalMember.email_locked || editModalMember.has_redeemed_invitation)) {
-                          setEditEmailInput(e.target.value);
-                          if (editError) setEditError(null);
-                        }
-                      }}
-                      maxLength={254}
-                      placeholder="Deixe em branco para manter sem alteração"
-                      disabled={editingMember || Boolean(editModalMember.is_validated || editModalMember.email_locked || editModalMember.has_redeemed_invitation)}
-                      readOnly={Boolean(editModalMember.is_validated || editModalMember.email_locked || editModalMember.has_redeemed_invitation)}
-                    />
-                    {(editModalMember.is_validated || editModalMember.email_locked || editModalMember.has_redeemed_invitation) ? (
-                      <div
-                        id="notice-edit-email-locked"
-                        style={{ fontSize: '0.76rem', color: '#92400e', marginTop: '6px', lineHeight: 1.45 }}
-                      >
-                        O convite deste membro já foi resgatado (ou já há conta vinculada). O e-mail não pode mais ser alterado; a alternativa é inativar o membro e cadastrá-lo novamente com outro e-mail. <strong>Atenção:</strong> inativar e recadastrar não herda o histórico (funções, escalas e participações). Se o membro for líder de liturgia de um evento aberto, remova-o do evento antes de inativar.
-                      </div>
-                    ) : (
-                      <div id="notice-edit-email-unlocked" style={{ fontSize: '0.75rem', color: 'var(--text-muted)', marginTop: '4px', lineHeight: 1.4 }}>
-                        Editável somente enquanto o convite não tiver sido resgatado (altera apenas o convite e o cadastro da igreja, sem modificar contas de login). Deixe em branco para manter o e-mail atual sem alteração.
-                      </div>
-                    )}
                   </div>
                 </div>
 

@@ -1,6 +1,24 @@
 # Estado atual — Escala do Reino
 
-Atualização do checkpoint local: 06/12/2026 (checkpoint atual, no topo). As versões de main e provas históricas abaixo conservam a data de sua conferência original. Este documento resume o estado conhecido e deve ser atualizado a cada entrega relevante. Relatórios históricos preservam os fatos de sua própria data; consultar também as issues abertas.
+Atualização do checkpoint local: 21/12/2026 (checkpoint atual, no topo). As versões de main e provas históricas abaixo conservam a data de sua conferência original. Este documento resume o estado conhecido e deve ser atualizado a cada entrega relevante. Relatórios históricos preservam os fatos de sua própria data; consultar também as issues abertas.
+
+## Atualização de 21/12/2026
+
+- **Issues #147 (edição de membro somente para admin) e #150 (lista de líderes de liturgia):**
+  - Migrations `030` e `031` aplicadas e verificadas somente no ambiente de teste (`yshmtmjqwwsjrclhaqaf`) em 17/12/2026.
+  - Piloto (`jvpctgqudvjealzileib`): ainda sem `029`, `030` e `031`. Nenhuma escrita foi feita no piloto.
+  - Branch `fix/issue-147-remover-email-membro` publicada no `origin` no commit `207df39` (mapeamento do erro `23503` do líder fora da lista de liturgia). PR #165 aberto; decisão de merge pendente do PO.
+  - Prévia Hostinger do commit `207df39` apontando para o projeto de teste (`yshmtmjqwwsjrclhaqaf`).
+- **Testes realizados:**
+  - **HTTP (17/12):** #147 e #150 verificados no teste (`yshmtmjqwwsjrclhaqaf`), com resultados registrados em `docs/revisoes/2026-12-17-registro-anon-logo.md`.
+  - **Tela (prévia, 21/12):** o seletor de líder lista somente membros da lista de liturgia; formulário sem tipo de evento cadastrado; formulário cancelado sem salvar. Testes de tela de líder fora da lista e de criação de evento ainda não feitos.
+- **Dados de teste mantidos:** evento `f3afbaf6-1c96-46e1-979b-540a75bd7c3b` mantido como dado de teste (decisão do PO). Gilbson permanece `inactive` na lista de liturgia do teste; recadastro adiado.
+- **Pausa e novo cronograma (decisão do PO, 21/12/2026):**
+  - Houve uma pausa de 4 dias no projeto, por decisão do PO.
+  - O lançamento do v1 (antes previsto para antes da virada do ano, para uso real na igreja) foi adiado. Nova data-alvo: início da segunda quinzena de janeiro de 2027 (a partir de 16/01/2027).
+  - Janela A (26/12, migrations `030`/`031` no piloto) e Janela B (28/12, deploy do front): não executadas. Decisão final: opção B — nada no piloto em 26/12. Qualquer janela futura exige autorização escrita do PO e pré-condições verificadas.
+
+---
 
 ## Atualização de 06/12/2026 (fim do dia)
 

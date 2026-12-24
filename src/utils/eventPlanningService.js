@@ -952,6 +952,9 @@ export function eventPlanningErrorMessage(error) {
     return 'Parâmetros obrigatórios ausentes para a operação de evento.';
   }
   if (code === '23503') {
+    if (lower.includes('não está ativo na lista de líderes de liturgia')) {
+      return 'O líder de liturgia indicado precisa estar ativo na lista desta igreja. Escolha outro líder ou peça a um administrador para atualizar a lista.';
+    }
     return 'Referência a membro ou igreja inexistente ou inativa.';
   }
   if (code === 'P0002') {

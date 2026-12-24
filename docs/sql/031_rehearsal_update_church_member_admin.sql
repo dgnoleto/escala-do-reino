@@ -1,16 +1,20 @@
 -- ============================================================================
 -- 031_rehearsal_update_church_member_admin.sql
--- Roteiro de ensaio reversível (BEGIN ... ROLLBACK) para a Issue #147.
--- Revisão corretiva 2 (pós-revisão completa do Codex):
+-- Roteiro de ensaio reversível (BEGIN ... ROLLBACK) para a Issue #147 / #164.
+-- Revisão corretiva 6 (somente edição de nome, 5 argumentos):
 --   - Prepara SEGUNDO administrador elegível (mantém trigger de último admin ativo!)
---   - Testa trava P0026 separadamente para:
---     (a) convite resgatado
---     (b) contato cadastral ligado a auth.users
---     (c) destinatário de convite pendente ligado a auth.users (mesmo se contact_email difere)
---     (d) divergência entre contact_email e destinatário de convite pendente
---   - Confirma paridade entre list_church_members_admin (email_locked) e mutação (P0026)
---   - Testa versão obrigatória (22004), obsoleta (P0019), nome isolado, e-mail em branco
---   - Testa recibo sem e-mail puro e replay pós-revogação (42501) com trigger ativo
+--   - Cria 3 convites sintéticos antes da edição (1 pendente, 1 expirado, 1 revogado)
+--     e comprova antes/depois que os 3 existem e que recipient_email e todas as
+--     demais colunas permanecem 100% intocadas
+--   - Testa recusa 42501 uniforme para não-admin
+--   - Testa versão obrigatória (22004), versão obsoleta (P0019) e múltiplas
+--     chamadas no mesmo comando SQL (SAME_STATEMENT_MONOTONIC_P0019_OK)
+--   - Testa casos-limite Unicode e espaços/tabulação (trim de \t/\n/\u000B/\u00A0,
+--     nome só com \u000B -> 23514, \u000B nas bordas, letra 'v' literal nas bordas
+--     preservada, normalização NFD->NFC, 120 code points aceito, 121 -> 23514),
+--     conferindo em cada caso o display_name persistido em app_private.members
+--   - Testa replay pós-revogação (42501) com trigger de último admin ativo
+--   - Confirma que as chaves dos payloads de auditoria e recibo não contêm e-mail
 -- ============================================================================
 
 begin;
@@ -22,47 +26,52 @@ declare
   v_admin1_member uuid := gen_random_uuid();
   v_admin2_user uuid := gen_random_uuid();
   v_admin2_member uuid := gen_random_uuid();
-  v_redeemed_user uuid := gen_random_uuid();
-  v_redeemed_member uuid := gen_random_uuid();
-  v_unredeemed_member uuid := gen_random_uuid();
-  v_invite_auth_user uuid := gen_random_uuid();
-  v_invite_auth_member uuid := gen_random_uuid();
-  v_divergent_member uuid := gen_random_uuid();
+  v_regular_user uuid := gen_random_uuid();
+  v_regular_member uuid := gen_random_uuid();
+  v_target_member uuid := gen_random_uuid();
+  v_target_member_exp uuid := gen_random_uuid();
+  v_inv_pending_id uuid := gen_random_uuid();
+  v_inv_expired_id uuid := gen_random_uuid();
+  v_inv_revoked_id uuid := gen_random_uuid();
   v_now timestamptz := clock_timestamp();
   v_ver text;
   v_ver_after text;
+  v_ver_vtab text;
+  v_ver_literal_v text;
   v_ver_after_2 text;
-  v_ver_redeemed text;
-  v_ver_invite_auth text;
-  v_ver_divergent text;
+  v_ver_exp text;
   v_cmd_replay uuid := gen_random_uuid();
   v_sqlstate text;
   v_msg text;
   v_res record;
-  v_list_items jsonb;
+  v_persisted_name text;
   v_audit_count int;
-  v_invite_email text;
+  v_receipt_count int;
+  v_bad_audit_keys text;
+  v_bad_receipt_keys text;
+  v_invite_count_before int;
+  v_invite_count_after int;
+  v_invite_before_hash text;
+  v_invite_after_hash text;
+  v_invite_emails_before text;
+  v_invite_emails_after text;
 begin
   insert into auth.users (id, email, email_confirmed_at, raw_app_meta_data, raw_user_meta_data, aud, role)
   values
     (v_admin1_user, 'ensaio147.admin1@exemplo.com', v_now, '{}'::jsonb, '{}'::jsonb, 'authenticated', 'authenticated'),
     (v_admin2_user, 'ensaio147.admin2@exemplo.com', v_now, '{}'::jsonb, '{}'::jsonb, 'authenticated', 'authenticated'),
-    (v_redeemed_user, 'ensaio147.resgatado@exemplo.com', v_now, '{}'::jsonb, '{}'::jsonb, 'authenticated', 'authenticated'),
-    (v_invite_auth_user, 'ensaio147.destinatario.auth@exemplo.com', v_now, '{}'::jsonb, '{}'::jsonb, 'authenticated', 'authenticated');
+    (v_regular_user, 'ensaio147.comum@exemplo.com', v_now, '{}'::jsonb, '{}'::jsonb, 'authenticated', 'authenticated');
 
   insert into app_private.churches (id, name, timezone, default_duration_policy, status)
   values (v_church_id, 'Igreja Ensaio 147', 'America/Sao_Paulo', 'warn', 'active');
 
-  insert into app_private.members (id, church_id, display_name, contact_email, status, created_by_user_id)
+  insert into app_private.members (id, church_id, display_name, status, created_by_user_id)
   values
-    (v_admin1_member, v_church_id, 'Admin 1 Ensaio 147', null, 'active', v_admin1_user),
-    (v_admin2_member, v_church_id, 'Admin 2 Elegível 147', null, 'active', v_admin1_user),
-    (v_redeemed_member, v_church_id, 'Membro Resgatado', null, 'active', v_admin1_user),
-    (v_unredeemed_member, v_church_id, 'Membro Pendente', 'pendente.antigo@exemplo.com', 'active', v_admin1_user),
-    -- contact_email diferente, mas convite pendente aponta para conta existente em auth.users
-    (v_invite_auth_member, v_church_id, 'Membro Convite Auth', null, 'active', v_admin1_user),
-    -- contact_email diverge do destinatário do convite pendente
-    (v_divergent_member, v_church_id, 'Membro Divergente', 'contato.a@exemplo.com', 'active', v_admin1_user);
+    (v_admin1_member, v_church_id, 'Admin 1 Ensaio 147', 'active', v_admin1_user),
+    (v_admin2_member, v_church_id, 'Admin 2 Elegível 147', 'active', v_admin1_user),
+    (v_regular_member, v_church_id, 'Membro Comum', 'active', v_admin1_user),
+    (v_target_member, v_church_id, 'Membro Alvo', 'active', v_admin1_user),
+    (v_target_member_exp, v_church_id, 'Membro Alvo Expirado', 'active', v_admin1_user);
 
   -- Dois administradores ativos elegíveis (permite revogar admin1 mantendo o trigger de último admin intacto!)
   insert into app_private.church_access (
@@ -70,56 +79,69 @@ begin
   ) values
     (v_church_id, v_admin1_user, v_admin1_member, true, 'active', v_now, v_admin1_user, v_now),
     (v_church_id, v_admin2_user, v_admin2_member, true, 'active', v_now, v_admin1_user, v_now),
-    (v_church_id, v_redeemed_user, v_redeemed_member, false, 'active', v_now, v_admin1_user, v_now);
+    (v_church_id, v_regular_user, v_regular_member, false, 'active', v_now, v_admin1_user, v_now);
 
-  -- Convites respeitando access_invitations_expiration (exatamente +72 hours)
+  -- Três convites sintéticos antes da edição: pendente, expirado e revogado.
+  -- Nota: o índice parcial access_invitations_one_open_per_member permite no máximo
+  -- um convite aberto (redeemed_at IS NULL AND revoked_at IS NULL) por membro; por isso
+  -- o convite pendente e o revogado ficam em v_target_member e o expirado aberto em
+  -- v_target_member_exp (ambos os membros-alvo são editados neste ensaio).
   insert into app_private.access_invitations (
-    church_id, member_id, recipient_email, token_digest, issued_by_user_id, issued_at, expires_at, redeemed_by_user_id, redeemed_at
-  ) values (
-    v_church_id, v_redeemed_member, 'ensaio147.resgatado@exemplo.com', pg_catalog.sha256('tok147_r1'::bytea),
-    v_admin1_user, v_now, v_now + interval '72 hours', v_redeemed_user, v_now
-  );
-
-  insert into app_private.access_invitations (
-    church_id, member_id, recipient_email, token_digest, issued_by_user_id, issued_at, expires_at
+    id, church_id, member_id, recipient_email, token_digest,
+    issued_by_user_id, issued_at, expires_at,
+    redeemed_by_user_id, redeemed_at, revoked_by_user_id, revoked_at
   ) values
-    (v_church_id, v_unredeemed_member, 'pendente.antigo@exemplo.com', pg_catalog.sha256('tok147_r2'::bytea),
-     v_admin1_user, v_now, v_now + interval '72 hours'),
-    (v_church_id, v_invite_auth_member, 'ensaio147.destinatario.auth@exemplo.com', pg_catalog.sha256('tok147_r3'::bytea),
-     v_admin1_user, v_now, v_now + interval '72 hours'),
-    (v_church_id, v_divergent_member, 'convite.b@exemplo.com', pg_catalog.sha256('tok147_r4'::bytea),
-     v_admin1_user, v_now, v_now + interval '72 hours');
+    -- 1. Pendente (aberto e dentro do prazo de 72h)
+    (
+      v_inv_pending_id, v_church_id, v_target_member, 'pendente.147@exemplo.com',
+      pg_catalog.sha256(convert_to('ensaio-147-token-pendente-' || v_inv_pending_id::text, 'UTF8')),
+      v_admin1_user, v_now, v_now + interval '72 hours',
+      null, null, null, null
+    ),
+    -- 2. Revogado (cancelado explicitamente antes do vencimento)
+    (
+      v_inv_revoked_id, v_church_id, v_target_member, 'revogado.147@exemplo.com',
+      pg_catalog.sha256(convert_to('ensaio-147-token-revogado-' || v_inv_revoked_id::text, 'UTF8')),
+      v_admin1_user, v_now - interval '2 hours', v_now + interval '70 hours',
+      null, null, v_admin1_user, v_now - interval '1 hour'
+    ),
+    -- 3. Expirado (aberto mas com expires_at no passado, respeitando expires_at = issued_at + 72h)
+    (
+      v_inv_expired_id, v_church_id, v_target_member_exp, 'expirado.147@exemplo.com',
+      pg_catalog.sha256(convert_to('ensaio-147-token-expirado-' || v_inv_expired_id::text, 'UTF8')),
+      v_admin1_user, v_now - interval '100 hours', v_now - interval '28 hours',
+      null, null, null, null
+    );
 
-  select to_char(updated_at at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"') into v_ver from app_private.members where id = v_unredeemed_member;
-  select to_char(updated_at at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"') into v_ver_redeemed from app_private.members where id = v_redeemed_member;
-  select to_char(updated_at at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"') into v_ver_invite_auth from app_private.members where id = v_invite_auth_member;
-  select to_char(updated_at at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"') into v_ver_divergent from app_private.members where id = v_divergent_member;
+  -- Conferência ANTES da edição: os 3 convites existem e registramos snapshot completo + recipient_email
+  select
+    count(*),
+    md5(string_agg(to_jsonb(ai)::text, '|' order by ai.id)),
+    string_agg(ai.id::text || '=' || ai.recipient_email, ',' order by ai.id)
+  into v_invite_count_before, v_invite_before_hash, v_invite_emails_before
+  from app_private.access_invitations ai
+  where ai.church_id = v_church_id
+    and ai.id in (v_inv_pending_id, v_inv_revoked_id, v_inv_expired_id);
 
-  -- 1. Paridade entre list_church_members_admin (email_locked) e a mutação
-  perform set_config('request.jwt.claim.sub', v_admin1_user::text, true);
+  if v_invite_count_before <> 3 then
+    raise exception 'ERRO: esperados 3 convites sintéticos antes da edição, obtidos %.', v_invite_count_before;
+  end if;
+
+  select to_char(updated_at at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"')
+  into v_ver
+  from app_private.members
+  where id = v_target_member;
+
+  select to_char(updated_at at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"')
+  into v_ver_exp
+  from app_private.members
+  where id = v_target_member_exp;
+
+  -- 1. Não-admin -> 42501 uniforme
+  perform set_config('request.jwt.claim.sub', v_regular_user::text, true);
   perform set_config('role', 'authenticated', true);
-
-  select items into v_list_items from public.list_church_members_admin(v_church_id, 'active', 20, 0);
-  if exists (
-    select 1 from jsonb_array_elements(v_list_items) elem
-    where (elem->>'member_id')::uuid = v_unredeemed_member
-      and (elem->>'email_locked')::boolean <> false
-  ) then
-    raise exception 'Listagem travou indevidamente membro pré-resgate limpo.';
-  end if;
-
-  if exists (
-    select 1 from jsonb_array_elements(v_list_items) elem
-    where (elem->>'member_id')::uuid in (v_redeemed_member, v_invite_auth_member, v_divergent_member)
-      and (elem->>'email_locked')::boolean <> true
-  ) then
-    raise exception 'Listagem liberou indevidamente membro que a mutação recusaria com P0026!';
-  end if;
-
-  -- 2. Não-admin -> 42501 uniforme
-  perform set_config('request.jwt.claim.sub', v_redeemed_user::text, true);
   begin
-    perform * from public.update_church_member_admin(v_church_id, gen_random_uuid(), v_unredeemed_member, 'Indevido', null, v_ver);
+    perform * from public.update_church_member_admin(v_church_id, gen_random_uuid(), v_target_member, 'Indevido', v_ver);
     raise exception 'ERRO: não-admin conseguiu editar!';
   exception when others then
     get stacked diagnostics v_sqlstate = returned_sqlstate, v_msg = message_text;
@@ -128,10 +150,10 @@ begin
     end if;
   end;
 
-  -- 3. Precondição de versão ausente -> 22004
+  -- 2. Precondição de versão ausente -> 22004
   perform set_config('request.jwt.claim.sub', v_admin1_user::text, true);
   begin
-    perform * from public.update_church_member_admin(v_church_id, gen_random_uuid(), v_unredeemed_member, 'Sem Versão', null, '');
+    perform * from public.update_church_member_admin(v_church_id, gen_random_uuid(), v_target_member, 'Sem Versão', '');
     raise exception 'ERRO: aceitou versão vazia!';
   exception when others then
     get stacked diagnostics v_sqlstate = returned_sqlstate;
@@ -140,19 +162,112 @@ begin
     end if;
   end;
 
-  -- 4. Edição pré-resgate -> sucesso, recibo sem e-mail puro
+  -- 3. Casos-limite rejeitados com 23514 (espaços/tabulação, só U+000B e 121 code points)
+  begin
+    perform * from public.update_church_member_admin(v_church_id, gen_random_uuid(), v_target_member, E' \t\n\u00A0 ', v_ver);
+    raise exception 'ERRO: aceitou nome composto apenas por espaços/tabulação!';
+  exception when others then
+    get stacked diagnostics v_sqlstate = returned_sqlstate;
+    if v_sqlstate <> '23514' then
+      raise exception 'Esperado 23514 para nome só com espaços/tabulação, obtido %', v_sqlstate;
+    end if;
+  end;
+
+  -- 3b. Nome formado apenas por tabulação vertical U+000B -> 23514
+  begin
+    perform * from public.update_church_member_admin(v_church_id, gen_random_uuid(), v_target_member, E'\u000B\u000B', v_ver);
+    raise exception 'ERRO: aceitou nome formado apenas por U+000B!';
+  exception when others then
+    get stacked diagnostics v_sqlstate = returned_sqlstate;
+    if v_sqlstate <> '23514' then
+      raise exception 'Esperado 23514 para nome só com U+000B, obtido %', v_sqlstate;
+    end if;
+  end;
+
+  -- 3c. 121 code points BMP e 121 code points astrais -> 23514
+  begin
+    perform * from public.update_church_member_admin(v_church_id, gen_random_uuid(), v_target_member, repeat('A', 121), v_ver);
+    raise exception 'ERRO: aceitou 121 code points BMP!';
+  exception when others then
+    get stacked diagnostics v_sqlstate = returned_sqlstate;
+    if v_sqlstate <> '23514' then
+      raise exception 'Esperado 23514 para 121 code points BMP, obtido %', v_sqlstate;
+    end if;
+  end;
+
+  begin
+    perform * from public.update_church_member_admin(v_church_id, gen_random_uuid(), v_target_member, repeat(E'\U0001F600', 121), v_ver);
+    raise exception 'ERRO: aceitou 121 code points Unicode!';
+  exception when others then
+    get stacked diagnostics v_sqlstate = returned_sqlstate;
+    if v_sqlstate <> '23514' then
+      raise exception 'Esperado 23514 para 121 code points Unicode, obtido %', v_sqlstate;
+    end if;
+  end;
+
+  -- Confirma que o nome persistido permaneceu inalterado após todas as rejeições
+  reset role;
+  select m.display_name into v_persisted_name from app_private.members m where m.id = v_target_member;
+  if v_persisted_name <> 'Membro Alvo' then
+    raise exception 'Nome persistido mudou após rejeição: esperado [Membro Alvo], obtido [%]', v_persisted_name;
+  end if;
+  perform set_config('request.jwt.claim.sub', v_admin1_user::text, true);
+  perform set_config('role', 'authenticated', true);
+
+  -- 4. Edição válida com tabulação/NBSP nas bordas e NFD -> normalizado para NFC limpo
   select * into v_res
   from public.update_church_member_admin(
-    v_church_id, v_cmd_replay, v_unredeemed_member, 'Membro Pendente Editado', 'pendente.novo@exemplo.com', v_ver
+    v_church_id, v_cmd_replay, v_target_member, E'\t Jose\u0301 da Silva \u00A0', v_ver
   );
-  if v_res.result_payload ? 'email' then
-    raise exception 'ERRO: recibo expôs e-mail em texto puro!';
+  if v_res.result_payload->>'display_name' <> 'José da Silva' then
+    raise exception 'Normalização NFC/trim divergiu na resposta: obtido [%]', v_res.result_payload->>'display_name';
   end if;
+  reset role;
+  select m.display_name into v_persisted_name from app_private.members m where m.id = v_target_member;
+  if v_persisted_name <> 'José da Silva' then
+    raise exception 'Normalização NFC/trim divergiu no banco: obtido [%]', v_persisted_name;
+  end if;
+  perform set_config('request.jwt.claim.sub', v_admin1_user::text, true);
+  perform set_config('role', 'authenticated', true);
   v_ver_after := v_res.result_payload->>'updated_at';
+
+  -- 4b. Edição válida com tabulação vertical U+000B nas bordas -> U+000B removido na resposta e no banco
+  select * into v_res
+  from public.update_church_member_admin(
+    v_church_id, gen_random_uuid(), v_target_member, E'\u000BMaria Clara\u000B', v_ver_after
+  );
+  if v_res.result_payload->>'display_name' <> 'Maria Clara' then
+    raise exception 'Trim de U+000B divergiu na resposta: obtido [%]', v_res.result_payload->>'display_name';
+  end if;
+  reset role;
+  select m.display_name into v_persisted_name from app_private.members m where m.id = v_target_member;
+  if v_persisted_name <> 'Maria Clara' then
+    raise exception 'Trim de U+000B divergiu no banco: obtido [%]', v_persisted_name;
+  end if;
+  perform set_config('request.jwt.claim.sub', v_admin1_user::text, true);
+  perform set_config('role', 'authenticated', true);
+  v_ver_vtab := v_res.result_payload->>'updated_at';
+
+  -- 4c. Edição válida com letra 'v' literal nas bordas -> preservada intacta na resposta e no banco
+  select * into v_res
+  from public.update_church_member_admin(
+    v_church_id, gen_random_uuid(), v_target_member, 'vVivianv', v_ver_vtab
+  );
+  if v_res.result_payload->>'display_name' <> 'vVivianv' then
+    raise exception 'Letra v literal nas bordas foi alterada na resposta: obtido [%]', v_res.result_payload->>'display_name';
+  end if;
+  reset role;
+  select m.display_name into v_persisted_name from app_private.members m where m.id = v_target_member;
+  if v_persisted_name <> 'vVivianv' then
+    raise exception 'Letra v literal nas bordas foi alterada no banco: obtido [%]', v_persisted_name;
+  end if;
+  perform set_config('request.jwt.claim.sub', v_admin1_user::text, true);
+  perform set_config('role', 'authenticated', true);
+  v_ver_literal_v := v_res.result_payload->>'updated_at';
 
   -- 5. Versão obsoleta -> P0019
   begin
-    perform * from public.update_church_member_admin(v_church_id, gen_random_uuid(), v_unredeemed_member, 'Obsoleta', null, v_ver);
+    perform * from public.update_church_member_admin(v_church_id, gen_random_uuid(), v_target_member, 'Obsoleta', v_ver);
     raise exception 'ERRO: aceitou versão obsoleta!';
   exception when others then
     get stacked diagnostics v_sqlstate = returned_sqlstate;
@@ -161,8 +276,7 @@ begin
     end if;
   end;
 
-  -- 6. Campo e-mail em branco = sem alteração + múltiplas chamadas no MESMO comando SQL (mesmo statement_timestamp())
-  --    Comprova avanço monotônico estrito da revisão e recusa P0019 ao reutilizar a versão anterior no mesmo DO.
+  -- 6. Múltiplas chamadas no MESMO comando SQL (mesmo statement_timestamp()) + 120 code points astrais
   if v_ver_after = v_ver then
     raise exception 'Revisão monotônica falhou: v_ver_after (%) igual a v_ver (%) no mesmo comando.', v_ver_after, v_ver;
   end if;
@@ -171,28 +285,35 @@ begin
   from public.update_church_member_admin(
     p_church_id => v_church_id,
     p_command_id => gen_random_uuid(),
-    p_member_id => v_unredeemed_member,
-    p_display_name => 'Membro Nome Isolado',
-    p_email => '  ',
-    p_expected_updated_at => v_ver_after
+    p_member_id => v_target_member,
+    p_display_name => repeat(E'\U0001F600', 120),
+    p_expected_updated_at => v_ver_literal_v
   );
-  if (v_res.result_payload->>'email_changed')::boolean <> false then
-    raise exception 'Campo em branco não deveria alterar e-mail.';
+  if v_res.result_payload->>'display_name' <> repeat(E'\U0001F600', 120)
+     or char_length(v_res.result_payload->>'display_name') <> 120 then
+    raise exception 'Nome com 120 code points divergiu na resposta (len=%).', char_length(v_res.result_payload->>'display_name');
   end if;
+  reset role;
+  select m.display_name into v_persisted_name from app_private.members m where m.id = v_target_member;
+  if v_persisted_name <> repeat(E'\U0001F600', 120) or char_length(v_persisted_name) <> 120 then
+    raise exception 'Nome com 120 code points divergiu no banco (len=%).', char_length(v_persisted_name);
+  end if;
+  perform set_config('request.jwt.claim.sub', v_admin1_user::text, true);
+  perform set_config('role', 'authenticated', true);
+
   v_ver_after_2 := v_res.result_payload->>'updated_at';
-  if v_ver_after_2 = v_ver_after then
-    raise exception 'Revisão monotônica falhou na 2ª chamada no mesmo comando: v_ver_after_2 (%) = v_ver_after (%).', v_ver_after_2, v_ver_after;
+  if v_ver_after_2 = v_ver_literal_v then
+    raise exception 'Revisão monotônica falhou na chamada seguinte no mesmo comando: v_ver_after_2 (%) = v_ver_literal_v (%).', v_ver_after_2, v_ver_literal_v;
   end if;
 
-  -- Chamada subsequente no MESMO comando SQL reutilizando a versão anterior (v_ver_after) DEVE falhar com P0019
+  -- Chamada subsequente no MESMO comando SQL reutilizando v_ver_literal_v DEVE falhar com P0019
   begin
     perform * from public.update_church_member_admin(
       p_church_id => v_church_id,
       p_command_id => gen_random_uuid(),
-      p_member_id => v_unredeemed_member,
+      p_member_id => v_target_member,
       p_display_name => 'Reutilizacao Mesma Sentenca',
-      p_email => null,
-      p_expected_updated_at => v_ver_after
+      p_expected_updated_at => v_ver_literal_v
     );
     raise exception 'ERRO: segunda chamada no mesmo comando reutilizando versão anterior não retornou P0019!';
   exception when others then
@@ -202,42 +323,23 @@ begin
     end if;
   end;
 
-  raise notice 'SAME_STATEMENT_MONOTONIC_P0019_OK ver0=% ver1=% ver2=%', v_ver, v_ver_after, v_ver_after_2;
+  raise notice 'SAME_STATEMENT_MONOTONIC_P0019_OK ver0=% ver1=% ver2=%', v_ver, v_ver_literal_v, v_ver_after_2;
 
-  -- 7. P0026 para: (a) resgatado, (b) destinatário de convite em auth.users, (c) contact_email divergente de convite pendente
-  begin
-    perform * from public.update_church_member_admin(v_church_id, gen_random_uuid(), v_redeemed_member, 'X', 'troca1@exemplo.com', v_ver_redeemed);
-    raise exception 'ERRO: permitiu troca pós-resgate!';
-  exception when others then
-    get stacked diagnostics v_sqlstate = returned_sqlstate;
-    if v_sqlstate <> 'P0026' then raise exception 'Esperado P0026 pós-resgate, obtido %', v_sqlstate; end if;
-  end;
-
-  begin
-    perform * from public.update_church_member_admin(v_church_id, gen_random_uuid(), v_invite_auth_member, 'X', 'troca2@exemplo.com', v_ver_invite_auth);
-    raise exception 'ERRO: permitiu troca com destinatário de convite pendente em auth.users!';
-  exception when others then
-    get stacked diagnostics v_sqlstate = returned_sqlstate;
-    if v_sqlstate <> 'P0026' then raise exception 'Esperado P0026 para convite ligado a auth.users, obtido %', v_sqlstate; end if;
-  end;
-
-  begin
-    perform * from public.update_church_member_admin(v_church_id, gen_random_uuid(), v_divergent_member, 'X', 'troca3@exemplo.com', v_ver_divergent);
-    raise exception 'ERRO: permitiu troca com contato divergente do convite pendente!';
-  exception when others then
-    get stacked diagnostics v_sqlstate = returned_sqlstate;
-    if v_sqlstate <> 'P0026' then raise exception 'Esperado P0026 para divergência contato/convite, obtido %', v_sqlstate; end if;
-  end;
-
-  -- 8. Nome isolado (p_email NULL) em membro travado -> sucesso
+  -- 6b. Edição do segundo membro-alvo (com convite expirado aberto) -> persiste nome sem tocar no convite
   select * into v_res
-  from public.update_church_member_admin(v_church_id, gen_random_uuid(), v_redeemed_member, 'Membro Resgatado Renomeado', null, v_ver_redeemed);
-  if (v_res.result_payload->>'email_changed')::boolean <> false then
-    raise exception 'Edição isolada de nome em membro travado não deveria alterar e-mail.';
+  from public.update_church_member_admin(
+    v_church_id, gen_random_uuid(), v_target_member_exp, 'Membro Expirado Editado', v_ver_exp
+  );
+  if v_res.result_payload->>'display_name' <> 'Membro Expirado Editado' then
+    raise exception 'Edição do membro com convite expirado divergiu na resposta: [%]', v_res.result_payload->>'display_name';
+  end if;
+  reset role;
+  select m.display_name into v_persisted_name from app_private.members m where m.id = v_target_member_exp;
+  if v_persisted_name <> 'Membro Expirado Editado' then
+    raise exception 'Edição do membro com convite expirado divergiu no banco: [%]', v_persisted_name;
   end if;
 
-  -- 9. Replay após revogação de admin1 (admin2 permanece ativo -> trigger de último admin continua ativo e feliz!)
-  reset role;
+  -- 7. Replay após revogação de admin1 (admin2 permanece ativo -> trigger de último admin continua ativo)
   update app_private.church_access
   set is_admin = false
   where church_id = v_church_id and user_id = v_admin1_user;
@@ -246,7 +348,7 @@ begin
   perform set_config('role', 'authenticated', true);
   begin
     perform * from public.update_church_member_admin(
-      v_church_id, v_cmd_replay, v_unredeemed_member, 'Membro Pendente Editado', 'pendente.novo@exemplo.com', v_ver
+      v_church_id, v_cmd_replay, v_target_member, E'\t Jose\u0301 da Silva \u00A0', v_ver
     );
     raise exception 'ERRO: replay aceito após revogação de admin1!';
   exception when others then
@@ -256,31 +358,72 @@ begin
     end if;
   end;
 
-  -- 10. Conferência final: convite pendente atualizado, auditoria sem e-mail puro
+  -- 8. Conferência final: os 3 convites (pendente, expirado e revogado) continuam existindo
+  --    com recipient_email e todas as demais colunas 100% intocadas
   reset role;
-  select recipient_email into v_invite_email
-  from app_private.access_invitations
-  where church_id = v_church_id and member_id = v_unredeemed_member;
-  if v_invite_email <> 'pendente.novo@exemplo.com' then
-    raise exception 'Convite pendente não recebeu o novo e-mail: %', v_invite_email;
+  select
+    count(*),
+    md5(string_agg(to_jsonb(ai)::text, '|' order by ai.id)),
+    string_agg(ai.id::text || '=' || ai.recipient_email, ',' order by ai.id)
+  into v_invite_count_after, v_invite_after_hash, v_invite_emails_after
+  from app_private.access_invitations ai
+  where ai.church_id = v_church_id
+    and ai.id in (v_inv_pending_id, v_inv_revoked_id, v_inv_expired_id);
+
+  if v_invite_count_after <> 3 then
+    raise exception 'ERRO: esperados 3 convites sintéticos após as edições, obtidos %.', v_invite_count_after;
+  end if;
+  if v_invite_emails_after is distinct from v_invite_emails_before then
+    raise exception 'ERRO: recipient_email dos convites mudou (antes=[%] depois=[%])!', v_invite_emails_before, v_invite_emails_after;
+  end if;
+  if v_invite_after_hash is distinct from v_invite_before_hash then
+    raise exception 'ERRO: tabela app_private.access_invitations foi alterada durante a edição de nome!';
   end if;
 
+  -- 9. Conferência das chaves dos payloads de auditoria e do recibo (nenhuma chave de e-mail)
   select count(*) into v_audit_count
   from app_private.audit_entries
   where church_id = v_church_id and action = 'update_church_member_admin';
-  if v_audit_count <> 3 then
-    raise exception 'Esperadas 3 entradas de auditoria, obtidas %', v_audit_count;
+  if v_audit_count <> 5 then
+    raise exception 'Esperadas 5 entradas de auditoria, obtidas %', v_audit_count;
   end if;
 
-  if exists (
-    select 1 from app_private.audit_entries
-    where church_id = v_church_id and action = 'update_church_member_admin'
-      and details ? 'email'
-  ) then
-    raise exception 'Auditoria não pode duplicar o endereço de e-mail.';
+  select string_agg(distinct k, ', ' order by k)
+  into v_bad_audit_keys
+  from app_private.audit_entries ae,
+       jsonb_object_keys(ae.details) as k
+  where ae.church_id = v_church_id
+    and ae.action = 'update_church_member_admin'
+    and (
+      k not in ('member_id', 'previous_display_name', 'new_display_name', 'updated_at')
+      or k ilike '%email%'
+    );
+  if v_bad_audit_keys is not null then
+    raise exception 'ERRO: payload de auditoria contém chave inesperada ou de e-mail: %', v_bad_audit_keys;
   end if;
 
-  raise notice 'ENSAIO 031 (#147) APROVADO COM SUCESSO!';
+  select count(*) into v_receipt_count
+  from app_private.command_receipts
+  where church_id = v_church_id and action = 'update_church_member_admin';
+  if v_receipt_count <> 5 then
+    raise exception 'Esperados 5 recibos de comando, obtidos %', v_receipt_count;
+  end if;
+
+  select string_agg(distinct k, ', ' order by k)
+  into v_bad_receipt_keys
+  from app_private.command_receipts cr,
+       jsonb_object_keys(cr.result_payload) as k
+  where cr.church_id = v_church_id
+    and cr.action = 'update_church_member_admin'
+    and (
+      k not in ('member_id', 'display_name', 'status', 'updated_at')
+      or k ilike '%email%'
+    );
+  if v_bad_receipt_keys is not null then
+    raise exception 'ERRO: payload de recibo contém chave inesperada ou de e-mail: %', v_bad_receipt_keys;
+  end if;
+
+  raise notice 'ENSAIO 031 (#147) APROVADO COM SUCESSO! (3 convites intocados, U+000B/v/120/121 conferidos no banco, 5 auditorias e 5 recibos sem e-mail)';
 end;
 $$;
 
