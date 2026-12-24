@@ -500,4 +500,91 @@ describe('Issue #51: Integração de Cadastros e Planejamento à Jornada Autenti
     assert.equal(capturedApp.cancelReasons.length, 1);
     assert.equal(capturedApp.cancelReasons[0].name, 'Motivo Igreja B');
   });
+
+  test('CA06: Botões de demonstração Testar Conflito (M22) e (CA03) ficam ocultos em ambiente real (isRemoteConfigured)', async () => {
+    const CHURCH_ID = 'church-ca06-111';
+    const EVENT_ID = 'evt-ca06-111';
+
+    const mockClient = {
+      rpc: async (fn) => {
+        if (fn === 'list_church_events') {
+          return {
+            data: [{
+              events: [{
+                id: EVENT_ID,
+                church_id: CHURCH_ID,
+                title: 'Culto Real CA06',
+                event_type: 'Culto',
+                status: 'scheduled',
+                program_status: 'draft',
+                duration_policy: 'warn',
+                planned_start_at: '2026-12-28T22:00:00Z',
+                planned_end_at: '2026-12-29T00:00:00Z',
+                parallel_services: [{
+                  id: 'ps-1',
+                  team_id: 'som',
+                  name: 'Sonoplastia',
+                  prep_required_minutes: 30,
+                  volunteers: [],
+                }],
+              }],
+              total_count: 1,
+            }],
+            error: null,
+          };
+        }
+        if (fn === 'get_event_program') {
+          return {
+            data: [{
+              event_id: EVENT_ID,
+              program_status: 'draft',
+              duration_policy: 'warn',
+              items: [{
+                id: 'item-louvor-1',
+                title: 'Louvor Principal',
+                category: 'Louvor',
+                planned_duration_minutes: 25,
+                position: 1,
+                status: 'pending',
+              }],
+            }],
+            error: null,
+          };
+        }
+        if (fn === 'list_church_liturgy_leaders') return { data: [], error: null };
+        if (fn === 'list_event_types') return { data: [{ id: 'et-1', name: 'Culto', active: true }], error: null };
+        if (fn === 'list_standard_activities') return { data: [], error: null };
+        if (fn === 'list_service_templates') return { data: [], error: null };
+        if (fn === 'list_church_teams') return { data: [{ teams: [] }], error: null };
+        return { data: [], error: null };
+      },
+    };
+
+    const authAdmin = createMockAuthContext({ isAdmin: true, churchId: CHURCH_ID, displayName: 'Admin CA06' });
+    let renderer;
+    await act(async () => {
+      renderer = TestRenderer.create(
+        React.createElement(
+          AuthContext.Provider,
+          { value: authAdmin },
+          React.createElement(
+            AppProvider,
+            { churchId: CHURCH_ID, supabaseClient: mockClient, allowMemoryFallback: false },
+            React.createElement(PlanningView, { onBack: () => {} })
+          )
+        )
+      );
+    });
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 60));
+    });
+
+    const buttons = renderer.root.findAllByType('button');
+    const demoButtons = buttons.filter((b) => {
+      const text = typeof b.props.children === 'string' ? b.props.children : '';
+      const id = b.props.id || '';
+      return text.includes('Testar Conflito') || id.startsWith('btn-test-prep-conflict-');
+    });
+    assert.equal(demoButtons.length, 0, 'Botões de demonstração Testar Conflito (M22/CA03) não devem aparecer em ambiente real');
+  });
 });

@@ -1004,7 +1004,7 @@ export default function PlanningView({ onBack } = {}) {
                 className="form-select"
                 value={event.id}
                 onChange={e => selectEvent(e.target.value)}
-                style={{ fontWeight: 600, minWidth: '260px' }}
+                style={{ fontWeight: 600, minWidth: 'min(260px, 100%)', maxWidth: '100%' }}
                 disabled={isControlsDisabled}
               >
                 {events.map(ev => (
@@ -1167,7 +1167,7 @@ export default function PlanningView({ onBack } = {}) {
       {/* SELETOR DE MODELO REUTILIZÁVEL (PRD §5 / M28 - Issue #27) */}
       <div className="card" style={{ padding: '16px 20px', background: 'var(--bg-inset)', border: '1px solid var(--border-subtle)' }}>
         <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: '16px' }}>
-          <div style={{ flex: 1, minWidth: '260px' }}>
+          <div style={{ flex: 1, minWidth: 'min(260px, 100%)' }}>
             <span style={{ fontSize: '11px', fontWeight: 700, textTransform: 'uppercase', letterSpacing: '0.05em', color: 'var(--primary)', display: 'block', marginBottom: '2px' }}>
               Modelo Reutilizável de Culto (PRD §5 / #27)
             </span>
@@ -1182,7 +1182,7 @@ export default function PlanningView({ onBack } = {}) {
               className="form-select"
               value={selectedTemplateId}
               onChange={e => setSelectedTemplateId(e.target.value)}
-              style={{ minWidth: '240px' }}
+              style={{ minWidth: 'min(240px, 100%)', maxWidth: '100%' }}
               disabled={(!isLiturgyLeader && !isAdmin) || isControlsDisabled}
             >
               <option value="">-- Selecionar Modelo de Culto --</option>
@@ -1405,8 +1405,8 @@ export default function PlanningView({ onBack } = {}) {
                   <Trash2 size={13} /> Excluir
                 </button>
 
-                {/* Botão de Demonstração de Conflito Litúrgico (PRD 5.2 / Cenário M22) */}
-                {act.category === "Louvor" && (
+                {/* Botão de Demonstração de Conflito Litúrgico (PRD 5.2 / Cenário M22) — oculto em ambiente real (Issue #51 CA06) */}
+                {!isRemoteConfigured && act.category === "Louvor" && (
                   <button
                     className="btn btn-sm btn-warning"
                     onClick={() => simulateAssignVolunteer(act.id, "beatriz", "Louvor - Canto")}
@@ -1646,18 +1646,20 @@ export default function PlanningView({ onBack } = {}) {
                     <Edit size={12} style={{ marginRight: '4px' }} /> Editar
                   </button>
 
-                  <button
-                    type="button"
-                    id={`btn-test-prep-conflict-${serv.teamId || serv.id}`}
-                    className="btn btn-sm btn-secondary"
-                    onClick={() => {
-                      simulateAssignVolunteer('act-2', serv.volunteers?.[0] || 'lucas', 'Louvor - Canto');
-                    }}
-                    style={{ fontSize: '11px' }}
-                    title="Testa conflito de voluntário deste apoio no louvor (CA03/CA04)"
-                  >
-                    Testar Conflito (CA03)
-                  </button>
+                  {!isRemoteConfigured && (
+                    <button
+                      type="button"
+                      id={`btn-test-prep-conflict-${serv.teamId || serv.id}`}
+                      className="btn btn-sm btn-secondary"
+                      onClick={() => {
+                        simulateAssignVolunteer('act-2', serv.volunteers?.[0] || 'lucas', 'Louvor - Canto');
+                      }}
+                      style={{ fontSize: '11px' }}
+                      title="Testa conflito de voluntário deste apoio no louvor (CA03/CA04)"
+                    >
+                      Testar Conflito (CA03)
+                    </button>
+                  )}
 
                   <button
                     type="button"
@@ -2351,7 +2353,7 @@ export default function PlanningView({ onBack } = {}) {
           border: 1px solid var(--border-subtle);
           padding: 16px 20px;
           border-radius: var(--radius-lg);
-          min-width: 320px;
+          min-width: min(320px, 100%);
         }
 
         .gauge-row {
@@ -2424,7 +2426,7 @@ export default function PlanningView({ onBack } = {}) {
           display: flex;
           gap: 16px;
           flex: 1;
-          min-width: 300px;
+          min-width: min(300px, 100%);
         }
 
         .act-index-pill {
@@ -2478,7 +2480,7 @@ export default function PlanningView({ onBack } = {}) {
           display: flex;
           flex-direction: column;
           gap: 12px;
-          min-width: 320px;
+          min-width: min(320px, 100%);
         }
 
         .musics-planning-box {
@@ -2570,6 +2572,23 @@ export default function PlanningView({ onBack } = {}) {
         .cand-skills {
           font-size: 11px;
           color: var(--text-muted);
+        }
+
+        @media (max-width: 640px) {
+          .planning-actions-bar {
+            flex-wrap: wrap;
+          }
+
+          .planning-activity-card {
+            padding: 16px;
+          }
+
+          .duration-gauge-box,
+          .planning-act-left,
+          .planning-act-right {
+            min-width: 0;
+            width: 100%;
+          }
         }
       `}</style>
     </div>
