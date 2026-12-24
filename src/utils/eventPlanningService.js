@@ -12,6 +12,7 @@ import {
   validateLiturgicalReceipt,
   fetchEventAssignments,
 } from './liturgicalCommandService.js';
+import { extractRpcErrorInfo, mapLiturgyP0020ErrorMessage } from './rpcErrorUtils.js';
 
 export const MAX_TITLE_LENGTH = 200;
 export const MIN_TITLE_LENGTH = 1;
@@ -924,7 +925,9 @@ export function eventPlanningErrorMessage(error) {
   if (!error) return 'Ocorreu um erro ao processar o planejamento do evento.';
   const rawMsg = typeof error === 'string' ? error : String(error?.message || '');
   const lower = rawMsg.toLowerCase();
-  const code = String(error?.code || '');
+  const rootCode = String(error?.code || '');
+  const extracted = extractRpcErrorInfo(error);
+  const code = extracted.code === 'P0020' ? 'P0020' : rootCode;
 
   if (
     lower.includes('failed to fetch') ||
@@ -957,10 +960,13 @@ export function eventPlanningErrorMessage(error) {
     }
     return 'Referência a membro ou igreja inexistente ou inativa.';
   }
+  if (code === 'P0020') {
+    return mapLiturgyP0020ErrorMessage(error, 'Falha na operação de planejamento litúrgico.') || extracted.message || 'Falha na operação de planejamento litúrgico.';
+  }
   if (code === 'P0002') {
     return 'Evento litúrgico não encontrado.';
   }
-  return error.message || 'Falha na operação de planejamento litúrgico.';
+  return rawMsg || 'Falha na operação de planejamento litúrgico.';
 }
 
 /**
