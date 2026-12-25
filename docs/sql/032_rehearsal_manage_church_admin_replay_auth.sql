@@ -317,6 +317,13 @@ language sql stable as $$
      and (select arr from rest) = p_before->'receipts'
 $$;
 
+-- Recibo novo do operador/comando (único, garantido por r032_only_new_receipt)
+create function pg_temp.r032_new_receipt(p_after jsonb, p_user uuid, p_cmd uuid) returns jsonb
+language sql stable as $$
+  select (select e from jsonb_array_elements(p_after->'receipts') e
+    where e->>'user_id' = p_user::text and e->>'command_id' = p_cmd::text limit 1)
+$$;
+
 -- Fixtures isoladas da transação (descartadas no ROLLBACK)
 insert into auth.users(id, email, email_confirmed_at, raw_app_meta_data, raw_user_meta_data, created_at, updated_at)
 select pg_temp.r032_id(n), 'rehearsal032_' || n || '@example.com', clock_timestamp(), '{"provider":"email"}'::jsonb,
@@ -424,6 +431,10 @@ begin
   v_snap_after := pg_temp.r032_snap(pg_temp.r032_id(100));
   if (v_result->>'is_admin')::boolean is not true
      or not pg_temp.r032_only_new_receipt(v_snap_before, v_snap_after, pg_temp.r032_id(2), pg_temp.r032_id(1007))
+     or (pg_temp.r032_new_receipt(v_snap_after, pg_temp.r032_id(2), pg_temp.r032_id(1007))->'params') is distinct from
+        jsonb_build_object('church_id', pg_temp.r032_id(100), 'target_member_id', pg_temp.r032_id(13), 'action', 'grant')
+     or (pg_temp.r032_new_receipt(v_snap_after, pg_temp.r032_id(2), pg_temp.r032_id(1007))->'result') is distinct from
+        jsonb_build_object('is_admin', true, 'member_id', pg_temp.r032_id(13))
      or v_snap_after->'audits' is distinct from v_snap_before->'audits'
      or v_snap_after->'access' is distinct from v_snap_before->'access' then
     raise exception 'W1 falhou: grant idempotente deveria gravar somente um recibo novo do operador.';
@@ -508,6 +519,10 @@ begin
   v_snap_after := pg_temp.r032_snap(pg_temp.r032_id(100));
   if (v_result->>'is_admin')::boolean is not false
      or not pg_temp.r032_only_new_receipt(v_snap_before, v_snap_after, pg_temp.r032_id(2), pg_temp.r032_id(1008))
+     or (pg_temp.r032_new_receipt(v_snap_after, pg_temp.r032_id(2), pg_temp.r032_id(1008))->'params') is distinct from
+        jsonb_build_object('church_id', pg_temp.r032_id(100), 'target_member_id', pg_temp.r032_id(13), 'action', 'revoke')
+     or (pg_temp.r032_new_receipt(v_snap_after, pg_temp.r032_id(2), pg_temp.r032_id(1008))->'result') is distinct from
+        jsonb_build_object('is_admin', false, 'member_id', pg_temp.r032_id(13))
      or v_snap_after->'audits' is distinct from v_snap_before->'audits'
      or v_snap_after->'access' is distinct from v_snap_before->'access' then
     raise exception 'W2 falhou: revoke idempotente deveria gravar somente um recibo novo do operador.';
