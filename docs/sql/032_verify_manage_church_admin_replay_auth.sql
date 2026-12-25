@@ -95,10 +95,15 @@ begin
 
   v_block_1a := substr(v_fn_def, v_pos_1a, v_pos_auth - v_pos_1a);
   if strpos(v_block_1a, 'sr.user_id = v_uid') = 0
+     or strpos(v_block_1a, 'sr.command_id = p_command_id') = 0
+     or strpos(v_block_1a, 'sr.church_id = p_church_id') = 0
      or strpos(v_block_1a, 'sr.params = v_params') = 0
      or strpos(v_block_1a, 'sr.params->>''action'' = ''revoke''') = 0
+     or strpos(v_block_1a, 'ca.user_id = v_uid') = 0
+     or strpos(v_block_1a, 'ca.church_id = p_church_id') = 0
+     or strpos(v_block_1a, 'ca.member_id = p_target_member_id') = 0
      or strpos(v_block_1a, 'ca.status = ''active''') = 0 then
-    raise exception 'VERIFY 032 FALHOU: filtros essenciais do bloco 1a ausentes (titularidade, parâmetros integrais, ação revoke ou vínculo ativo).';
+    raise exception 'VERIFY 032 FALHOU: filtros essenciais do bloco 1a ausentes (titularidade, command_id, igreja, parâmetros integrais, ação revoke, vínculo operador-alvo ativo).';
   end if;
 
   raise notice 'VERIFY 032 OK: assinatura, SECURITY DEFINER, search_path, statement_timeout, ACLs e ordem autoridade->idempotência confirmados.';

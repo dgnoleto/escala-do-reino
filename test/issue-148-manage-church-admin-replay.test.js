@@ -54,9 +54,15 @@ describe('Issue #148 — Migração 032 (revalidação de autoridade no replay d
     const sql = fs.readFileSync(SQL_032_PATH, 'utf8');
     const block = extractBlock1a(sql);
 
+    // Cada predicado é verificado individualmente: a remoção de qualquer um deles deve falhar o teste
     assert.match(block, /sr\.user_id = v_uid/, 'Recibo deve pertencer ao operador da chamada');
+    assert.match(block, /sr\.command_id = p_command_id/, 'Recibo deve corresponder ao mesmo command_id');
+    assert.match(block, /sr\.church_id = p_church_id/, 'Recibo deve pertencer à mesma igreja');
     assert.match(block, /sr\.params = v_params/, 'Parâmetros devem ser iguais integralmente (incluindo alvo e ação)');
     assert.match(block, /sr\.params->>'action' = 'revoke'/, 'Exceção restrita à ação revoke');
+    assert.match(block, /ca\.user_id = v_uid/, 'Vínculo deve ser do próprio operador');
+    assert.match(block, /ca\.church_id = p_church_id/, 'Vínculo deve estar na mesma igreja');
+    assert.match(block, /ca\.member_id = p_target_member_id/, 'Vínculo deve apontar para o alvo do comando');
     assert.match(block, /ca\.status = 'active'/, 'Vínculo do operador com o alvo deve estar ativo (regressão do Codex, P148-REV-OPCAO-A-01)');
   });
 
@@ -95,6 +101,8 @@ describe('Issue #148 — Migração 032 (revalidação de autoridade no replay d
     assert.match(rehearsal, /CA-SAÍDA \(outro alvo com cmd 1004\)/);
     assert.match(rehearsal, /CA-RECIBO ALHEIO/);
     assert.match(rehearsal, /CA-VÍNCULO REVOGADO/);
+    assert.match(rehearsal, /CA-SAÍDA \(command_id novo, mesmos parâmetros\)/);
+    assert.match(rehearsal, /pg_temp\.r032_id\(1006\)/);
     assert.match(rehearsal, /set status = 'revoked'/);
   });
 

@@ -435,6 +435,12 @@ begin
     pg_temp.r032_id(100), pg_temp.r032_id(12), 'revoke', pg_temp.r032_id(1004)
   ), '42501');
 
+  -- CA-SAÍDA (command_id novo, mesmos parâmetros): ex-admin repete a saída com cmd 1006 inédito -> 42501 (não recibo do cmd 1004)
+  perform pg_temp.r032_as(3, format(
+    'select to_jsonb(r) from public.manage_church_admin(%L, %L, %L, %L) r',
+    pg_temp.r032_id(100), pg_temp.r032_id(13), 'revoke', pg_temp.r032_id(1006)
+  ), '42501');
+
   -- CA-OUTRO ALVO: Membro Alvo (já ex-admin) tenta revoke sobre Admin 2 com cmd 1005 -> 42501, sem recibo nem auditoria
   select count(*) into v_total_receipts_before
   from app_private.member_permission_receipts
