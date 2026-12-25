@@ -78,6 +78,7 @@ begin
         where ca.user_id = v_uid
           and ca.church_id = p_church_id
           and ca.member_id = p_target_member_id
+          and ca.status = 'active'
       );
 
     if found then

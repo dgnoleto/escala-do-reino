@@ -79,6 +79,7 @@ begin
         where ca.user_id = v_uid
           and ca.church_id = p_church_id
           and ca.member_id = p_target_member_id
+          and ca.status = 'active'
       );
 
     if found then
@@ -428,6 +429,12 @@ begin
   -- CA-SAÍDA (parâmetros divergentes): Membro Alvo repete cmd 1004 com action 'grant' -> 42501 (não 23505)
   perform pg_temp.r032_as(3, replace(v_q_self_revoke, '''revoke''', '''grant'''), '42501');
 
+  -- CA-SAÍDA (outro alvo com cmd 1004): ex-admin mantém action 'revoke' e reutiliza o command_id 1004 sobre Admin 2 -> 42501, sem recibo
+  perform pg_temp.r032_as(3, format(
+    'select to_jsonb(r) from public.manage_church_admin(%L, %L, %L, %L) r',
+    pg_temp.r032_id(100), pg_temp.r032_id(12), 'revoke', pg_temp.r032_id(1004)
+  ), '42501');
+
   -- CA-OUTRO ALVO: Membro Alvo (já ex-admin) tenta revoke sobre Admin 2 com cmd 1005 -> 42501, sem recibo nem auditoria
   select count(*) into v_total_receipts_before
   from app_private.member_permission_receipts
@@ -517,6 +524,28 @@ begin
   if v_new_cmd_receipt_count <> 0 or v_total_receipts_after <> v_total_receipts_before or v_total_audits_after <> v_total_audits_before then
     raise exception 'Comando novo por ex-admin falhou: gravou recibo ou auditoria indevidamente (new_cmd_receipt=%, receipts=%->%, audits=%->%).',
       v_new_cmd_receipt_count, v_total_receipts_before, v_total_receipts_after, v_total_audits_before, v_total_audits_after;
+  end if;
+
+  -- CA-RECIBO ALHEIO: ex-admin (User 1) reutiliza o command_id 1004 emitido para User 3 -> 42501 (recibo filtrado por user_id)
+  perform pg_temp.r032_as(1, v_q_self_revoke, '42501');
+
+  -- CA-VÍNCULO REVOGADO (Opção A corrigida): User 3 perde o vínculo ativo após a saída; replay do cmd 1004 -> 42501 (não recibo)
+  select count(*) into v_total_receipts_before
+  from app_private.member_permission_receipts
+  where church_id = pg_temp.r032_id(100);
+
+  update app_private.church_access
+  set status = 'revoked', revoked_at = clock_timestamp(), revoked_by_user_id = pg_temp.r032_id(1)
+  where church_id = pg_temp.r032_id(100) and member_id = pg_temp.r032_id(13);
+
+  perform pg_temp.r032_as(3, v_q_self_revoke, '42501');
+
+  select count(*) into v_total_receipts_after
+  from app_private.member_permission_receipts
+  where church_id = pg_temp.r032_id(100);
+
+  if v_total_receipts_after <> v_total_receipts_before then
+    raise exception 'CA-VÍNCULO REVOGADO falhou: houve gravação de recibo indevida.';
   end if;
 
   raise notice 'ENSAIO 032 OK: CA1 (42501 ex-admin no replay), CA2 (idempotência + snapshot church_access admin vigente), CA3 (23505 parâmetros divergentes) e comando novo por ex-admin (42501) validados.';

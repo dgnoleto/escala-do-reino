@@ -19,6 +19,8 @@ declare
   v_pos_42501 integer;
   v_pos_receipt integer;
   v_pos_23505 integer;
+  v_pos_1a integer;
+  v_block_1a text;
 begin
   select count(*)
   into v_overload_count
@@ -78,6 +80,25 @@ begin
   if not (v_pos_lock_cmd < v_pos_lock_cont and v_pos_lock_cont < v_pos_auth and v_pos_auth < v_pos_42501 and v_pos_42501 < v_pos_receipt and v_pos_receipt < v_pos_23505) then
     raise exception 'VERIFY 032 FALHOU: ordem dos blocos divergente (lock_cmd=%, lock_cont=%, auth=%, 42501=%, receipt=%, 23505=%).',
       v_pos_lock_cmd, v_pos_lock_cont, v_pos_auth, v_pos_42501, v_pos_receipt, v_pos_23505;
+  end if;
+
+  -- Bloco 1a (Opção A): presença, posição entre a trava de continuidade e a autoridade, e filtros essenciais
+  v_pos_1a := strpos(v_fn_def, 'from app_private.member_permission_receipts sr');
+  if v_pos_1a = 0 then
+    raise exception 'VERIFY 032 FALHOU: bloco 1a (replay de saída voluntária) ausente.';
+  end if;
+
+  if not (v_pos_lock_cont < v_pos_1a and v_pos_1a < v_pos_auth) then
+    raise exception 'VERIFY 032 FALHOU: bloco 1a fora da posição esperada (lock_cont=%, 1a=%, auth=%).',
+      v_pos_lock_cont, v_pos_1a, v_pos_auth;
+  end if;
+
+  v_block_1a := substr(v_fn_def, v_pos_1a, v_pos_auth - v_pos_1a);
+  if strpos(v_block_1a, 'sr.user_id = v_uid') = 0
+     or strpos(v_block_1a, 'sr.params = v_params') = 0
+     or strpos(v_block_1a, 'sr.params->>''action'' = ''revoke''') = 0
+     or strpos(v_block_1a, 'ca.status = ''active''') = 0 then
+    raise exception 'VERIFY 032 FALHOU: filtros essenciais do bloco 1a ausentes (titularidade, parâmetros integrais, ação revoke ou vínculo ativo).';
   end if;
 
   raise notice 'VERIFY 032 OK: assinatura, SECURITY DEFINER, search_path, statement_timeout, ACLs e ordem autoridade->idempotência confirmados.';

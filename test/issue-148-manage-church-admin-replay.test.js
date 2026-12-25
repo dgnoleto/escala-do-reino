@@ -50,6 +50,23 @@ describe('Issue #148 — Migração 032 (revalidação de autoridade no replay d
     assert.ok(pos23505 > posReceiptLookup, 'Recusa 23505 deve vir após a consulta de recibo');
   });
 
+  test('Bloco 1a (Opção A) exige titularidade, parâmetros integrais, ação revoke e vínculo ativo', () => {
+    const sql = fs.readFileSync(SQL_032_PATH, 'utf8');
+    const block = extractBlock1a(sql);
+
+    assert.match(block, /sr\.user_id = v_uid/, 'Recibo deve pertencer ao operador da chamada');
+    assert.match(block, /sr\.params = v_params/, 'Parâmetros devem ser iguais integralmente (incluindo alvo e ação)');
+    assert.match(block, /sr\.params->>'action' = 'revoke'/, 'Exceção restrita à ação revoke');
+    assert.match(block, /ca\.status = 'active'/, 'Vínculo do operador com o alvo deve estar ativo (regressão do Codex, P148-REV-OPCAO-A-01)');
+  });
+
+  test('Bloco 1a é idêntico na migração 032 e no ensaio 032 (sem deriva entre os dois)', () => {
+    const sql = fs.readFileSync(SQL_032_PATH, 'utf8');
+    const rehearsal = fs.readFileSync(REHEARSAL_032_PATH, 'utf8');
+
+    assert.equal(extractBlock1a(rehearsal), extractBlock1a(sql));
+  });
+
   test('Ensaio 032 termina em ROLLBACK (sem COMMIT) e cobre CA1 (42501), CA2 (idempotência) e CA3 (23505)', () => {
     const rehearsal = fs.readFileSync(REHEARSAL_032_PATH, 'utf8');
 
@@ -75,6 +92,10 @@ describe('Issue #148 — Migração 032 (revalidação de autoridade no replay d
     assert.match(rehearsal, /pg_temp\.r032_id\(1005\)/);
     assert.match(rehearsal, /comando NOVO \(cmd 1003\) chamado por ex-administrador/i);
     assert.match(rehearsal, /v_new_cmd_receipt_count <> 0/);
+    assert.match(rehearsal, /CA-SAÍDA \(outro alvo com cmd 1004\)/);
+    assert.match(rehearsal, /CA-RECIBO ALHEIO/);
+    assert.match(rehearsal, /CA-VÍNCULO REVOGADO/);
+    assert.match(rehearsal, /set status = 'revoked'/);
   });
 
   test('Verify 032 confere assinatura, SECURITY DEFINER, search_path, statement_timeout, ACLs e ordem dos blocos', () => {
@@ -87,5 +108,14 @@ describe('Issue #148 — Migração 032 (revalidação de autoridade no replay d
     assert.match(verify, /has_function_privilege\('authenticated'/);
     assert.match(verify, /has_function_privilege\('anon'/);
     assert.match(verify, /v_pos_42501 < v_pos_receipt/);
+    assert.match(verify, /bloco 1a \(replay de saída voluntária\) ausente/);
+    assert.match(verify, /ca\.status = ''active''/);
   });
 });
+
+function extractBlock1a(sql) {
+  const start = sql.indexOf('-- 1a. Replay de saída voluntária');
+  const end = sql.indexOf('-- 2. Validação da Autoridade do Operador Convocador');
+  assert.ok(start > 0 && end > start, 'Bloco 1a deve estar delimitado entre o marcador 1a e o bloco 2');
+  return sql.slice(start, end);
+}
