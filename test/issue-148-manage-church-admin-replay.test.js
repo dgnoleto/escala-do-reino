@@ -106,6 +106,8 @@ describe('Issue #148 — Migração 032 (revalidação de autoridade no replay d
     assert.match(rehearsal, /CA-SAÍDA \(replay\) falhou/, 'Replay da saída voluntária deve comparar snapshot');
     assert.match(rehearsal, /W1 falhou/, 'Escrita idempotente W1 (grant) deve ser verificada');
     assert.match(rehearsal, /W2 falhou/, 'Escrita idempotente W2 (revoke) deve ser verificada');
+    assert.match(rehearsal, /r032_only_new_receipt\(v_snap_before, v_snap_after, pg_temp\.r032_id\(2\), pg_temp\.r032_id\(1007\)\)/, 'W1 deve verificar que só um recibo novo foi gravado e os demais recibos permanecem idênticos');
+    assert.match(rehearsal, /r032_only_new_receipt\(v_snap_before, v_snap_after, pg_temp\.r032_id\(2\), pg_temp\.r032_id\(1008\)\)/, 'W2 deve verificar que só um recibo novo foi gravado e os demais recibos permanecem idênticos');
     assert.match(rehearsal, /r032_id\(1007\)/);
     assert.match(rehearsal, /r032_id\(1008\)/);
     assert.match(rehearsal, /CA-SAÍDA \(command_id novo, mesmos parâmetros\)/);

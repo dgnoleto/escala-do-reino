@@ -300,6 +300,23 @@ language sql stable as $$
   )
 $$;
 
+-- Verifica que o único delta de recibos é exatamente um recibo novo do operador/comando;
+-- os demais recibos da igreja devem permanecer idênticos (conteúdo, xmin e ctid), na mesma ordem
+create function pg_temp.r032_only_new_receipt(p_before jsonb, p_after jsonb, p_user uuid, p_cmd uuid) returns boolean
+language sql stable as $$
+  with new_rows as (
+    select e from jsonb_array_elements(p_after->'receipts') e
+    where e->>'user_id' = p_user::text and e->>'command_id' = p_cmd::text
+  ),
+  rest as (
+    select coalesce(jsonb_agg(e order by ord), '[]'::jsonb) as arr
+    from jsonb_array_elements(p_after->'receipts') with ordinality t(e, ord)
+    where not (e->>'user_id' = p_user::text and e->>'command_id' = p_cmd::text)
+  )
+  select (select count(*) from new_rows) = 1
+     and (select arr from rest) = p_before->'receipts'
+$$;
+
 -- Fixtures isoladas da transação (descartadas no ROLLBACK)
 insert into auth.users(id, email, email_confirmed_at, raw_app_meta_data, raw_user_meta_data, created_at, updated_at)
 select pg_temp.r032_id(n), 'rehearsal032_' || n || '@example.com', clock_timestamp(), '{"provider":"email"}'::jsonb,
@@ -406,10 +423,9 @@ begin
   ), '00000');
   v_snap_after := pg_temp.r032_snap(pg_temp.r032_id(100));
   if (v_result->>'is_admin')::boolean is not true
-     or jsonb_array_length(v_snap_after->'receipts') <> jsonb_array_length(v_snap_before->'receipts') + 1
+     or not pg_temp.r032_only_new_receipt(v_snap_before, v_snap_after, pg_temp.r032_id(2), pg_temp.r032_id(1007))
      or v_snap_after->'audits' is distinct from v_snap_before->'audits'
-     or v_snap_after->'access' is distinct from v_snap_before->'access'
-     or (select count(*) from app_private.member_permission_receipts where command_id = pg_temp.r032_id(1007) and user_id = pg_temp.r032_id(2)) <> 1 then
+     or v_snap_after->'access' is distinct from v_snap_before->'access' then
     raise exception 'W1 falhou: grant idempotente deveria gravar somente um recibo novo do operador.';
   end if;
 
@@ -491,10 +507,9 @@ begin
   ), '00000');
   v_snap_after := pg_temp.r032_snap(pg_temp.r032_id(100));
   if (v_result->>'is_admin')::boolean is not false
-     or jsonb_array_length(v_snap_after->'receipts') <> jsonb_array_length(v_snap_before->'receipts') + 1
+     or not pg_temp.r032_only_new_receipt(v_snap_before, v_snap_after, pg_temp.r032_id(2), pg_temp.r032_id(1008))
      or v_snap_after->'audits' is distinct from v_snap_before->'audits'
-     or v_snap_after->'access' is distinct from v_snap_before->'access'
-     or (select count(*) from app_private.member_permission_receipts where command_id = pg_temp.r032_id(1008) and user_id = pg_temp.r032_id(2)) <> 1 then
+     or v_snap_after->'access' is distinct from v_snap_before->'access' then
     raise exception 'W2 falhou: revoke idempotente deveria gravar somente um recibo novo do operador.';
   end if;
 
