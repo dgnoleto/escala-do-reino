@@ -55,6 +55,7 @@ describe('Issue #148 — Migração 032 (revalidação de autoridade no replay d
     const block = extractBlock1a(sql);
 
     // Cada predicado é verificado individualmente: a remoção de qualquer um deles deve falhar o teste
+    assert.match(block, /if v_action = 'revoke' then/, 'Guarda externa do bloco 1a (somente saída voluntária) deve estar presente');
     assert.match(block, /sr\.user_id = v_uid/, 'Recibo deve pertencer ao operador da chamada');
     assert.match(block, /sr\.command_id = p_command_id/, 'Recibo deve corresponder ao mesmo command_id');
     assert.match(block, /sr\.church_id = p_church_id/, 'Recibo deve pertencer à mesma igreja');
@@ -101,6 +102,12 @@ describe('Issue #148 — Migração 032 (revalidação de autoridade no replay d
     assert.match(rehearsal, /CA-SAÍDA \(outro alvo com cmd 1004\)/);
     assert.match(rehearsal, /CA-RECIBO ALHEIO/);
     assert.match(rehearsal, /CA-VÍNCULO REVOGADO/);
+    assert.match(rehearsal, /pg_temp\.r032_snap/, 'Ensaio deve comparar snapshot de recibos, auditorias e vínculos');
+    assert.match(rehearsal, /CA-SAÍDA \(replay\) falhou/, 'Replay da saída voluntária deve comparar snapshot');
+    assert.match(rehearsal, /W1 falhou/, 'Escrita idempotente W1 (grant) deve ser verificada');
+    assert.match(rehearsal, /W2 falhou/, 'Escrita idempotente W2 (revoke) deve ser verificada');
+    assert.match(rehearsal, /r032_id\(1007\)/);
+    assert.match(rehearsal, /r032_id\(1008\)/);
     assert.match(rehearsal, /CA-SAÍDA \(command_id novo, mesmos parâmetros\)/);
     assert.match(rehearsal, /pg_temp\.r032_id\(1006\)/);
     assert.match(rehearsal, /set status = 'revoked'/);

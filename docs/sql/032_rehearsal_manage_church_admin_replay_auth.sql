@@ -287,6 +287,19 @@ begin
   return payload;
 end $$;
 
+-- Snapshot de escrita: recibos, auditorias e vínculos da igreja, com xmin e ctid
+create function pg_temp.r032_snap(p_church uuid) returns jsonb
+language sql stable as $$
+  select jsonb_build_object(
+    'receipts', coalesce((select jsonb_agg(to_jsonb(x) || jsonb_build_object('xmin', x.xmin::text, 'ctid', x.ctid::text) order by to_jsonb(x)::text)
+      from app_private.member_permission_receipts x where x.church_id = p_church), '[]'::jsonb),
+    'audits', coalesce((select jsonb_agg(to_jsonb(x) || jsonb_build_object('xmin', x.xmin::text, 'ctid', x.ctid::text) order by to_jsonb(x)::text)
+      from app_private.audit_entries x where x.church_id = p_church), '[]'::jsonb),
+    'access', coalesce((select jsonb_agg(to_jsonb(x) || jsonb_build_object('xmin', x.xmin::text, 'ctid', x.ctid::text) order by to_jsonb(x)::text)
+      from app_private.church_access x where x.church_id = p_church), '[]'::jsonb)
+  )
+$$;
+
 -- Fixtures isoladas da transação (descartadas no ROLLBACK)
 insert into auth.users(id, email, email_confirmed_at, raw_app_meta_data, raw_user_meta_data, created_at, updated_at)
 select pg_temp.r032_id(n), 'rehearsal032_' || n || '@example.com', clock_timestamp(), '{"provider":"email"}'::jsonb,
@@ -324,6 +337,8 @@ declare
   v_total_audits_before integer;
   v_total_audits_after integer;
   v_new_cmd_receipt_count integer;
+  v_snap_before jsonb;
+  v_snap_after jsonb;
 begin
   -- Preparação: Admin 1 concede admin ao Membro Alvo (cmd 1001)
   v_q_grant := format(
@@ -345,7 +360,12 @@ begin
   where ca.church_id = pg_temp.r032_id(100) and ca.member_id = pg_temp.r032_id(13);
 
   -- CA2: Replay do mesmo comando por administrador ainda vigente continua idempotente sem nova mutação
+  v_snap_before := pg_temp.r032_snap(pg_temp.r032_id(100));
   v_result := pg_temp.r032_as(1, v_q_grant, '00000');
+  v_snap_after := pg_temp.r032_snap(pg_temp.r032_id(100));
+  if v_snap_after is distinct from v_snap_before then
+    raise exception 'CA2 falhou: escrita indevida no replay (snapshot de recibos, auditorias ou vínculos alterado).';
+  end if;
   select count(*) into v_receipt_count
   from app_private.member_permission_receipts
   where church_id = pg_temp.r032_id(100) and command_id = pg_temp.r032_id(1001);
@@ -377,6 +397,22 @@ begin
       v_ca_target_before, v_ca_target_after;
   end if;
 
+  -- W1 (escrita idempotente): Admin 2 concede admin a quem já é admin, com cmd 1007 inédito.
+  -- Esperado: sucesso, somente um recibo novo do User 2; sem alteração em auditorias nem em vínculos
+  v_snap_before := pg_temp.r032_snap(pg_temp.r032_id(100));
+  v_result := pg_temp.r032_as(2, format(
+    'select to_jsonb(r) from public.manage_church_admin(%L, %L, %L, %L) r',
+    pg_temp.r032_id(100), pg_temp.r032_id(13), 'grant', pg_temp.r032_id(1007)
+  ), '00000');
+  v_snap_after := pg_temp.r032_snap(pg_temp.r032_id(100));
+  if (v_result->>'is_admin')::boolean is not true
+     or jsonb_array_length(v_snap_after->'receipts') <> jsonb_array_length(v_snap_before->'receipts') + 1
+     or v_snap_after->'audits' is distinct from v_snap_before->'audits'
+     or v_snap_after->'access' is distinct from v_snap_before->'access'
+     or (select count(*) from app_private.member_permission_receipts where command_id = pg_temp.r032_id(1007) and user_id = pg_temp.r032_id(2)) <> 1 then
+    raise exception 'W1 falhou: grant idempotente deveria gravar somente um recibo novo do operador.';
+  end if;
+
   -- CA3: Parâmetros divergentes com o mesmo command_id (admin vigente) continuam recusados com 23505
   perform pg_temp.r032_as(1, replace(v_q_grant, '''grant''', '''revoke'''), '23505');
 
@@ -404,7 +440,12 @@ begin
   where church_id = pg_temp.r032_id(100);
 
   -- Replay da saída voluntária (cmd 1004) com os mesmos parâmetros devolve recibo original (is_admin = false) sem mutação
+  v_snap_before := pg_temp.r032_snap(pg_temp.r032_id(100));
   v_result := pg_temp.r032_as(3, v_q_self_revoke, '00000');
+  v_snap_after := pg_temp.r032_snap(pg_temp.r032_id(100));
+  if v_snap_after is distinct from v_snap_before then
+    raise exception 'CA-SAÍDA (replay) falhou: escrita indevida no replay (snapshot de recibos, auditorias ou vínculos alterado).';
+  end if;
 
   select to_jsonb(ca) || jsonb_build_object('xmin', ca.xmin::text, 'ctid', ca.ctid::text) into v_ca_self_after
   from app_private.church_access ca
@@ -440,6 +481,22 @@ begin
     'select to_jsonb(r) from public.manage_church_admin(%L, %L, %L, %L) r',
     pg_temp.r032_id(100), pg_temp.r032_id(13), 'revoke', pg_temp.r032_id(1006)
   ), '42501');
+
+  -- W2 (escrita idempotente): Admin 2 revoga quem já não é admin, com cmd 1008 inédito.
+  -- Esperado: sucesso (is_admin = false), somente um recibo novo do User 2; sem alteração em auditorias nem em vínculos
+  v_snap_before := pg_temp.r032_snap(pg_temp.r032_id(100));
+  v_result := pg_temp.r032_as(2, format(
+    'select to_jsonb(r) from public.manage_church_admin(%L, %L, %L, %L) r',
+    pg_temp.r032_id(100), pg_temp.r032_id(13), 'revoke', pg_temp.r032_id(1008)
+  ), '00000');
+  v_snap_after := pg_temp.r032_snap(pg_temp.r032_id(100));
+  if (v_result->>'is_admin')::boolean is not false
+     or jsonb_array_length(v_snap_after->'receipts') <> jsonb_array_length(v_snap_before->'receipts') + 1
+     or v_snap_after->'audits' is distinct from v_snap_before->'audits'
+     or v_snap_after->'access' is distinct from v_snap_before->'access'
+     or (select count(*) from app_private.member_permission_receipts where command_id = pg_temp.r032_id(1008) and user_id = pg_temp.r032_id(2)) <> 1 then
+    raise exception 'W2 falhou: revoke idempotente deveria gravar somente um recibo novo do operador.';
+  end if;
 
   -- CA-OUTRO ALVO: Membro Alvo (já ex-admin) tenta revoke sobre Admin 2 com cmd 1005 -> 42501, sem recibo nem auditoria
   select count(*) into v_total_receipts_before
