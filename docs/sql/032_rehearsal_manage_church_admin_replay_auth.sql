@@ -1,7 +1,7 @@
 -- ============================================================================
 -- 032_rehearsal_manage_church_admin_replay_auth.sql
 -- Ensaio transacional (termina obrigatoriamente em ROLLBACK) — Issue #148
--- Cobre CA1, CA2 e CA3 após aplicação da migração 032 em ambiente de TESTE.
+-- Cobre CA1, CA2, CA3 e o comando novo por ex-administrador. A migração 032 é instalada somente dentro desta transação, para o ensaio.
 --
 -- Aplicar/executar somente no TESTE (yshmtmjqwwsjrclhaqaf) com autorização do PO.
 -- Piloto fora de escopo.
