@@ -60,8 +60,14 @@ describe('Issue #148 — Migração 032 (revalidação de autoridade no replay d
     assert.match(rehearsal, /CA2:/);
     assert.match(rehearsal, /v_receipt_count <> 1/);
     assert.match(rehearsal, /v_audit_count <> 1/);
+    assert.match(rehearsal, /v_ca_operator_after is distinct from v_ca_operator_before/);
+    assert.match(rehearsal, /v_ca_target_after is distinct from v_ca_target_before/);
+    assert.match(rehearsal, /jsonb_build_object\('xmin', ca\.xmin::text, 'ctid', ca\.ctid::text\)/);
+    assert.match(rehearsal, /'ctid', ca\.ctid::text/);
     assert.match(rehearsal, /CA3:/);
     assert.match(rehearsal, /'23505'/);
+    assert.match(rehearsal, /comando NOVO \(cmd 1003\) chamado por ex-administrador/i);
+    assert.match(rehearsal, /v_new_cmd_receipt_count <> 0/);
   });
 
   test('Verify 032 confere assinatura, SECURITY DEFINER, search_path, statement_timeout, ACLs e ordem dos blocos', () => {

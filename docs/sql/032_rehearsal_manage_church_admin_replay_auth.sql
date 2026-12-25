@@ -59,6 +59,15 @@ declare
   v_q_grant text;
   v_receipt_count integer;
   v_audit_count integer;
+  v_ca_operator_before jsonb;
+  v_ca_operator_after jsonb;
+  v_ca_target_before jsonb;
+  v_ca_target_after jsonb;
+  v_total_receipts_before integer;
+  v_total_receipts_after integer;
+  v_total_audits_before integer;
+  v_total_audits_after integer;
+  v_new_cmd_receipt_count integer;
 begin
   -- Preparação: Admin 1 concede admin ao Membro Alvo (cmd 1001)
   v_q_grant := format(
@@ -70,6 +79,15 @@ begin
     raise exception 'Preparação falhou: is_admin esperado true.';
   end if;
 
+  -- Snapshot completo (todas as colunas + xmin + ctid) de app_private.church_access do operador e do membro alvo antes do replay (CA2)
+  select to_jsonb(ca) || jsonb_build_object('xmin', ca.xmin::text, 'ctid', ca.ctid::text) into v_ca_operator_before
+  from app_private.church_access ca
+  where ca.church_id = pg_temp.r032_id(100) and ca.member_id = pg_temp.r032_id(11);
+
+  select to_jsonb(ca) || jsonb_build_object('xmin', ca.xmin::text, 'ctid', ca.ctid::text) into v_ca_target_before
+  from app_private.church_access ca
+  where ca.church_id = pg_temp.r032_id(100) and ca.member_id = pg_temp.r032_id(13);
+
   -- CA2: Replay do mesmo comando por administrador ainda vigente continua idempotente sem nova mutação
   v_result := pg_temp.r032_as(1, v_q_grant, '00000');
   select count(*) into v_receipt_count
@@ -80,9 +98,27 @@ begin
   from app_private.audit_entries
   where church_id = pg_temp.r032_id(100) and action = 'grant_church_admin';
 
+  select to_jsonb(ca) || jsonb_build_object('xmin', ca.xmin::text, 'ctid', ca.ctid::text) into v_ca_operator_after
+  from app_private.church_access ca
+  where ca.church_id = pg_temp.r032_id(100) and ca.member_id = pg_temp.r032_id(11);
+
+  select to_jsonb(ca) || jsonb_build_object('xmin', ca.xmin::text, 'ctid', ca.ctid::text) into v_ca_target_after
+  from app_private.church_access ca
+  where ca.church_id = pg_temp.r032_id(100) and ca.member_id = pg_temp.r032_id(13);
+
   if (v_result->>'is_admin')::boolean is not true or v_receipt_count <> 1 or v_audit_count <> 1 then
     raise exception 'CA2 falhou: replay idempotente gerou estado inesperado (receipts=%, audits=%).',
       v_receipt_count, v_audit_count;
+  end if;
+
+  if v_ca_operator_after is distinct from v_ca_operator_before then
+    raise exception 'CA2 falhou: linha de church_access do operador foi alterada durante replay idempotente (antes=%, depois=%).',
+      v_ca_operator_before, v_ca_operator_after;
+  end if;
+
+  if v_ca_target_after is distinct from v_ca_target_before then
+    raise exception 'CA2 falhou: linha de church_access do membro alvo foi alterada durante replay idempotente (antes=%, depois=%).',
+      v_ca_target_before, v_ca_target_after;
   end if;
 
   -- CA3: Parâmetros divergentes com o mesmo command_id (admin vigente) continuam recusados com 23505
@@ -117,7 +153,38 @@ begin
       v_receipt_count, v_audit_count;
   end if;
 
-  raise notice 'ENSAIO 032 OK: CA1 (42501 ex-admin no replay), CA2 (idempotência admin vigente) e CA3 (23505 parâmetros divergentes) validados.';
+  -- Caso adicional (parecer Codex): comando NOVO (cmd 1003) chamado por ex-administrador retorna 42501 sem gravar recibo nem auditoria
+  select count(*) into v_total_receipts_before
+  from app_private.member_permission_receipts
+  where church_id = pg_temp.r032_id(100);
+
+  select count(*) into v_total_audits_before
+  from app_private.audit_entries
+  where church_id = pg_temp.r032_id(100);
+
+  perform pg_temp.r032_as(1, format(
+    'select to_jsonb(r) from public.manage_church_admin(%L, %L, %L, %L) r',
+    pg_temp.r032_id(100), pg_temp.r032_id(12), 'revoke', pg_temp.r032_id(1003)
+  ), '42501');
+
+  select count(*) into v_new_cmd_receipt_count
+  from app_private.member_permission_receipts
+  where church_id = pg_temp.r032_id(100) and command_id = pg_temp.r032_id(1003);
+
+  select count(*) into v_total_receipts_after
+  from app_private.member_permission_receipts
+  where church_id = pg_temp.r032_id(100);
+
+  select count(*) into v_total_audits_after
+  from app_private.audit_entries
+  where church_id = pg_temp.r032_id(100);
+
+  if v_new_cmd_receipt_count <> 0 or v_total_receipts_after <> v_total_receipts_before or v_total_audits_after <> v_total_audits_before then
+    raise exception 'Comando novo por ex-admin falhou: gravou recibo ou auditoria indevidamente (new_cmd_receipt=%, receipts=%->%, audits=%->%).',
+      v_new_cmd_receipt_count, v_total_receipts_before, v_total_receipts_after, v_total_audits_before, v_total_audits_after;
+  end if;
+
+  raise notice 'ENSAIO 032 OK: CA1 (42501 ex-admin no replay), CA2 (idempotência + snapshot church_access admin vigente), CA3 (23505 parâmetros divergentes) e comando novo por ex-admin (42501) validados.';
 end;
 $cases$;
 
