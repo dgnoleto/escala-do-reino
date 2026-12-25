@@ -57,6 +57,39 @@ begin
   perform pg_catalog.pg_advisory_xact_lock(hashtext(v_uid::text), hashtext(p_command_id::text));
   perform pg_catalog.pg_advisory_xact_lock(hashtext('church_admin_continuity'), hashtext(p_church_id::text));
 
+  v_params := jsonb_build_object(
+    'church_id', p_church_id,
+    'target_member_id', p_target_member_id,
+    'action', v_action
+  );
+
+  -- 1a. Replay de saída voluntária (Opção A — Issue #148)
+  if v_action = 'revoke' then
+    select sr.* into v_receipt
+    from app_private.member_permission_receipts sr
+    where sr.user_id = v_uid
+      and sr.command_id = p_command_id
+      and sr.church_id = p_church_id
+      and sr.params->>'action' = 'revoke'
+      and sr.params = v_params
+      and exists (
+        select 1
+        from app_private.church_access ca
+        where ca.user_id = v_uid
+          and ca.church_id = p_church_id
+          and ca.member_id = p_target_member_id
+      );
+
+    if found then
+      return query select
+        p_church_id,
+        p_command_id,
+        p_target_member_id,
+        (v_receipt.result->>'is_admin')::boolean;
+      return;
+    end if;
+  end if;
+
   -- 2. Validação da Autoridade do Operador Convocador
   select ca.* into v_caller_access
   from app_private.church_access ca

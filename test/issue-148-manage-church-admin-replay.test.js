@@ -33,6 +33,7 @@ describe('Issue #148 — Migração 032 (revalidação de autoridade no replay d
 
     const posLockCmd = sql.indexOf("perform pg_catalog.pg_advisory_xact_lock(hashtext(v_uid::text), hashtext(p_command_id::text));");
     const posLockCont = sql.indexOf("perform pg_catalog.pg_advisory_xact_lock(hashtext('church_admin_continuity'), hashtext(p_church_id::text));");
+    const posSelfRevokeCheck = sql.indexOf("sr.params->>'action' = 'revoke'");
     const posAuthBlock = sql.indexOf('-- 2. Validação da Autoridade do Operador Convocador');
     const pos42501 = sql.indexOf("errcode = '42501'");
     const posIdemBlock = sql.indexOf('-- 1. Validação de Idempotência');
@@ -41,7 +42,8 @@ describe('Issue #148 — Migração 032 (revalidação de autoridade no replay d
 
     assert.ok(posLockCmd > 0, 'Advisory lock de comando deve estar presente');
     assert.ok(posLockCont > posLockCmd, 'Advisory lock de continuidade deve vir após o lock de comando');
-    assert.ok(posAuthBlock > posLockCont, 'Bloco de autoridade deve vir após os advisory locks');
+    assert.ok(posSelfRevokeCheck > posLockCont, 'Checagem de replay de saída voluntária deve vir após os advisory locks');
+    assert.ok(posAuthBlock > posSelfRevokeCheck, 'Checagem de replay de saída voluntária deve vir antes do bloco de autoridade');
     assert.ok(pos42501 > posAuthBlock, 'Recusa 42501 deve pertencer ao bloco de autoridade');
     assert.ok(posIdemBlock > pos42501, 'Bloco de idempotência deve vir estritamente APÓS a validação de autoridade');
     assert.ok(posReceiptLookup > posIdemBlock, 'Consulta de recibo deve ocorrer dentro do bloco de idempotência');
@@ -66,6 +68,11 @@ describe('Issue #148 — Migração 032 (revalidação de autoridade no replay d
     assert.match(rehearsal, /'ctid', ca\.ctid::text/);
     assert.match(rehearsal, /CA3:/);
     assert.match(rehearsal, /'23505'/);
+    assert.match(rehearsal, /CA-SAÍDA \(sucesso\)/);
+    assert.match(rehearsal, /pg_temp\.r032_id\(1004\)/);
+    assert.match(rehearsal, /CA-SAÍDA \(parâmetros divergentes\)/);
+    assert.match(rehearsal, /CA-OUTRO ALVO/);
+    assert.match(rehearsal, /pg_temp\.r032_id\(1005\)/);
     assert.match(rehearsal, /comando NOVO \(cmd 1003\) chamado por ex-administrador/i);
     assert.match(rehearsal, /v_new_cmd_receipt_count <> 0/);
   });

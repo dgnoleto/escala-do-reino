@@ -58,6 +58,39 @@ begin
   perform pg_catalog.pg_advisory_xact_lock(hashtext(v_uid::text), hashtext(p_command_id::text));
   perform pg_catalog.pg_advisory_xact_lock(hashtext('church_admin_continuity'), hashtext(p_church_id::text));
 
+  v_params := jsonb_build_object(
+    'church_id', p_church_id,
+    'target_member_id', p_target_member_id,
+    'action', v_action
+  );
+
+  -- 1a. Replay de saída voluntária (Opção A — Issue #148)
+  if v_action = 'revoke' then
+    select sr.* into v_receipt
+    from app_private.member_permission_receipts sr
+    where sr.user_id = v_uid
+      and sr.command_id = p_command_id
+      and sr.church_id = p_church_id
+      and sr.params->>'action' = 'revoke'
+      and sr.params = v_params
+      and exists (
+        select 1
+        from app_private.church_access ca
+        where ca.user_id = v_uid
+          and ca.church_id = p_church_id
+          and ca.member_id = p_target_member_id
+      );
+
+    if found then
+      return query select
+        p_church_id,
+        p_command_id,
+        p_target_member_id,
+        (v_receipt.result->>'is_admin')::boolean;
+      return;
+    end if;
+  end if;
+
   -- 2. Validação da Autoridade do Operador Convocador
   select ca.* into v_caller_access
   from app_private.church_access ca
@@ -276,12 +309,15 @@ do $cases$
 declare
   v_result jsonb;
   v_q_grant text;
+  v_q_self_revoke text;
   v_receipt_count integer;
   v_audit_count integer;
   v_ca_operator_before jsonb;
   v_ca_operator_after jsonb;
   v_ca_target_before jsonb;
   v_ca_target_after jsonb;
+  v_ca_self_before jsonb;
+  v_ca_self_after jsonb;
   v_total_receipts_before integer;
   v_total_receipts_after integer;
   v_total_audits_before integer;
@@ -343,7 +379,87 @@ begin
   -- CA3: Parâmetros divergentes com o mesmo command_id (admin vigente) continuam recusados com 23505
   perform pg_temp.r032_as(1, replace(v_q_grant, '''grant''', '''revoke'''), '23505');
 
-  -- Admin 2 revoga autoridade administrativa de Admin 1 (cmd 1002); Admin 2 e Membro Alvo permanecem admins
+  -- CA-SAÍDA (sucesso): Membro Alvo (User 3) sai da administração (revoke sobre si mesmo, cmd 1004)
+  -- Admin 1 e Admin 2 ainda são admins ativos, preservando protect_last_active_admin
+  v_q_self_revoke := format(
+    'select to_jsonb(r) from public.manage_church_admin(%L, %L, %L, %L) r',
+    pg_temp.r032_id(100), pg_temp.r032_id(13), 'revoke', pg_temp.r032_id(1004)
+  );
+  v_result := pg_temp.r032_as(3, v_q_self_revoke, '00000');
+  if (v_result->>'is_admin')::boolean is not false then
+    raise exception 'CA-SAÍDA preparação falhou: saída voluntária deveria retornar is_admin = false.';
+  end if;
+
+  select to_jsonb(ca) || jsonb_build_object('xmin', ca.xmin::text, 'ctid', ca.ctid::text) into v_ca_self_before
+  from app_private.church_access ca
+  where ca.church_id = pg_temp.r032_id(100) and ca.member_id = pg_temp.r032_id(13);
+
+  select count(*) into v_total_receipts_before
+  from app_private.member_permission_receipts
+  where church_id = pg_temp.r032_id(100);
+
+  select count(*) into v_total_audits_before
+  from app_private.audit_entries
+  where church_id = pg_temp.r032_id(100);
+
+  -- Replay da saída voluntária (cmd 1004) com os mesmos parâmetros devolve recibo original (is_admin = false) sem mutação
+  v_result := pg_temp.r032_as(3, v_q_self_revoke, '00000');
+
+  select to_jsonb(ca) || jsonb_build_object('xmin', ca.xmin::text, 'ctid', ca.ctid::text) into v_ca_self_after
+  from app_private.church_access ca
+  where ca.church_id = pg_temp.r032_id(100) and ca.member_id = pg_temp.r032_id(13);
+
+  select count(*) into v_total_receipts_after
+  from app_private.member_permission_receipts
+  where church_id = pg_temp.r032_id(100);
+
+  select count(*) into v_total_audits_after
+  from app_private.audit_entries
+  where church_id = pg_temp.r032_id(100);
+
+  if (v_result->>'is_admin')::boolean is not false
+     or v_ca_self_after is distinct from v_ca_self_before
+     or v_total_receipts_after <> v_total_receipts_before
+     or v_total_audits_after <> v_total_audits_before then
+    raise exception 'CA-SAÍDA (sucesso) falhou: replay da saída voluntária divergiu ou gerou mutação (is_admin=%, receipts=%->%, audits=%->%).',
+      v_result->>'is_admin', v_total_receipts_before, v_total_receipts_after, v_total_audits_before, v_total_audits_after;
+  end if;
+
+  -- CA-SAÍDA (parâmetros divergentes): Membro Alvo repete cmd 1004 com action 'grant' -> 42501 (não 23505)
+  perform pg_temp.r032_as(3, replace(v_q_self_revoke, '''revoke''', '''grant'''), '42501');
+
+  -- CA-OUTRO ALVO: Membro Alvo (já ex-admin) tenta revoke sobre Admin 2 com cmd 1005 -> 42501, sem recibo nem auditoria
+  select count(*) into v_total_receipts_before
+  from app_private.member_permission_receipts
+  where church_id = pg_temp.r032_id(100);
+
+  select count(*) into v_total_audits_before
+  from app_private.audit_entries
+  where church_id = pg_temp.r032_id(100);
+
+  perform pg_temp.r032_as(3, format(
+    'select to_jsonb(r) from public.manage_church_admin(%L, %L, %L, %L) r',
+    pg_temp.r032_id(100), pg_temp.r032_id(12), 'revoke', pg_temp.r032_id(1005)
+  ), '42501');
+
+  select count(*) into v_new_cmd_receipt_count
+  from app_private.member_permission_receipts
+  where church_id = pg_temp.r032_id(100) and command_id = pg_temp.r032_id(1005);
+
+  select count(*) into v_total_receipts_after
+  from app_private.member_permission_receipts
+  where church_id = pg_temp.r032_id(100);
+
+  select count(*) into v_total_audits_after
+  from app_private.audit_entries
+  where church_id = pg_temp.r032_id(100);
+
+  if v_new_cmd_receipt_count <> 0 or v_total_receipts_after <> v_total_receipts_before or v_total_audits_after <> v_total_audits_before then
+    raise exception 'CA-OUTRO ALVO falhou: gravou recibo ou auditoria indevidamente (cmd1005_receipt=%, receipts=%->%, audits=%->%).',
+      v_new_cmd_receipt_count, v_total_receipts_before, v_total_receipts_after, v_total_audits_before, v_total_audits_after;
+  end if;
+
+  -- Admin 2 revoga autoridade administrativa de Admin 1 (cmd 1002); Admin 2 permanece admin
   v_result := pg_temp.r032_as(2, format(
     'select to_jsonb(r) from public.manage_church_admin(%L, %L, %L, %L) r',
     pg_temp.r032_id(100), pg_temp.r032_id(11), 'revoke', pg_temp.r032_id(1002)
