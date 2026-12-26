@@ -41,10 +41,12 @@ declare
   v_receipt app_private.member_permission_receipts%rowtype;
   v_blocking_count integer;
   v_future_count integer;
+  v_active_future_count integer;
   v_assignment_ids uuid[];
   v_qualification_ids uuid[];
   v_result jsonb;
   v_locked_event_id uuid;
+  v_locked_event_ids uuid[];
 begin
   if v_uid is null then
     raise exception 'Não autenticado.' using errcode = '28000';
@@ -96,7 +98,29 @@ begin
     return v_receipt.result;
   end if;
 
-  -- 3. Localização da função nesta igreja
+  -- 3. Eventos das escalas desta função, travados ANTES da função.
+  -- Ordem evento -> função é a mesma das inserções de escala (assign_event_participant
+  -- e replace_event_participant travam o evento e depois a FK da função). Travar a
+  -- função primeiro cria ciclo: a exclusão segura a função e espera o evento, a
+  -- inserção segura o evento e espera a função (deadlock 40P01, reproduzido em duas
+  -- sessões). Ordem ascendente por id dentro dos eventos.
+  select coalesce(array_agg(x.id order by x.id), '{}'::uuid[]) into v_locked_event_ids
+  from (
+    select distinct e.id
+    from app_private.assignments a
+    join app_private.events e on e.church_id = a.church_id and e.id = a.event_id
+    where a.church_id = p_church_id
+      and a.team_role_id = p_team_role_id
+  ) x;
+
+  foreach v_locked_event_id in array v_locked_event_ids loop
+    perform 1
+    from app_private.events e
+    where e.church_id = p_church_id and e.id = v_locked_event_id
+    for update;
+  end loop;
+
+  -- 4. Localização da função nesta igreja (depois dos eventos)
   select tr.* into v_role
   from app_private.team_roles tr
   where tr.church_id = p_church_id and tr.id = p_team_role_id
@@ -106,26 +130,22 @@ begin
     raise exception 'Função não encontrada nesta igreja.' using errcode = 'P0002';
   end if;
 
-  -- 3b. Bloqueia os eventos das escalas desta função antes de revalidar o status.
-  -- Ordem ascendente por id e posterior a members/teams, conforme a ordem canônica
-  -- usada por start_event e replace_event_participant (015). Sem este bloqueio, um
-  -- start_event concorrente podia marcar o evento como em andamento depois da leitura
-  -- do bloqueio e antes da remoção das escalas.
-  for v_locked_event_id in
-    select distinct e.id
+  -- 4b. Revalida o conjunto sob a trava da função. Se uma inserção concorrente trouxe
+  -- escala em evento ainda não travado, nada foi alterado: a operação aborta para
+  -- nova tentativa do cliente (sem recibo gravado).
+  if exists (
+    select 1
     from app_private.assignments a
-    join app_private.events e on e.church_id = a.church_id and e.id = a.event_id
     where a.church_id = p_church_id
       and a.team_role_id = p_team_role_id
-    order by e.id
-  loop
-    perform 1
-    from app_private.events e
-    where e.church_id = p_church_id and e.id = v_locked_event_id
-    for update;
-  end loop;
+      and not (a.event_id = any (v_locked_event_ids))
+  ) then
+    raise exception 'Escalas da função mudaram durante a operação. Tente novamente.' using errcode = '40001';
+  end if;
 
-  -- 4. Bloqueio: escala em evento concluído, cancelado ou em andamento
+  -- O status dos eventos travados é lido depois dos locks (sem leitura prévia).
+
+  -- 5. Bloqueio: escala em evento concluído, cancelado ou em andamento
   select count(*) into v_blocking_count
   from app_private.assignments a
   join app_private.events e on e.church_id = a.church_id and e.id = a.event_id
@@ -137,17 +157,32 @@ begin
     raise exception 'Função usada em evento concluído, cancelado ou em andamento. Utilize a inativação.' using errcode = 'P0026';
   end if;
 
-  -- 5. Escalas futuras ativas ou substituídas exigem confirmação explícita
+  -- 5a. Escala futura ativa: exclusão recusada por completo (decisão de 26/12/2026).
+  -- O administrador fica somente com a inativação.
+  select count(*) into v_active_future_count
+  from app_private.assignments a
+  join app_private.events e on e.church_id = a.church_id and e.id = a.event_id
+  where a.church_id = p_church_id
+    and a.team_role_id = p_team_role_id
+    and e.status = 'scheduled'
+    and a.status = 'active';
+
+  if v_active_future_count > 0 then
+    raise exception 'Função com escala futura ativa. Não é possível excluir; utilize a inativação.' using errcode = 'P0026';
+  end if;
+
+  -- 5b. Escala futura substituída (vínculo passivo): exige confirmação explícita (P0027).
+  -- Escala futura cancelada não conta como vínculo.
   select count(*) into v_future_count
   from app_private.assignments a
   join app_private.events e on e.church_id = a.church_id and e.id = a.event_id
   where a.church_id = p_church_id
     and a.team_role_id = p_team_role_id
     and e.status = 'scheduled'
-    and a.status in ('active', 'replaced');
+    and a.status = 'replaced';
 
   if v_future_count > 0 and not v_confirm then
-    raise exception 'Função vinculada a escalas futuras. Confirme a remoção dessas escalas para excluir.' using errcode = 'P0027';
+    raise exception 'Função vinculada a escalas futuras substituídas. Confirme a remoção dessas escalas para excluir.' using errcode = 'P0027';
   end if;
 
   -- 6. Conjunto de escalas futuras a apagar (ativas, substituídas e canceladas)
