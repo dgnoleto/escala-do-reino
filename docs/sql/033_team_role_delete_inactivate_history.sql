@@ -16,9 +16,10 @@ begin;
 -- ----------------------------------------------------------------------------
 -- 1. public.delete_team_role
 -- Exclui a função somente se nenhuma escala estiver em evento concluído,
--- cancelado ou em andamento. Escalas futuras (scheduled) são apagadas com
--- confirmação explícita quando ativas ou substituídas. Escalas futuras
--- canceladas são apagadas sem confirmação.
+-- cancelado ou em andamento (P0026). Escala futura ativa (scheduled) recusa a
+-- exclusão por completo, inclusive com confirmação (P0026, decisão de 26/12/2026).
+-- Escala futura substituída exige confirmação explícita (P0027). Escala futura
+-- cancelada não conta como vínculo e é apagada junto com a exclusão.
 -- ----------------------------------------------------------------------------
 create or replace function public.delete_team_role(
   p_church_id uuid,
@@ -185,7 +186,7 @@ begin
     raise exception 'Função vinculada a escalas futuras substituídas. Confirme a remoção dessas escalas para excluir.' using errcode = 'P0027';
   end if;
 
-  -- 6. Conjunto de escalas futuras a apagar (ativas, substituídas e canceladas)
+  -- 6. Conjunto de escalas futuras a apagar (substituídas e canceladas; ativas já recusadas em 5a)
   select coalesce(array_agg(a.id), '{}'::uuid[]) into v_assignment_ids
   from app_private.assignments a
   join app_private.events e on e.church_id = a.church_id and e.id = a.event_id
