@@ -24,6 +24,8 @@ import {
   createChurchTeam,
   transferTeamLeadership,
   createTeamRole,
+  deleteTeamRole,
+  inactivateTeamRole,
   addTeamMember,
   removeTeamMember,
   grantMemberQualification,
@@ -70,6 +72,9 @@ export default function TeamsPage({ onBack }) {
   const [newRoleName, setNewRoleName] = useState('');
   const [newRoleDesc, setNewRoleDesc] = useState('');
 
+  // Modal de Exclusão / Inativação de Função Técnica (Issue #152 — Exclusivo Admin)
+  const [roleActionModal, setRoleActionModal] = useState(null);
+
   // Formulário para Adicionar Integrante
   const [availableMembers, setAvailableMembers] = useState([]);
   const [selectedMemberToAdd, setSelectedMemberToAdd] = useState('');
@@ -110,6 +115,7 @@ export default function TeamsPage({ onBack }) {
     setSelectedRoleIds([]);
     setMemberQualsMap({});
     setSelectedMemberForQuals(null);
+    setRoleActionModal(null);
     setErrorMsg(null);
     setSuccessMsg(null);
     setHasLoadedSuccessfully(false);
@@ -668,6 +674,211 @@ export default function TeamsPage({ onBack }) {
     }
   };
 
+  // 8b. Ações: Excluir / Inativar Função Técnica (Issue #152 — Exclusivo Administrador)
+  const openDeleteRoleModal = (role) => {
+    if (!isAdmin || !selectedTeamId || isSubmitting) return;
+    const roleId = role.id ?? role.team_role_id ?? role.role_id;
+    if (!roleId) return;
+    setErrorMsg(null);
+    setSuccessMsg(null);
+    setRoleActionModal({
+      mode: 'confirm_delete',
+      roleId,
+      roleName: role.name || 'Função',
+      confirmFutureRemoval: false,
+      pendingCommandId: null,
+      pendingAction: null,
+      message: null,
+    });
+  };
+
+  const openInactivateRoleModal = (role) => {
+    if (!isAdmin || !selectedTeamId || isSubmitting) return;
+    const roleId = role.id ?? role.team_role_id ?? role.role_id;
+    if (!roleId) return;
+    setErrorMsg(null);
+    setSuccessMsg(null);
+    setRoleActionModal({
+      mode: 'confirm_inactivate',
+      roleId,
+      roleName: role.name || 'Função',
+      confirmFutureRemoval: false,
+      pendingCommandId: null,
+      pendingAction: null,
+      message: null,
+    });
+  };
+
+  const handleConfirmDeleteRole = async (overrideConfirmFutureRemoval) => {
+    if (!isAdmin || !selectedTeamId || !roleActionModal?.roleId || isSubmitting) return;
+
+    const shouldConfirmFuture =
+      typeof overrideConfirmFutureRemoval === 'boolean'
+        ? overrideConfirmFutureRemoval
+        : Boolean(roleActionModal.confirmFutureRemoval);
+    const targetRoleId = roleActionModal.roleId;
+    const targetRoleName = roleActionModal.roleName;
+    const canReuseCommandId =
+      roleActionModal.mode === 'uncertain_retry' &&
+      roleActionModal.pendingAction === 'delete' &&
+      Boolean(roleActionModal.pendingCommandId) &&
+      Boolean(roleActionModal.confirmFutureRemoval) === shouldConfirmFuture;
+    const commandId = canReuseCommandId ? roleActionModal.pendingCommandId : crypto.randomUUID();
+
+    setIsSubmitting(true);
+    setErrorMsg(null);
+
+    try {
+      const res = await deleteTeamRole({
+        supabase,
+        churchId,
+        commandId,
+        teamRoleId: targetRoleId,
+        confirmFutureRemoval: shouldConfirmFuture,
+      });
+
+      if (!isMountedRef.current) return;
+
+      if (res.status === 'SUCCESS') {
+        setRoleActionModal(null);
+        setSelectedRoleIds((prev) => prev.filter((id) => id !== targetRoleId));
+        setSuccessMsg(`Função técnica "${targetRoleName}" excluída!`);
+        const updatedRoles = await fetchChurchTeamRoles({ supabase, churchId, teamId: selectedTeamId });
+        if (isMountedRef.current) {
+          setTeamRoles(updatedRoles);
+        }
+      } else if (res.status === 'UNCERTAIN') {
+        setRoleActionModal({
+          mode: 'uncertain_retry',
+          roleId: targetRoleId,
+          roleName: targetRoleName,
+          confirmFutureRemoval: shouldConfirmFuture,
+          pendingCommandId: commandId,
+          pendingAction: 'delete',
+          message: res.message || 'Não foi possível confirmar a exclusão por falha de comunicação. Tente novamente.',
+        });
+      } else if (res.requiresFutureConfirmation || res.code === 'P0027') {
+        setRoleActionModal({
+          mode: 'confirm_future_removal',
+          roleId: targetRoleId,
+          roleName: targetRoleName,
+          confirmFutureRemoval: true,
+          pendingCommandId: null,
+          pendingAction: null,
+          message: res.message,
+        });
+      } else if (res.blockedRequiresInactivation || res.code === 'P0026') {
+        setRoleActionModal({
+          mode: 'blocked_offer_inactivate',
+          roleId: targetRoleId,
+          roleName: targetRoleName,
+          confirmFutureRemoval: false,
+          pendingCommandId: null,
+          pendingAction: null,
+          message: res.message,
+        });
+      } else if (res.concurrencyConflict || res.code === '40001') {
+        setRoleActionModal({
+          mode: 'conflict_retry',
+          roleId: targetRoleId,
+          roleName: targetRoleName,
+          confirmFutureRemoval: shouldConfirmFuture,
+          pendingCommandId: null,
+          pendingAction: null,
+          message: res.message,
+        });
+      } else {
+        setRoleActionModal(null);
+        setErrorMsg(res.message || 'Não foi possível excluir a função técnica.');
+      }
+    } catch (err) {
+      if (isMountedRef.current) {
+        setRoleActionModal({
+          mode: 'uncertain_retry',
+          roleId: targetRoleId,
+          roleName: targetRoleName,
+          confirmFutureRemoval: shouldConfirmFuture,
+          pendingCommandId: commandId,
+          pendingAction: 'delete',
+          message: err?.message || 'Falha de comunicação ao excluir função técnica. Tente novamente.',
+        });
+      }
+    } finally {
+      if (isMountedRef.current) {
+        setIsSubmitting(false);
+      }
+    }
+  };
+
+  const handleConfirmInactivateRole = async () => {
+    if (!isAdmin || !selectedTeamId || !roleActionModal?.roleId || isSubmitting) return;
+
+    const targetRoleId = roleActionModal.roleId;
+    const targetRoleName = roleActionModal.roleName;
+    const canReuseCommandId =
+      roleActionModal.mode === 'uncertain_retry' &&
+      roleActionModal.pendingAction === 'inactivate' &&
+      Boolean(roleActionModal.pendingCommandId);
+    const commandId = canReuseCommandId ? roleActionModal.pendingCommandId : crypto.randomUUID();
+
+    setIsSubmitting(true);
+    setErrorMsg(null);
+
+    try {
+      const res = await inactivateTeamRole({
+        supabase,
+        churchId,
+        commandId,
+        teamRoleId: targetRoleId,
+      });
+
+      if (!isMountedRef.current) return;
+
+      if (res.status === 'SUCCESS') {
+        setRoleActionModal(null);
+        setSelectedRoleIds((prev) => prev.filter((id) => id !== targetRoleId));
+        setSuccessMsg(
+          res.data?.already_inactive
+            ? `Função técnica "${targetRoleName}" já estava inativa.`
+            : `Função técnica "${targetRoleName}" inativada! Ela não aparecerá em novas escolhas.`
+        );
+        const updatedRoles = await fetchChurchTeamRoles({ supabase, churchId, teamId: selectedTeamId });
+        if (isMountedRef.current) {
+          setTeamRoles(updatedRoles);
+        }
+      } else if (res.status === 'UNCERTAIN') {
+        setRoleActionModal({
+          mode: 'uncertain_retry',
+          roleId: targetRoleId,
+          roleName: targetRoleName,
+          confirmFutureRemoval: false,
+          pendingCommandId: commandId,
+          pendingAction: 'inactivate',
+          message: res.message || 'Não foi possível confirmar a inativação por falha de comunicação. Tente novamente.',
+        });
+      } else {
+        setRoleActionModal(null);
+        setErrorMsg(res.message || 'Não foi possível inativar a função técnica.');
+      }
+    } catch (err) {
+      if (isMountedRef.current) {
+        setRoleActionModal({
+          mode: 'uncertain_retry',
+          roleId: targetRoleId,
+          roleName: targetRoleName,
+          confirmFutureRemoval: false,
+          pendingCommandId: commandId,
+          pendingAction: 'inactivate',
+          message: err?.message || 'Falha de comunicação ao inativar função técnica. Tente novamente.',
+        });
+      }
+    } finally {
+      if (isMountedRef.current) {
+        setIsSubmitting(false);
+      }
+    }
+  };
+
   // 9. Ação: Selecionar / Transferir Liderança da Equipe (Admin)
   const handleTransferLeadership = async (e) => {
     e.preventDefault();
@@ -967,29 +1178,63 @@ export default function TeamsPage({ onBack }) {
                           }
                           const isSelected = selectedRoleIds.includes(roleKey);
                           return (
-                            <button
+                            <div
                               key={roleKey}
-                              type="button"
-                              onClick={() => toggleRoleSelection(roleKey)}
                               style={{
                                 display: 'inline-flex',
                                 alignItems: 'center',
-                                gap: '6px',
-                                fontSize: '0.78rem',
-                                padding: '4px 10px',
-                                borderRadius: '999px',
-                                cursor: 'pointer',
-                                border: isSelected ? '1px solid var(--primary, #2563eb)' : '1px solid var(--border-subtle)',
-                                background: isSelected ? 'var(--primary, #2563eb)' : 'transparent',
-                                color: isSelected ? '#ffffff' : 'var(--text-primary)',
-                                fontWeight: isSelected ? 600 : 500,
-                                transition: 'all 0.15s ease',
+                                gap: '4px',
                               }}
-                              title={isSelected ? 'Selecionada! Clique para desmarcar.' : 'Clique para selecionar para o próximo vínculo.'}
                             >
-                              {isSelected && <CheckCircle2 size={13} />}
-                              {r.name}
-                            </button>
+                              <button
+                                type="button"
+                                onClick={() => toggleRoleSelection(roleKey)}
+                                style={{
+                                  display: 'inline-flex',
+                                  alignItems: 'center',
+                                  gap: '6px',
+                                  fontSize: '0.78rem',
+                                  padding: '4px 10px',
+                                  borderRadius: '999px',
+                                  cursor: 'pointer',
+                                  border: isSelected ? '1px solid var(--primary, #2563eb)' : '1px solid var(--border-subtle)',
+                                  background: isSelected ? 'var(--primary, #2563eb)' : 'transparent',
+                                  color: isSelected ? '#ffffff' : 'var(--text-primary)',
+                                  fontWeight: isSelected ? 600 : 500,
+                                  transition: 'all 0.15s ease',
+                                }}
+                                title={isSelected ? 'Selecionada! Clique para desmarcar.' : 'Clique para selecionar para o próximo vínculo.'}
+                              >
+                                {isSelected && <CheckCircle2 size={13} />}
+                                {r.name}
+                              </button>
+                              {isAdmin && (
+                                <>
+                                  <button
+                                    type="button"
+                                    className="btn btn-secondary"
+                                    onClick={() => openInactivateRoleModal(r)}
+                                    disabled={isSubmitting}
+                                    aria-label={`Inativar função ${r.name}`}
+                                    title={`Inativar função ${r.name}`}
+                                    style={{ fontSize: '0.7rem', padding: '2px 7px' }}
+                                  >
+                                    Inativar função
+                                  </button>
+                                  <button
+                                    type="button"
+                                    className="btn btn-secondary"
+                                    onClick={() => openDeleteRoleModal(r)}
+                                    disabled={isSubmitting}
+                                    aria-label={`Excluir função ${r.name}`}
+                                    title={`Excluir função ${r.name}`}
+                                    style={{ fontSize: '0.7rem', padding: '2px 7px', color: '#ef4444' }}
+                                  >
+                                    Excluir função
+                                  </button>
+                                </>
+                              )}
+                            </div>
                           );
                         })}
                       </div>
@@ -1270,6 +1515,213 @@ export default function TeamsPage({ onBack }) {
                 </button>
               </div>
             </form>
+          </div>
+        </div>
+      )}
+
+      {/* Modal: Exclusão / Inativação de Função Técnica (Issue #152 — Exclusivo Admin) */}
+      {isAdmin && roleActionModal && (
+        <div className="modal-backdrop" style={{ position: 'fixed', inset: 0, background: 'rgba(0,0,0,0.5)', display: 'flex', alignItems: 'center', justifyContent: 'center', zIndex: 1000 }}>
+          <div className="card" style={{ width: '90%', maxWidth: '460px', padding: '20px' }}>
+            {roleActionModal.mode === 'confirm_delete' && (
+              <>
+                <h2 style={{ fontSize: '1.1rem', marginTop: 0, marginBottom: '10px', display: 'flex', alignItems: 'center', gap: '8px' }}>
+                  <Trash2 size={18} color="#ef4444" /> Excluir função técnica
+                </h2>
+                <p style={{ fontSize: '0.85rem', color: 'var(--text-secondary)', marginBottom: '10px' }}>
+                  Deseja excluir a função técnica <strong>{roleActionModal.roleName}</strong> do cadastro desta equipe?
+                </p>
+                <p style={{ fontSize: '0.82rem', color: 'var(--text-secondary)', marginBottom: '12px' }}>
+                  Atenção: a exclusão também remove as aptidões dos membros para esta função e as escalas futuras canceladas desta função.
+                </p>
+                <label style={{ display: 'flex', alignItems: 'flex-start', gap: '8px', fontSize: '0.82rem', marginBottom: '16px', cursor: 'pointer' }}>
+                  <input
+                    type="checkbox"
+                    checked={Boolean(roleActionModal.confirmFutureRemoval)}
+                    onChange={(e) => setRoleActionModal((prev) => (prev ? { ...prev, confirmFutureRemoval: e.target.checked } : prev))}
+                  />
+                  <span>Remover de todas as escalas futuras substituídas (confirmação explícita)</span>
+                </label>
+                <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '8px' }}>
+                  <button
+                    type="button"
+                    className="btn btn-secondary"
+                    disabled={isSubmitting}
+                    onClick={() => setRoleActionModal(null)}
+                  >
+                    Cancelar
+                  </button>
+                  <button
+                    type="button"
+                    className="btn btn-primary"
+                    disabled={isSubmitting}
+                    onClick={() => handleConfirmDeleteRole()}
+                    style={{ background: '#dc2626', borderColor: '#dc2626' }}
+                  >
+                    {isSubmitting ? 'Excluindo...' : 'Confirmar Exclusão'}
+                  </button>
+                </div>
+              </>
+            )}
+
+            {roleActionModal.mode === 'confirm_future_removal' && (
+              <>
+                <h2 style={{ fontSize: '1.1rem', marginTop: 0, marginBottom: '10px', display: 'flex', alignItems: 'center', gap: '8px' }}>
+                  <AlertCircle size={18} color="#d97706" /> Confirmar remoção de escalas futuras
+                </h2>
+                <p style={{ fontSize: '0.85rem', color: 'var(--text-secondary)', marginBottom: '10px' }}>
+                  {roleActionModal.message}
+                </p>
+                <p style={{ fontSize: '0.85rem', marginBottom: '10px' }}>
+                  Deseja remover a função <strong>{roleActionModal.roleName}</strong> de todas as escalas futuras substituídas e concluir a exclusão?
+                </p>
+                <p style={{ fontSize: '0.82rem', color: 'var(--text-secondary)', marginBottom: '16px' }}>
+                  Atenção: a exclusão também remove as aptidões dos membros para esta função e as escalas futuras canceladas desta função.
+                </p>
+                <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '8px' }}>
+                  <button
+                    type="button"
+                    className="btn btn-secondary"
+                    disabled={isSubmitting}
+                    onClick={() => setRoleActionModal(null)}
+                  >
+                    Não, cancelar
+                  </button>
+                  <button
+                    type="button"
+                    className="btn btn-primary"
+                    disabled={isSubmitting}
+                    onClick={() => handleConfirmDeleteRole(true)}
+                    style={{ background: '#dc2626', borderColor: '#dc2626' }}
+                  >
+                    {isSubmitting ? 'Excluindo...' : 'Sim, remover e excluir'}
+                  </button>
+                </div>
+              </>
+            )}
+
+            {roleActionModal.mode === 'blocked_offer_inactivate' && (
+              <>
+                <h2 style={{ fontSize: '1.1rem', marginTop: 0, marginBottom: '10px', display: 'flex', alignItems: 'center', gap: '8px' }}>
+                  <AlertCircle size={18} color="#dc2626" /> Exclusão bloqueada
+                </h2>
+                <p style={{ fontSize: '0.85rem', color: 'var(--text-secondary)', marginBottom: '10px' }}>
+                  {roleActionModal.message}
+                </p>
+                <p style={{ fontSize: '0.83rem', marginBottom: '16px' }}>
+                  Você pode inativar a função <strong>{roleActionModal.roleName}</strong> para removê-la das novas escolhas mantendo o histórico preservado.
+                </p>
+                <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '8px' }}>
+                  <button
+                    type="button"
+                    className="btn btn-secondary"
+                    disabled={isSubmitting}
+                    onClick={() => setRoleActionModal(null)}
+                  >
+                    Cancelar
+                  </button>
+                  <button
+                    type="button"
+                    className="btn btn-primary"
+                    disabled={isSubmitting}
+                    onClick={handleConfirmInactivateRole}
+                  >
+                    {isSubmitting ? 'Inativando...' : 'Inativar função'}
+                  </button>
+                </div>
+              </>
+            )}
+
+            {roleActionModal.mode === 'conflict_retry' && (
+              <>
+                <h2 style={{ fontSize: '1.1rem', marginTop: 0, marginBottom: '10px', display: 'flex', alignItems: 'center', gap: '8px' }}>
+                  <AlertCircle size={18} color="#d97706" /> Conflito de atualização
+                </h2>
+                <p style={{ fontSize: '0.85rem', color: 'var(--text-secondary)', marginBottom: '16px' }}>
+                  {roleActionModal.message}
+                </p>
+                <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '8px' }}>
+                  <button
+                    type="button"
+                    className="btn btn-secondary"
+                    disabled={isSubmitting}
+                    onClick={() => setRoleActionModal(null)}
+                  >
+                    Cancelar
+                  </button>
+                  <button
+                    type="button"
+                    className="btn btn-primary"
+                    disabled={isSubmitting}
+                    onClick={() => handleConfirmDeleteRole(roleActionModal.confirmFutureRemoval)}
+                  >
+                    {isSubmitting ? 'Tentando novamente...' : 'Tentar novamente'}
+                  </button>
+                </div>
+              </>
+            )}
+
+            {roleActionModal.mode === 'uncertain_retry' && (
+              <>
+                <h2 style={{ fontSize: '1.1rem', marginTop: 0, marginBottom: '10px', display: 'flex', alignItems: 'center', gap: '8px' }}>
+                  <AlertCircle size={18} color="#d97706" /> Falha de comunicação
+                </h2>
+                <p style={{ fontSize: '0.85rem', color: 'var(--text-secondary)', marginBottom: '16px' }}>
+                  {roleActionModal.message}
+                </p>
+                <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '8px' }}>
+                  <button
+                    type="button"
+                    className="btn btn-secondary"
+                    disabled={isSubmitting}
+                    onClick={() => setRoleActionModal(null)}
+                  >
+                    Cancelar
+                  </button>
+                  <button
+                    type="button"
+                    className="btn btn-primary"
+                    disabled={isSubmitting}
+                    onClick={() => (
+                      roleActionModal.pendingAction === 'inactivate'
+                        ? handleConfirmInactivateRole()
+                        : handleConfirmDeleteRole(roleActionModal.confirmFutureRemoval)
+                    )}
+                  >
+                    {isSubmitting ? 'Tentando novamente...' : 'Tentar novamente'}
+                  </button>
+                </div>
+              </>
+            )}
+
+            {roleActionModal.mode === 'confirm_inactivate' && (
+              <>
+                <h2 style={{ fontSize: '1.1rem', marginTop: 0, marginBottom: '10px' }}>
+                  Inativar função técnica
+                </h2>
+                <p style={{ fontSize: '0.85rem', color: 'var(--text-secondary)', marginBottom: '16px' }}>
+                  A função <strong>{roleActionModal.roleName}</strong> deixará de aparecer nas novas escolhas e será mantida no histórico de eventos. Deseja continuar?
+                </p>
+                <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '8px' }}>
+                  <button
+                    type="button"
+                    className="btn btn-secondary"
+                    disabled={isSubmitting}
+                    onClick={() => setRoleActionModal(null)}
+                  >
+                    Cancelar
+                  </button>
+                  <button
+                    type="button"
+                    className="btn btn-primary"
+                    disabled={isSubmitting}
+                    onClick={handleConfirmInactivateRole}
+                  >
+                    {isSubmitting ? 'Inativando...' : 'Confirmar Inativação'}
+                  </button>
+                </div>
+              </>
+            )}
           </div>
         </div>
       )}
