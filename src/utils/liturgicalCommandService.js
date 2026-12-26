@@ -174,11 +174,12 @@ export function isDefinitiveLiturgicalError(error) {
   // P0022 = Membro lidera ministério ativo
   // P0023 = Membro lidera liturgia em evento ativo
   // P0024 = Membro escalado ou nominalmente responsável em evento ativo
+  // 23503 = Violação de chave estrangeira (ex: vínculo externo referenciando escala do conjunto)
   // P0025 = Evento com horário expirado sem encerramento formal ou conflito de agenda
   // P0026 = Função técnica usada em evento concluído/cancelado/em andamento ou com escala futura ativa (exclusão bloqueada; usar inativação)
   // P0027 = Função técnica vinculada a escalas futuras substituídas (exige confirmação explícita)
   if ([
-    '40001', '42501', '22000', '22004', '22023', '23505', '23514',
+    '40001', '42501', '22000', '22004', '22023', '23503', '23505', '23514',
     'P0002', 'P0004', 'P0015', 'P0016', 'P0018',
     'P0019', 'P0020', 'P0021', 'P0022', 'P0023', 'P0024', 'P0025',
     'P0026', 'P0027'
@@ -457,6 +458,10 @@ export function formatTeamRoleActionErrorMessage(error, { action = 'delete' } = 
 
   if (code === 'P0002') {
     return 'Função técnica não encontrada nesta igreja.';
+  }
+
+  if (code === '23503') {
+    return 'Esta função está vinculada a escalas em uso e não pode ser excluída no momento. Tente novamente após revisão das escalas.';
   }
 
   if (code === '23505') {

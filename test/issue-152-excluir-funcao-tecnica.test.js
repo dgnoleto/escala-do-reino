@@ -192,8 +192,8 @@ async function openFirstTeam(renderer) {
 }
 
 describe('Issue #152 — Serviço deleteTeamRole e inactivateTeamRole (migração 033)', () => {
-  it('1.1 isDefinitiveLiturgicalError classifica P0026, P0027, 40001, 42501 e 22023 como definitivos', () => {
-    for (const code of ['P0026', 'P0027', '40001', '42501', '22023']) {
+  it('1.1 isDefinitiveLiturgicalError classifica P0026, P0027, 40001, 42501, 22023 e 23503 como definitivos', () => {
+    for (const code of ['P0026', 'P0027', '40001', '42501', '22023', '23503']) {
       assert.equal(isDefinitiveLiturgicalError({ code, message: `Erro ${code}` }), true, `Código ${code} deve ser definitivo`);
     }
   });
@@ -326,6 +326,28 @@ describe('Issue #152 — Serviço deleteTeamRole e inactivateTeamRole (migraçã
       p_command_id: 'cmd-inact-1',
       p_team_role_id: 'role-1',
     });
+  });
+
+  it('1.5 deleteTeamRole trata 23503 como DEFINITIVE_ERROR com mensagem clara e sem flag de retry/confirmação', async () => {
+    const res23503 = await deleteTeamRole({
+      supabase: {
+        rpc: async () => ({
+          data: null,
+          error: { code: '23503', message: 'update or delete on table "assignments" violates foreign key constraint' },
+        }),
+      },
+      churchId: 'church-1',
+      commandId: 'cmd-23503',
+      teamRoleId: 'role-1',
+      confirmFutureRemoval: true,
+    });
+
+    assert.equal(res23503.status, 'DEFINITIVE_ERROR');
+    assert.equal(res23503.code, '23503');
+    assert.equal(res23503.concurrencyConflict, false);
+    assert.equal(res23503.requiresFutureConfirmation, false);
+    assert.equal(res23503.blockedRequiresInactivation, false);
+    assert.match(res23503.message, /escalas em uso.*não pode ser excluída/i);
   });
 });
 
@@ -806,5 +828,265 @@ describe('Issue #152 — TeamsPage (CA1, CA3 parcial, CA5, P0027, P0026, 40001)'
       /remove as aptidões dos membros para esta função e as escalas futuras canceladas desta função/i,
       'Modal confirm_future_removal deve avisar sobre aptidões dos membros e escalas futuras canceladas'
     );
+  });
+
+  it('2.10 Sucesso da exclusão seguido de falha na recarga mantém mensagem de sucesso, oferece "Atualizar lista" e NÃO oferece retry de escrita', async (t) => {
+    let roles = [{ id: 'role-1', team_role_id: 'role-1', name: 'Bateria', status: 'active' }];
+    let listRolesCallsCount = 0;
+
+    const { rpcCalls } = setupEnvironment({
+      rpcHandler: async (name, args) => {
+        if (name === 'list_church_team_roles') {
+          listRolesCallsCount += 1;
+          if (listRolesCallsCount === 2) {
+            return { data: null, error: { message: 'TypeError: Failed to fetch' } };
+          }
+          return { data: [{ roles }], error: null };
+        }
+        if (name === 'delete_team_role') {
+          roles = [];
+          return {
+            data: {
+              team_role_id: args.p_team_role_id,
+              deleted: true,
+              removed_assignment_ids: [],
+              removed_qualification_ids: [],
+            },
+            error: null,
+          };
+        }
+        return undefined;
+      },
+    });
+
+    const renderer = await mount(React.createElement(AuthProvider, null, React.createElement(TeamsPage)));
+    t.after(() => act(() => renderer.unmount()));
+
+    await openFirstTeam(renderer);
+
+    await act(async () => {
+      findButtonByText(renderer.root, 'Excluir função').props.onClick();
+    });
+    await act(async () => {
+      await findButtonByText(renderer.root, 'Confirmar Exclusão').props.onClick();
+    });
+
+    const screenText = visibleText(renderer.root);
+    assert.match(screenText, /Função técnica "Bateria" excluída!/i, 'Mensagem de sucesso deve permanecer visível');
+    assert.match(screenText, /Função excluída, mas não foi possível atualizar a lista\./i, 'Aviso de falha na recarga deve aparecer');
+    assert.equal(findButtonsByText(renderer.root, 'Tentar novamente').length, 0, 'NÃO deve oferecer Tentar novamente de escrita');
+    assert.doesNotMatch(screenText, /Falha de comunicação/i, 'Modal de escrita não deve ser reaberto');
+
+    const refreshBtn = findButtonByText(renderer.root, 'Atualizar lista');
+    assert.ok(refreshBtn, 'Botão "Atualizar lista" (somente leitura) deve aparecer');
+
+    await act(async () => {
+      await refreshBtn.props.onClick();
+    });
+
+    assert.equal(rpcCalls.filter((c) => c.name === 'delete_team_role').length, 1, 'Atualizar lista NÃO pode repetir delete_team_role');
+    assert.equal(rpcCalls.filter((c) => c.name === 'list_church_team_roles').length, 3, 'Atualizar lista deve refazer apenas a leitura');
+    assert.equal(findButtonsByText(renderer.root, 'Atualizar lista').length, 0, 'Aviso de recarga deve sumir após leitura bem-sucedida');
+  });
+
+  it('2.11 Após exclusão com removed_qualification_ids, a aptidão removida some do cartão do membro', async (t) => {
+    let roles = [
+      { id: 'role-1', team_role_id: 'role-1', name: 'Bateria', status: 'active' },
+      { id: 'role-2', team_role_id: 'role-2', name: 'Teclado', status: 'active' },
+    ];
+
+    setupEnvironment({
+      getRoles: () => roles,
+      rpcHandler: async (name, args) => {
+        if (name === 'list_team_members') {
+          return {
+            data: [{
+              members: [{
+                id: 'tm-1',
+                membership_id: 'tm-1',
+                member_id: 'm-1',
+                display_name: 'João Músico',
+                is_team_leader: false,
+              }],
+            }],
+            error: null,
+          };
+        }
+        if (name === 'list_member_qualifications') {
+          return {
+            data: [{
+              qualifications: [
+                { id: 'qual-1', qualification_id: 'qual-1', team_id: 'team-1', team_role_id: 'role-1', role_name: 'Bateria', status: 'active' },
+                { id: 'qual-2', qualification_id: 'qual-2', team_id: 'team-1', team_role_id: 'role-2', role_name: 'Teclado', status: 'active' },
+              ],
+            }],
+            error: null,
+          };
+        }
+        if (name === 'delete_team_role') {
+          roles = [{ id: 'role-2', team_role_id: 'role-2', name: 'Teclado', status: 'active' }];
+          return {
+            data: {
+              team_role_id: args.p_team_role_id,
+              deleted: true,
+              removed_assignment_ids: [],
+              removed_qualification_ids: ['qual-1'],
+            },
+            error: null,
+          };
+        }
+        return undefined;
+      },
+    });
+
+    const renderer = await mount(React.createElement(AuthProvider, null, React.createElement(TeamsPage)));
+    t.after(() => act(() => renderer.unmount()));
+
+    await openFirstTeam(renderer);
+
+    // Antes da exclusão, o cartão do membro exibe a aptidão Bateria e Teclado
+    const beforeBadges = renderer.root.findAllByType('span').map((s) => visibleText(s).trim());
+    assert.ok(beforeBadges.includes('Bateria'), 'Cartão do membro deve exibir aptidão Bateria antes da exclusão');
+    assert.ok(beforeBadges.includes('Teclado'), 'Cartão do membro deve exibir aptidão Teclado antes da exclusão');
+
+    const deleteBateriaBtn = renderer.root.findAllByType('button').find(
+      (b) => b.props['aria-label'] === 'Excluir função Bateria'
+    );
+    assert.ok(deleteBateriaBtn);
+
+    await act(async () => {
+      deleteBateriaBtn.props.onClick();
+    });
+    await act(async () => {
+      await findButtonByText(renderer.root, 'Confirmar Exclusão').props.onClick();
+    });
+
+    const afterBadges = renderer.root.findAllByType('span').map((s) => visibleText(s).trim());
+    assert.equal(afterBadges.includes('Bateria'), false, 'Aptidão Bateria removida deve sumir do cartão do membro');
+    assert.ok(afterBadges.includes('Teclado'), 'Outra aptidão Teclado do membro deve permanecer intacta');
+  });
+
+  it('2.12 Erro 23503 na exclusão fecha o modal com mensagem definitiva e NÃO oferece retry', async (t) => {
+    const { rpcCalls } = setupEnvironment({
+      rpcHandler: async (name) => {
+        if (name === 'delete_team_role') {
+          return {
+            data: null,
+            error: {
+              code: '23503',
+              message: 'update or delete on table "assignments" violates foreign key constraint',
+            },
+          };
+        }
+        return undefined;
+      },
+    });
+
+    const renderer = await mount(React.createElement(AuthProvider, null, React.createElement(TeamsPage)));
+    t.after(() => act(() => renderer.unmount()));
+
+    await openFirstTeam(renderer);
+
+    await act(async () => {
+      findButtonByText(renderer.root, 'Excluir função').props.onClick();
+    });
+    await act(async () => {
+      await findButtonByText(renderer.root, 'Confirmar Exclusão').props.onClick();
+    });
+
+    const screenText = visibleText(renderer.root);
+    assert.match(screenText, /escalas em uso.*não pode ser excluída/i, 'Mensagem de erro 23503 deve aparecer na tela');
+    assert.equal(
+      renderer.root.findAll((n) => n.props?.className === 'modal-backdrop').length,
+      0,
+      'Modal de exclusão deve ser fechado em 23503 (sem modal de retry)'
+    );
+    assert.doesNotMatch(screenText, /Falha de comunicação|Conflito de atualização/i, '23503 não deve abrir modal de retry');
+    assert.equal(rpcCalls.filter((c) => c.name === 'delete_team_role').length, 1);
+  });
+
+  it('2.13 Resposta tardia de recarga da Equipe 1 não sobrescreve a lista da Equipe 2 após troca de equipe', async (t) => {
+    let resolveDelayedTeam1Reload;
+    let team1RoleCalls = 0;
+
+    setupEnvironment({
+      teams: [
+        { id: 'team-1', team_id: 'team-1', name: 'Louvor', leader_member_id: 'member-leader', leader_name: 'Carlos Líder', version: 1 },
+        { id: 'team-2', team_id: 'team-2', name: 'Mídia', leader_member_id: null, leader_name: null, version: 1 },
+      ],
+      rpcHandler: async (name, args) => {
+        if (name === 'list_church_team_roles') {
+          if (args.p_team_id === 'team-1') {
+            team1RoleCalls += 1;
+            if (team1RoleCalls === 1) {
+              return { data: [{ roles: [{ id: 'role-1', team_role_id: 'role-1', name: 'Bateria', status: 'active' }] }], error: null };
+            }
+            // Segunda leitura da Equipe 1 (recarga pós-exclusão) fica pendente até depois da troca para Equipe 2
+            return new Promise((resolve) => {
+              resolveDelayedTeam1Reload = () => resolve({
+                data: [{ roles: [{ id: 'role-stale', team_role_id: 'role-stale', name: 'Função Atrasada Louvor', status: 'active' }] }],
+                error: null,
+              });
+            });
+          }
+          if (args.p_team_id === 'team-2') {
+            return { data: [{ roles: [{ id: 'role-midia', team_role_id: 'role-midia', name: 'Projeção', status: 'active' }] }], error: null };
+          }
+        }
+        if (name === 'delete_team_role') {
+          return {
+            data: {
+              team_role_id: args.p_team_role_id,
+              deleted: true,
+              removed_assignment_ids: [],
+              removed_qualification_ids: [],
+            },
+            error: null,
+          };
+        }
+        return undefined;
+      },
+    });
+
+    const renderer = await mount(React.createElement(AuthProvider, null, React.createElement(TeamsPage)));
+    t.after(() => act(() => renderer.unmount()));
+
+    // Abre Equipe 1 (Louvor)
+    await openFirstTeam(renderer);
+    assert.match(visibleText(renderer.root), /Bateria/);
+
+    // Dispara exclusão em Louvor (recarga pós-exclusão fica pendente)
+    await act(async () => {
+      findButtonByText(renderer.root, 'Excluir função').props.onClick();
+    });
+
+    let pendingDeletePromise;
+    await act(async () => {
+      pendingDeletePromise = findButtonByText(renderer.root, 'Confirmar Exclusão').props.onClick();
+      await new Promise((resolve) => setTimeout(resolve, 15));
+    });
+    assert.ok(resolveDelayedTeam1Reload, 'Recarga da Equipe 1 deve estar pendente');
+
+    // Troca para Equipe 2 (Mídia) antes de resolver a recarga tardia de Louvor
+    const team2Heading = renderer.root.findAll((node) => {
+      return typeof node.props?.onClick === 'function' && visibleText(node).includes('Mídia');
+    })[0];
+    assert.ok(team2Heading, 'Equipe Mídia deve estar renderizada');
+
+    await act(async () => {
+      await team2Heading.props.onClick();
+      await new Promise((resolve) => setTimeout(resolve, 15));
+    });
+    assert.match(visibleText(renderer.root), /Projeção/, 'Equipe Mídia deve exibir sua função Projeção');
+
+    // Agora resolve a recarga tardia da Equipe 1
+    await act(async () => {
+      resolveDelayedTeam1Reload();
+      await pendingDeletePromise;
+    });
+
+    const finalText = visibleText(renderer.root);
+    assert.match(finalText, /Projeção/, 'Lista da Equipe 2 (Mídia) deve permanecer intacta');
+    assert.doesNotMatch(finalText, /Função Atrasada Louvor/, 'Resposta tardia da Equipe 1 NÃO pode sobrescrever a Equipe 2');
   });
 });

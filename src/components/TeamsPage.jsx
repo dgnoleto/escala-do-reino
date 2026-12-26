@@ -74,6 +74,8 @@ export default function TeamsPage({ onBack }) {
 
   // Modal de Exclusão / Inativação de Função Técnica (Issue #152 — Exclusivo Admin)
   const [roleActionModal, setRoleActionModal] = useState(null);
+  const [rolesRefreshWarning, setRolesRefreshWarning] = useState(null);
+  const [refreshingRolesOnly, setRefreshingRolesOnly] = useState(false);
 
   // Formulário para Adicionar Integrante
   const [availableMembers, setAvailableMembers] = useState([]);
@@ -116,6 +118,7 @@ export default function TeamsPage({ onBack }) {
     setMemberQualsMap({});
     setSelectedMemberForQuals(null);
     setRoleActionModal(null);
+    setRolesRefreshWarning(null);
     setErrorMsg(null);
     setSuccessMsg(null);
     setHasLoadedSuccessfully(false);
@@ -245,6 +248,8 @@ export default function TeamsPage({ onBack }) {
     setSelectedRoleIds([]);
     setMemberQualsMap({});
     setSelectedMemberForQuals(null);
+    setRoleActionModal(null);
+    setRolesRefreshWarning(null);
     if (selectedTeamId) {
       loadTeamDetails(selectedTeamId);
     }
@@ -675,12 +680,48 @@ export default function TeamsPage({ onBack }) {
   };
 
   // 8b. Ações: Excluir / Inativar Função Técnica (Issue #152 — Exclusivo Administrador)
+  const isSameTeamContext = (targetTeamId, targetChurchId, targetUserId) => (
+    isMountedRef.current &&
+    activeLoadingTeamIdRef.current === targetTeamId &&
+    activeChurchIdRef.current === targetChurchId &&
+    activeUserIdRef.current === targetUserId
+  );
+
+  const reloadTeamRolesOnly = async ({
+    targetTeamId,
+    targetChurchId,
+    targetUserId,
+    failureMessage = 'Não foi possível atualizar a lista de funções.',
+  }) => {
+    setRefreshingRolesOnly(true);
+    try {
+      const updatedRoles = await fetchChurchTeamRoles({
+        supabase,
+        churchId: targetChurchId,
+        teamId: targetTeamId,
+      });
+      if (isSameTeamContext(targetTeamId, targetChurchId, targetUserId)) {
+        setTeamRoles(updatedRoles);
+        setRolesRefreshWarning(null);
+      }
+    } catch {
+      if (isSameTeamContext(targetTeamId, targetChurchId, targetUserId)) {
+        setRolesRefreshWarning(failureMessage);
+      }
+    } finally {
+      if (isSameTeamContext(targetTeamId, targetChurchId, targetUserId)) {
+        setRefreshingRolesOnly(false);
+      }
+    }
+  };
+
   const openDeleteRoleModal = (role) => {
     if (!isAdmin || !selectedTeamId || isSubmitting) return;
     const roleId = role.id ?? role.team_role_id ?? role.role_id;
     if (!roleId) return;
     setErrorMsg(null);
     setSuccessMsg(null);
+    setRolesRefreshWarning(null);
     setRoleActionModal({
       mode: 'confirm_delete',
       roleId,
@@ -698,6 +739,7 @@ export default function TeamsPage({ onBack }) {
     if (!roleId) return;
     setErrorMsg(null);
     setSuccessMsg(null);
+    setRolesRefreshWarning(null);
     setRoleActionModal({
       mode: 'confirm_inactivate',
       roleId,
@@ -711,6 +753,10 @@ export default function TeamsPage({ onBack }) {
 
   const handleConfirmDeleteRole = async (overrideConfirmFutureRemoval) => {
     if (!isAdmin || !selectedTeamId || !roleActionModal?.roleId || isSubmitting) return;
+
+    const actionTeamId = selectedTeamId;
+    const actionChurchId = churchId;
+    const actionUserId = currentUserId;
 
     const shouldConfirmFuture =
       typeof overrideConfirmFutureRemoval === 'boolean'
@@ -727,26 +773,49 @@ export default function TeamsPage({ onBack }) {
 
     setIsSubmitting(true);
     setErrorMsg(null);
+    setRolesRefreshWarning(null);
+
+    let mutationSucceeded = false;
 
     try {
       const res = await deleteTeamRole({
         supabase,
-        churchId,
+        churchId: actionChurchId,
         commandId,
         teamRoleId: targetRoleId,
         confirmFutureRemoval: shouldConfirmFuture,
       });
 
-      if (!isMountedRef.current) return;
+      if (!isSameTeamContext(actionTeamId, actionChurchId, actionUserId)) {
+        return;
+      }
 
       if (res.status === 'SUCCESS') {
+        mutationSucceeded = true;
         setRoleActionModal(null);
         setSelectedRoleIds((prev) => prev.filter((id) => id !== targetRoleId));
+
+        // Atualiza imediatamente o mapa de aptidões removendo as aptidões apagadas pela RPC
+        const removedQualIdSet = new Set(
+          (Array.isArray(res.data?.removed_qualification_ids) ? res.data.removed_qualification_ids : []).map(String)
+        );
+        const keepQual = (q) => {
+          const qId = q.id ?? q.qualification_id;
+          const qRoleId = q.team_role_id ?? q.role_id;
+          if (qId && removedQualIdSet.has(String(qId))) return false;
+          if (qRoleId && String(qRoleId) === String(targetRoleId)) return false;
+          return true;
+        };
+        setMemberQualsMap((prev) => {
+          const next = {};
+          for (const [mId, quals] of Object.entries(prev)) {
+            next[mId] = Array.isArray(quals) ? quals.filter(keepQual) : quals;
+          }
+          return next;
+        });
+        setMemberQuals((prev) => (Array.isArray(prev) ? prev.filter(keepQual) : prev));
+
         setSuccessMsg(`Função técnica "${targetRoleName}" excluída!`);
-        const updatedRoles = await fetchChurchTeamRoles({ supabase, churchId, teamId: selectedTeamId });
-        if (isMountedRef.current) {
-          setTeamRoles(updatedRoles);
-        }
       } else if (res.status === 'UNCERTAIN') {
         setRoleActionModal({
           mode: 'uncertain_retry',
@@ -792,7 +861,7 @@ export default function TeamsPage({ onBack }) {
         setErrorMsg(res.message || 'Não foi possível excluir a função técnica.');
       }
     } catch (err) {
-      if (isMountedRef.current) {
+      if (isSameTeamContext(actionTeamId, actionChurchId, actionUserId)) {
         setRoleActionModal({
           mode: 'uncertain_retry',
           roleId: targetRoleId,
@@ -808,10 +877,24 @@ export default function TeamsPage({ onBack }) {
         setIsSubmitting(false);
       }
     }
+
+    // Recarga separada da mutação: falha de leitura nunca reabre o modal de escrita
+    if (mutationSucceeded) {
+      await reloadTeamRolesOnly({
+        targetTeamId: actionTeamId,
+        targetChurchId: actionChurchId,
+        targetUserId: actionUserId,
+        failureMessage: 'Função excluída, mas não foi possível atualizar a lista.',
+      });
+    }
   };
 
   const handleConfirmInactivateRole = async () => {
     if (!isAdmin || !selectedTeamId || !roleActionModal?.roleId || isSubmitting) return;
+
+    const actionTeamId = selectedTeamId;
+    const actionChurchId = churchId;
+    const actionUserId = currentUserId;
 
     const targetRoleId = roleActionModal.roleId;
     const targetRoleName = roleActionModal.roleName;
@@ -823,18 +906,24 @@ export default function TeamsPage({ onBack }) {
 
     setIsSubmitting(true);
     setErrorMsg(null);
+    setRolesRefreshWarning(null);
+
+    let mutationSucceeded = false;
 
     try {
       const res = await inactivateTeamRole({
         supabase,
-        churchId,
+        churchId: actionChurchId,
         commandId,
         teamRoleId: targetRoleId,
       });
 
-      if (!isMountedRef.current) return;
+      if (!isSameTeamContext(actionTeamId, actionChurchId, actionUserId)) {
+        return;
+      }
 
       if (res.status === 'SUCCESS') {
+        mutationSucceeded = true;
         setRoleActionModal(null);
         setSelectedRoleIds((prev) => prev.filter((id) => id !== targetRoleId));
         setSuccessMsg(
@@ -842,10 +931,6 @@ export default function TeamsPage({ onBack }) {
             ? `Função técnica "${targetRoleName}" já estava inativa.`
             : `Função técnica "${targetRoleName}" inativada! Ela não aparecerá em novas escolhas.`
         );
-        const updatedRoles = await fetchChurchTeamRoles({ supabase, churchId, teamId: selectedTeamId });
-        if (isMountedRef.current) {
-          setTeamRoles(updatedRoles);
-        }
       } else if (res.status === 'UNCERTAIN') {
         setRoleActionModal({
           mode: 'uncertain_retry',
@@ -861,7 +946,7 @@ export default function TeamsPage({ onBack }) {
         setErrorMsg(res.message || 'Não foi possível inativar a função técnica.');
       }
     } catch (err) {
-      if (isMountedRef.current) {
+      if (isSameTeamContext(actionTeamId, actionChurchId, actionUserId)) {
         setRoleActionModal({
           mode: 'uncertain_retry',
           roleId: targetRoleId,
@@ -876,6 +961,16 @@ export default function TeamsPage({ onBack }) {
       if (isMountedRef.current) {
         setIsSubmitting(false);
       }
+    }
+
+    // Recarga separada da mutação: falha de leitura nunca reabre o modal de escrita
+    if (mutationSucceeded) {
+      await reloadTeamRolesOnly({
+        targetTeamId: actionTeamId,
+        targetChurchId: actionChurchId,
+        targetUserId: actionUserId,
+        failureMessage: 'Função inativada, mas não foi possível atualizar a lista.',
+      });
     }
   };
 
@@ -1148,6 +1243,41 @@ export default function TeamsPage({ onBack }) {
                         </span>
                       )}
                     </div>
+
+                    {rolesRefreshWarning && (
+                      <div
+                        role="alert"
+                        style={{
+                          display: 'flex',
+                          alignItems: 'center',
+                          justifyContent: 'space-between',
+                          gap: '8px',
+                          padding: '8px 10px',
+                          marginBottom: '10px',
+                          borderRadius: '6px',
+                          border: '1px solid #f59e0b',
+                          background: '#fffbeb',
+                          color: '#92400e',
+                          fontSize: '0.8rem',
+                        }}
+                      >
+                        <span>{rolesRefreshWarning}</span>
+                        <button
+                          type="button"
+                          className="btn btn-secondary"
+                          disabled={refreshingRolesOnly}
+                          onClick={() => reloadTeamRolesOnly({
+                            targetTeamId: selectedTeamId,
+                            targetChurchId: churchId,
+                            targetUserId: currentUserId,
+                            failureMessage: rolesRefreshWarning,
+                          })}
+                          style={{ fontSize: '0.74rem', padding: '3px 8px', whiteSpace: 'nowrap' }}
+                        >
+                          {refreshingRolesOnly ? 'Atualizando...' : 'Atualizar lista'}
+                        </button>
+                      </div>
+                    )}
 
                     {teamRoles.length === 0 ? (
                       <p style={{ fontSize: '0.8rem', color: 'var(--text-muted)' }}>Nenhuma função cadastrada.</p>
