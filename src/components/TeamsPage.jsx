@@ -98,6 +98,7 @@ export default function TeamsPage({ onBack }) {
   const activeChurchIdRef = useRef(churchId);
   const activeUserIdRef = useRef(currentUserId);
   const loadTeamsRequestRef = useRef(0);
+  const rolesLoadSeqRef = useRef(0);
 
   useEffect(() => {
     isMountedRef.current = true;
@@ -108,7 +109,9 @@ export default function TeamsPage({ onBack }) {
   useEffect(() => {
     activeChurchIdRef.current = churchId;
     activeUserIdRef.current = currentUserId;
+    activeLoadingTeamIdRef.current = null;
     loadTeamsRequestRef.current += 1;
+    rolesLoadSeqRef.current += 1;
     setTeams([]);
     setSelectedTeamId(null);
     setTeamRoles([]);
@@ -119,6 +122,7 @@ export default function TeamsPage({ onBack }) {
     setSelectedMemberForQuals(null);
     setRoleActionModal(null);
     setRolesRefreshWarning(null);
+    setRefreshingRolesOnly(false);
     setErrorMsg(null);
     setSuccessMsg(null);
     setHasLoadedSuccessfully(false);
@@ -184,6 +188,7 @@ export default function TeamsPage({ onBack }) {
   const loadTeamDetails = useCallback(async (teamId) => {
     if (!supabase || !churchId || !teamId) return;
     activeLoadingTeamIdRef.current = teamId;
+    const rolesSeq = ++rolesLoadSeqRef.current;
     setLoadingDetails(true);
     try {
       const [roles, members] = await Promise.all([
@@ -196,7 +201,10 @@ export default function TeamsPage({ onBack }) {
         activeChurchIdRef.current === churchId &&
         activeUserIdRef.current === currentUserId
       ) {
-        setTeamRoles(roles);
+        if (rolesLoadSeqRef.current === rolesSeq) {
+          setTeamRoles(roles);
+          setRolesRefreshWarning(null);
+        }
         setTeamMembers(members);
 
         // Carrega qualificações homologadas dos membros da equipe
@@ -250,8 +258,14 @@ export default function TeamsPage({ onBack }) {
     setSelectedMemberForQuals(null);
     setRoleActionModal(null);
     setRolesRefreshWarning(null);
+    setRefreshingRolesOnly(false);
     if (selectedTeamId) {
       loadTeamDetails(selectedTeamId);
+    } else {
+      // Ao desselecionar a equipe, limpa a equipe ativa e invalida leituras em voo
+      // (incremento monotônico evita colisão de número caso o usuário volte à mesma equipe)
+      activeLoadingTeamIdRef.current = null;
+      rolesLoadSeqRef.current += 1;
     }
   }, [selectedTeamId, loadTeamDetails]);
 
@@ -630,51 +644,70 @@ export default function TeamsPage({ onBack }) {
     e.preventDefault();
     if (!newRoleName.trim() || !selectedTeamId || isSubmitting) return;
 
+    const actionTeamId = selectedTeamId;
+    const actionChurchId = churchId;
+    const actionUserId = currentUserId;
     const roleNameTrimmed = newRoleName.trim();
     const commandId = crypto.randomUUID();
     setIsSubmitting(true);
     setErrorMsg(null);
 
+    let createdRes = null;
+
     try {
       const res = await createTeamRole({
         supabase,
-        churchId,
+        churchId: actionChurchId,
         commandId,
-        teamId: selectedTeamId,
+        teamId: actionTeamId,
         name: roleNameTrimmed,
         description: newRoleDesc.trim() || null,
       });
 
+      if (!isSameTeamContext(actionTeamId, actionChurchId, actionUserId)) {
+        return;
+      }
+
       if (res.status === 'SUCCESS') {
+        createdRes = res;
         setSuccessMsg(`Função técnica "${roleNameTrimmed}" cadastrada!`);
         setNewRoleName('');
         setNewRoleDesc('');
-
-        const updatedRoles = await fetchChurchTeamRoles({ supabase, churchId, teamId: selectedTeamId });
-        if (isMountedRef.current) {
-          setTeamRoles(updatedRoles);
-
-          // Localiza o ID da nova função criada
-          const createdRoleId =
-            res.data?.role_id ||
-            res.receipt?.result_entity_id ||
-            updatedRoles.find((r) => r.name.toLowerCase() === roleNameTrimmed.toLowerCase())?.id ||
-            updatedRoles.find((r) => r.name.toLowerCase() === roleNameTrimmed.toLowerCase())?.team_role_id ||
-            updatedRoles.find((r) => r.name.toLowerCase() === roleNameTrimmed.toLowerCase())?.role_id;
-
-          // Regra de ordem: nova função vem selecionada e qualquer anterior é desmarcada
-          if (createdRoleId) {
-            setSelectedRoleIds([createdRoleId]);
-          }
-        }
       } else {
         setErrorMsg(res.message);
       }
     } catch (err) {
-      setErrorMsg(err.message || 'Falha ao cadastrar função técnica.');
+      if (isSameTeamContext(actionTeamId, actionChurchId, actionUserId)) {
+        setErrorMsg(err.message || 'Falha ao cadastrar função técnica.');
+      }
     } finally {
       if (isMountedRef.current) {
         setIsSubmitting(false);
+      }
+    }
+
+    if (createdRes) {
+      const reloadResult = await reloadTeamRolesOnly({
+        targetTeamId: actionTeamId,
+        targetChurchId: actionChurchId,
+        targetUserId: actionUserId,
+        failureMessage: 'Função cadastrada, mas não foi possível atualizar a lista.',
+      });
+
+      if (reloadResult.applied && isSameTeamContext(actionTeamId, actionChurchId, actionUserId)) {
+        const updatedRoles = reloadResult.roles;
+        // Localiza o ID da nova função criada
+        const createdRoleId =
+          createdRes.data?.role_id ||
+          createdRes.receipt?.result_entity_id ||
+          updatedRoles.find((r) => r.name.toLowerCase() === roleNameTrimmed.toLowerCase())?.id ||
+          updatedRoles.find((r) => r.name.toLowerCase() === roleNameTrimmed.toLowerCase())?.team_role_id ||
+          updatedRoles.find((r) => r.name.toLowerCase() === roleNameTrimmed.toLowerCase())?.role_id;
+
+        // Regra de ordem: nova função vem selecionada e qualquer anterior é desmarcada
+        if (createdRoleId) {
+          setSelectedRoleIds([createdRoleId]);
+        }
       }
     }
   };
@@ -693,6 +726,7 @@ export default function TeamsPage({ onBack }) {
     targetUserId,
     failureMessage = 'Não foi possível atualizar a lista de funções.',
   }) => {
+    const rolesSeq = ++rolesLoadSeqRef.current;
     setRefreshingRolesOnly(true);
     try {
       const updatedRoles = await fetchChurchTeamRoles({
@@ -700,16 +734,25 @@ export default function TeamsPage({ onBack }) {
         churchId: targetChurchId,
         teamId: targetTeamId,
       });
-      if (isSameTeamContext(targetTeamId, targetChurchId, targetUserId)) {
+      if (
+        rolesLoadSeqRef.current === rolesSeq &&
+        isSameTeamContext(targetTeamId, targetChurchId, targetUserId)
+      ) {
         setTeamRoles(updatedRoles);
         setRolesRefreshWarning(null);
+        return { applied: true, roles: updatedRoles };
       }
+      return { applied: false, roles: null };
     } catch {
-      if (isSameTeamContext(targetTeamId, targetChurchId, targetUserId)) {
+      if (
+        rolesLoadSeqRef.current === rolesSeq &&
+        isSameTeamContext(targetTeamId, targetChurchId, targetUserId)
+      ) {
         setRolesRefreshWarning(failureMessage);
       }
+      return { applied: false, roles: null };
     } finally {
-      if (isSameTeamContext(targetTeamId, targetChurchId, targetUserId)) {
+      if (isMountedRef.current && rolesLoadSeqRef.current === rolesSeq) {
         setRefreshingRolesOnly(false);
       }
     }
@@ -1344,7 +1387,7 @@ export default function TeamsPage({ onBack }) {
                                     type="button"
                                     className="btn btn-secondary"
                                     onClick={() => openInactivateRoleModal(r)}
-                                    disabled={isSubmitting}
+                                    disabled={isSubmitting || refreshingRolesOnly}
                                     aria-label={`Inativar função ${r.name}`}
                                     title={`Inativar função ${r.name}`}
                                     style={{ fontSize: '0.7rem', padding: '2px 7px' }}
@@ -1355,7 +1398,7 @@ export default function TeamsPage({ onBack }) {
                                     type="button"
                                     className="btn btn-secondary"
                                     onClick={() => openDeleteRoleModal(r)}
-                                    disabled={isSubmitting}
+                                    disabled={isSubmitting || refreshingRolesOnly}
                                     aria-label={`Excluir função ${r.name}`}
                                     title={`Excluir função ${r.name}`}
                                     style={{ fontSize: '0.7rem', padding: '2px 7px', color: '#ef4444' }}
