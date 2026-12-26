@@ -157,11 +157,13 @@ function setupEnvironment(options = {}) {
     return { data: null, error: null };
   };
 
+  let authStateCallback = null;
   globalThis.__issue152Transport = {
     rpc: executeRpc,
     schema: () => ({ rpc: executeRpc }),
     auth: {
       onAuthStateChange: (cb) => {
+        authStateCallback = cb;
         cb('SIGNED_IN', { user });
         return { data: { subscription: { unsubscribe: () => {} } } };
       },
@@ -170,7 +172,12 @@ function setupEnvironment(options = {}) {
     },
   };
 
-  return { rpcCalls };
+  return {
+    rpcCalls,
+    triggerAuthChange: (event, session) => {
+      if (authStateCallback) authStateCallback(event, session);
+    },
+  };
 }
 
 function findButtonByText(root, text) {
@@ -1005,96 +1012,11 @@ describe('Issue #152 — TeamsPage (CA1, CA3 parcial, CA5, P0027, P0026, 40001)'
     assert.equal(rpcCalls.filter((c) => c.name === 'delete_team_role').length, 1);
   });
 
-  it('2.13 Resposta tardia de recarga da Equipe 1 não sobrescreve a lista da Equipe 2 após troca de equipe', async (t) => {
-    let resolveDelayedTeam1Reload;
-    let team1RoleCalls = 0;
-
-    setupEnvironment({
-      teams: [
-        { id: 'team-1', team_id: 'team-1', name: 'Louvor', leader_member_id: 'member-leader', leader_name: 'Carlos Líder', version: 1 },
-        { id: 'team-2', team_id: 'team-2', name: 'Mídia', leader_member_id: null, leader_name: null, version: 1 },
-      ],
-      rpcHandler: async (name, args) => {
-        if (name === 'list_church_team_roles') {
-          if (args.p_team_id === 'team-1') {
-            team1RoleCalls += 1;
-            if (team1RoleCalls === 1) {
-              return { data: [{ roles: [{ id: 'role-1', team_role_id: 'role-1', name: 'Bateria', status: 'active' }] }], error: null };
-            }
-            // Segunda leitura da Equipe 1 (recarga pós-exclusão) fica pendente até depois da troca para Equipe 2
-            return new Promise((resolve) => {
-              resolveDelayedTeam1Reload = () => resolve({
-                data: [{ roles: [{ id: 'role-stale', team_role_id: 'role-stale', name: 'Função Atrasada Louvor', status: 'active' }] }],
-                error: null,
-              });
-            });
-          }
-          if (args.p_team_id === 'team-2') {
-            return { data: [{ roles: [{ id: 'role-midia', team_role_id: 'role-midia', name: 'Projeção', status: 'active' }] }], error: null };
-          }
-        }
-        if (name === 'delete_team_role') {
-          return {
-            data: {
-              team_role_id: args.p_team_role_id,
-              deleted: true,
-              removed_assignment_ids: [],
-              removed_qualification_ids: [],
-            },
-            error: null,
-          };
-        }
-        return undefined;
-      },
-    });
-
-    const renderer = await mount(React.createElement(AuthProvider, null, React.createElement(TeamsPage)));
-    t.after(() => act(() => renderer.unmount()));
-
-    // Abre Equipe 1 (Louvor)
-    await openFirstTeam(renderer);
-    assert.match(visibleText(renderer.root), /Bateria/);
-
-    // Dispara exclusão em Louvor (recarga pós-exclusão fica pendente)
-    await act(async () => {
-      findButtonByText(renderer.root, 'Excluir função').props.onClick();
-    });
-
-    let pendingDeletePromise;
-    await act(async () => {
-      pendingDeletePromise = findButtonByText(renderer.root, 'Confirmar Exclusão').props.onClick();
-      await new Promise((resolve) => setTimeout(resolve, 15));
-    });
-    assert.ok(resolveDelayedTeam1Reload, 'Recarga da Equipe 1 deve estar pendente');
-
-    // Troca para Equipe 2 (Mídia) antes de resolver a recarga tardia de Louvor
-    const team2Heading = renderer.root.findAll((node) => {
-      return typeof node.props?.onClick === 'function' && visibleText(node).includes('Mídia');
-    })[0];
-    assert.ok(team2Heading, 'Equipe Mídia deve estar renderizada');
-
-    await act(async () => {
-      await team2Heading.props.onClick();
-      await new Promise((resolve) => setTimeout(resolve, 15));
-    });
-    assert.match(visibleText(renderer.root), /Projeção/, 'Equipe Mídia deve exibir sua função Projeção');
-
-    // Agora resolve a recarga tardia da Equipe 1
-    await act(async () => {
-      resolveDelayedTeam1Reload();
-      await pendingDeletePromise;
-    });
-
-    const finalText = visibleText(renderer.root);
-    assert.match(finalText, /Projeção/, 'Lista da Equipe 2 (Mídia) deve permanecer intacta');
-    assert.doesNotMatch(finalText, /Função Atrasada Louvor/, 'Resposta tardia da Equipe 1 NÃO pode sobrescrever a Equipe 2');
-  });
-
-  it('2.14 Ordem das recargas: Alpha e Beta; leitura A (com Beta) pendente; exclui Beta -> leitura B (vazia) responde antes de A; Beta não reaparece', async (t) => {
+  it('2.14 Serialização de recargas: com recarga da exclusão de Alpha pendente, segunda exclusão (Beta) é bloqueada pela trava teamOpPending até Alpha terminar', async (t) => {
     let resolveReadA;
     let listCalls = 0;
 
-    setupEnvironment({
+    const { rpcCalls } = setupEnvironment({
       rpcHandler: async (name, args) => {
         if (name === 'list_church_team_roles') {
           listCalls += 1;
@@ -1110,7 +1032,6 @@ describe('Issue #152 — TeamsPage (CA1, CA3 parcial, CA5, P0027, P0026, 40001)'
             };
           }
           if (listCalls === 2) {
-            // Leitura A (após excluir Alpha): fica pendente e depois devolve Beta
             return new Promise((resolve) => {
               resolveReadA = () => resolve({
                 data: [{
@@ -1120,7 +1041,6 @@ describe('Issue #152 — TeamsPage (CA1, CA3 parcial, CA5, P0027, P0026, 40001)'
               });
             });
           }
-          // Leitura B (após excluir Beta): responde imediatamente com lista vazia
           return { data: [{ roles: [] }], error: null };
         }
         if (name === 'delete_team_role') {
@@ -1143,7 +1063,7 @@ describe('Issue #152 — TeamsPage (CA1, CA3 parcial, CA5, P0027, P0026, 40001)'
 
     await openFirstTeam(renderer);
 
-    // 1) Exclui Alpha -> leitura A fica pendente
+    // 1) Exclui Alpha -> leitura A fica pendente (teamOpPending = true)
     const deleteAlphaBtn = renderer.root.findAllByType('button').find((b) => b.props['aria-label'] === 'Excluir função Alpha');
     await act(async () => {
       deleteAlphaBtn.props.onClick();
@@ -1156,57 +1076,120 @@ describe('Issue #152 — TeamsPage (CA1, CA3 parcial, CA5, P0027, P0026, 40001)'
     });
     assert.ok(resolveReadA, 'Leitura A deve estar pendente');
 
-    // Enquanto leitura A está pendente (refreshingRolesOnly = true), botões de ação ficam desabilitados na UI
+    // Tentativa de excluir Beta enquanto leitura A está pendente é bloqueada pela trava teamOpPending
     const deleteBetaBtn = renderer.root.findAllByType('button').find((b) => b.props['aria-label'] === 'Excluir função Beta');
-    assert.equal(deleteBetaBtn.props.disabled, true, 'Botão Excluir função Beta deve estar desabilitado durante refreshingRolesOnly');
-
-    // 2) Exclui Beta (defesa em profundidade do contador de sequência) -> leitura B (vazia) responde primeiro
+    assert.equal(deleteBetaBtn.props.disabled, true, 'Botão Excluir função Beta deve estar desabilitado durante a recarga');
     await act(async () => {
       deleteBetaBtn.props.onClick();
     });
-    await act(async () => {
-      await findButtonByText(renderer.root, 'Confirmar Exclusão').props.onClick();
-    });
+    assert.equal(renderer.root.findAll((n) => n.props?.className === 'modal-backdrop').length, 0, 'Modal de Beta não deve abrir enquanto Alpha ainda recarrega');
+    assert.equal(rpcCalls.filter((c) => c.name === 'delete_team_role').length, 1);
 
-    assert.match(visibleText(renderer.root), /Nenhuma função cadastrada\./i, 'Leitura B (vazia) deve ter sido aplicada');
-
-    // 3) Agora resolve a leitura A atrasada (contendo Beta) -> deve ser descartada por rolesLoadSeqRef
+    // 2) Resolve leitura A -> trava libera e lista fica só com Beta
     await act(async () => {
       resolveReadA();
       await deleteAlphaPromise;
     });
 
-    const finalText = visibleText(renderer.root);
-    assert.match(finalText, /Nenhuma função cadastrada\./i, 'Lista final deve permanecer vazia');
-    assert.equal(
-      renderer.root.findAllByType('button').filter((b) => visibleText(b).trim() === 'Beta').length,
-      0,
-      'Beta não pode reaparecer após resposta atrasada da leitura A'
-    );
+    const deleteBetaBtnAfter = renderer.root.findAllByType('button').find((b) => b.props['aria-label'] === 'Excluir função Beta');
+    assert.equal(deleteBetaBtnAfter.props.disabled, false, 'Após término da recarga, botão Excluir função Beta volta a ficar habilitado');
+
+    // 3) Agora exclui Beta normalmente -> lista final vazia
+    await act(async () => {
+      deleteBetaBtnAfter.props.onClick();
+    });
+    await act(async () => {
+      await findButtonByText(renderer.root, 'Confirmar Exclusão').props.onClick();
+    });
+    assert.match(visibleText(renderer.root), /Nenhuma função cadastrada\./i);
   });
 
-  it('2.15 Leitura antiga da Equipe 1 resolvida após desselecionar e voltar à Equipe 1 com leitura nova é ignorada', async (t) => {
-    let resolveOldRead;
-    let team1Calls = 0;
+  it('2.27 Com exclusão pendente, a troca de equipe não ocorre e a UI mostra "Aguarde a operação terminar."', async (t) => {
+    let resolveDeleteA;
+
+    setupEnvironment({
+      teams: [
+        { id: 'team-1', team_id: 'team-1', name: 'Louvor', leader_member_id: 'member-leader', leader_name: 'Carlos Líder', version: 1 },
+        { id: 'team-2', team_id: 'team-2', name: 'Mídia', leader_member_id: null, leader_name: null, version: 1 },
+      ],
+      rpcHandler: async (name, args) => {
+        if (name === 'list_church_team_roles') {
+          if (args.p_team_id === 'team-1') {
+            return { data: [{ roles: [{ id: 'role-a', team_role_id: 'role-a', name: 'Bateria', status: 'active' }] }], error: null };
+          }
+          if (args.p_team_id === 'team-2') {
+            return { data: [{ roles: [{ id: 'role-b', team_role_id: 'role-b', name: 'Projeção', status: 'active' }] }], error: null };
+          }
+        }
+        if (name === 'delete_team_role') {
+          return new Promise((resolve) => {
+            resolveDeleteA = () => resolve({
+              data: {
+                team_role_id: args.p_team_role_id,
+                deleted: true,
+                removed_assignment_ids: [],
+                removed_qualification_ids: [],
+              },
+              error: null,
+            });
+          });
+        }
+        return undefined;
+      },
+    });
+
+    const renderer = await mount(React.createElement(AuthProvider, null, React.createElement(TeamsPage)));
+    t.after(() => act(() => renderer.unmount()));
+
+    await openFirstTeam(renderer);
+
+    await act(async () => {
+      findButtonByText(renderer.root, 'Excluir função').props.onClick();
+    });
+    let deletePromise;
+    await act(async () => {
+      deletePromise = findButtonByText(renderer.root, 'Confirmar Exclusão').props.onClick();
+      await new Promise((resolve) => setTimeout(resolve, 15));
+    });
+    assert.ok(resolveDeleteA, 'Exclusão deve estar pendente');
+
+    // UI exibe aviso de operação pendente e bloqueia troca para Mídia
+    assert.match(visibleText(renderer.root), /Aguarde a operação terminar\./i);
+
+    const team2Heading = renderer.root.findAll((node) => {
+      return typeof node.props?.onClick === 'function' && visibleText(node).includes('Mídia');
+    })[0];
+    await act(async () => {
+      await team2Heading.props.onClick();
+      await new Promise((resolve) => setTimeout(resolve, 15));
+    });
+
+    // Continua na equipe Louvor (Bateria), não abriu Mídia (Projeção)
+    const duringText = visibleText(renderer.root);
+    assert.match(duringText, /Bateria/, 'Equipe atual (Louvor) não deve ser trocada enquanto operação está pendente');
+    assert.doesNotMatch(duringText, /Projeção/, 'Equipe Mídia não deve abrir enquanto operação está pendente');
+
+    // Limpa promise pendente
+    await act(async () => {
+      resolveDeleteA();
+      await deletePromise;
+    });
+  });
+
+  it('2.28 Com exclusão pendente, os botões Excluir função e Inativar função ficam desabilitados', async (t) => {
+    let resolveReload;
+    let listCalls = 0;
 
     setupEnvironment({
       rpcHandler: async (name, args) => {
-        if (name === 'list_church_team_roles' && args.p_team_id === 'team-1') {
-          team1Calls += 1;
-          if (team1Calls === 1) {
+        if (name === 'list_church_team_roles') {
+          listCalls += 1;
+          if (listCalls === 1) {
             return { data: [{ roles: [{ id: 'role-1', team_role_id: 'role-1', name: 'Bateria', status: 'active' }] }], error: null };
           }
-          if (team1Calls === 2) {
-            // Leitura antiga pós-exclusão fica pendente
-            return new Promise((resolve) => {
-              resolveOldRead = () => resolve({
-                data: [{ roles: [{ id: 'role-old', team_role_id: 'role-old', name: 'Função Antiga Equipe 1', status: 'active' }] }],
-                error: null,
-              });
-            });
-          }
-          // Leitura nova ao voltar para a Equipe 1
-          return { data: [{ roles: [{ id: 'role-new', team_role_id: 'role-new', name: 'Função Nova Equipe 1', status: 'active' }] }], error: null };
+          return new Promise((resolve) => {
+            resolveReload = () => resolve({ data: [{ roles: [] }], error: null });
+          });
         }
         if (name === 'delete_team_role') {
           return {
@@ -1228,7 +1211,6 @@ describe('Issue #152 — TeamsPage (CA1, CA3 parcial, CA5, P0027, P0026, 40001)'
 
     await openFirstTeam(renderer);
 
-    // Dispara exclusão para deixar leitura antiga (chamada 2) pendente
     await act(async () => {
       findButtonByText(renderer.root, 'Excluir função').props.onClick();
     });
@@ -1237,105 +1219,19 @@ describe('Issue #152 — TeamsPage (CA1, CA3 parcial, CA5, P0027, P0026, 40001)'
       deletePromise = findButtonByText(renderer.root, 'Confirmar Exclusão').props.onClick();
       await new Promise((resolve) => setTimeout(resolve, 15));
     });
-    assert.ok(resolveOldRead, 'Leitura antiga da Equipe 1 deve estar pendente');
+    assert.ok(resolveReload, 'Recarga pós-exclusão deve estar pendente');
 
-    // Desseleciona Equipe 1 (toggle) e volta para a Equipe 1
-    await openFirstTeam(renderer); // fecha
-    await openFirstTeam(renderer); // reabre (chamada 3 -> Função Nova Equipe 1)
+    assert.equal(findButtonByText(renderer.root, 'Excluir função').props.disabled, true, 'Botão Excluir função deve estar desabilitado');
+    assert.equal(findButtonByText(renderer.root, 'Inativar função').props.disabled, true, 'Botão Inativar função deve estar desabilitado');
 
-    assert.match(visibleText(renderer.root), /Função Nova Equipe 1/);
-
-    // Agora resolve a leitura antiga (chamada 2) -> deve ser descartada pelo contador de sequência
     await act(async () => {
-      resolveOldRead();
+      resolveReload();
       await deletePromise;
     });
-
-    const finalText = visibleText(renderer.root);
-    assert.match(finalText, /Função Nova Equipe 1/, 'Lista nova da Equipe 1 deve permanecer');
-    assert.doesNotMatch(finalText, /Função Antiga Equipe 1/, 'Leitura antiga da mesma equipe deve ser ignorada');
   });
 
-  it('2.16 Recarga após criar função com resposta antiga pendente não sobrescreve a lista mais recente', async (t) => {
-    let resolveCreateReload;
-    let listCalls = 0;
-
-    setupEnvironment({
-      rpcHandler: async (name, args) => {
-        if (name === 'list_church_team_roles') {
-          listCalls += 1;
-          if (listCalls === 1) {
-            return { data: [{ roles: [{ id: 'role-1', team_role_id: 'role-1', name: 'Bateria', status: 'active' }] }], error: null };
-          }
-          if (listCalls === 2) {
-            // Recarga pós-criação fica pendente e devolveria uma lista desatualizada
-            return new Promise((resolve) => {
-              resolveCreateReload = () => resolve({
-                data: [{ roles: [{ id: 'role-stale-create', team_role_id: 'role-stale-create', name: 'Lista Antiga Criação', status: 'active' }] }],
-                error: null,
-              });
-            });
-          }
-          // Leitura mais recente (ao reabrir a equipe)
-          return { data: [{ roles: [{ id: 'role-fresh', team_role_id: 'role-fresh', name: 'Lista Mais Recente', status: 'active' }] }], error: null };
-        }
-        if (name === 'create_team_role') {
-          return {
-            data: [{
-              command_id: args.p_command_id,
-              church_id: args.p_church_id,
-              action: 'create_team_role',
-              created_at: '2026-12-26T16:00:00.000Z',
-              result_entity_id: 'role-created',
-              result_payload: { role_id: 'role-created', team_id: args.p_team_id, name: args.p_name },
-            }],
-            error: null,
-          };
-        }
-        return undefined;
-      },
-    });
-
-    const renderer = await mount(React.createElement(AuthProvider, null, React.createElement(TeamsPage)));
-    t.after(() => act(() => renderer.unmount()));
-
-    await openFirstTeam(renderer);
-
-    // Preenche e submete criação de função técnica -> recarga pós-criação (chamada 2) fica pendente
-    const roleInput = renderer.root.findAllByType('input').find(
-      (i) => String(i.props.placeholder || '').includes('Nome da função')
-    );
-    assert.ok(roleInput, 'Input de nova função deve existir');
-    await act(async () => {
-      roleInput.props.onChange({ target: { value: 'Violão' } });
-    });
-
-    const roleForm = renderer.root.findAllByType('form')[0];
-    let createPromise;
-    await act(async () => {
-      createPromise = roleForm.props.onSubmit({ preventDefault() {} });
-      await new Promise((resolve) => setTimeout(resolve, 15));
-    });
-    assert.ok(resolveCreateReload, 'Recarga pós-criação deve estar pendente');
-
-    // Fecha e reabre a equipe -> dispara chamada 3 (mais recente)
-    await openFirstTeam(renderer);
-    await openFirstTeam(renderer);
-    assert.match(visibleText(renderer.root), /Lista Mais Recente/);
-
-    // Agora resolve a recarga antiga pós-criação (chamada 2) -> não pode sobrescrever
-    await act(async () => {
-      resolveCreateReload();
-      await createPromise;
-    });
-
-    const finalText = visibleText(renderer.root);
-    assert.match(finalText, /Lista Mais Recente/, 'Lista mais recente deve permanecer intacta');
-    assert.doesNotMatch(finalText, /Lista Antiga Criação/, 'Resposta antiga pós-criação deve ser descartada');
-  });
-
-  it('2.17 Troca de equipe com refreshingRolesOnly=true reseta refreshingRolesOnly para false e não trava botões', async (t) => {
-    let resolveTeam1Reload;
+  it('2.29 Depois que a operação e a recarga terminam, a troca de equipe volta a funcionar', async (t) => {
+    let resolveReload;
     let team1Calls = 0;
 
     setupEnvironment({
@@ -1348,15 +1244,14 @@ describe('Issue #152 — TeamsPage (CA1, CA3 parcial, CA5, P0027, P0026, 40001)'
           if (args.p_team_id === 'team-1') {
             team1Calls += 1;
             if (team1Calls === 1) {
-              return { data: [{ roles: [{ id: 'role-1', team_role_id: 'role-1', name: 'Bateria', status: 'active' }] }], error: null };
+              return { data: [{ roles: [{ id: 'role-a', team_role_id: 'role-a', name: 'Bateria', status: 'active' }] }], error: null };
             }
-            // Recarga pós-exclusão da Equipe 1 fica pendente (mantendo refreshingRolesOnly = true)
             return new Promise((resolve) => {
-              resolveTeam1Reload = () => resolve({ data: [{ roles: [] }], error: null });
+              resolveReload = () => resolve({ data: [{ roles: [] }], error: null });
             });
           }
           if (args.p_team_id === 'team-2') {
-            return { data: [{ roles: [{ id: 'role-midia', team_role_id: 'role-midia', name: 'Projeção', status: 'active' }] }], error: null };
+            return { data: [{ roles: [{ id: 'role-b', team_role_id: 'role-b', name: 'Projeção', status: 'active' }] }], error: null };
           }
         }
         if (name === 'delete_team_role') {
@@ -1379,7 +1274,6 @@ describe('Issue #152 — TeamsPage (CA1, CA3 parcial, CA5, P0027, P0026, 40001)'
 
     await openFirstTeam(renderer);
 
-    // Exclui função na Equipe 1 -> refreshingRolesOnly fica true
     await act(async () => {
       findButtonByText(renderer.root, 'Excluir função').props.onClick();
     });
@@ -1388,14 +1282,17 @@ describe('Issue #152 — TeamsPage (CA1, CA3 parcial, CA5, P0027, P0026, 40001)'
       deletePromise = findButtonByText(renderer.root, 'Confirmar Exclusão').props.onClick();
       await new Promise((resolve) => setTimeout(resolve, 15));
     });
-    assert.ok(resolveTeam1Reload, 'Recarga da Equipe 1 deve estar pendente');
-    assert.equal(
-      findButtonByText(renderer.root, 'Excluir função').props.disabled,
-      true,
-      'Na Equipe 1, botão Excluir função deve estar desabilitado enquanto refreshingRolesOnly=true'
-    );
+    assert.ok(resolveReload);
 
-    // Troca para Equipe 2 enquanto a leitura da Equipe 1 ainda está pendente
+    // Finaliza a recarga -> trava teamOpPending volta a false
+    await act(async () => {
+      resolveReload();
+      await deletePromise;
+    });
+
+    assert.doesNotMatch(visibleText(renderer.root), /Aguarde a operação terminar\./i);
+
+    // Troca para Mídia agora deve funcionar normalmente
     const team2Heading = renderer.root.findAll((node) => {
       return typeof node.props?.onClick === 'function' && visibleText(node).includes('Mídia');
     })[0];
@@ -1404,20 +1301,131 @@ describe('Issue #152 — TeamsPage (CA1, CA3 parcial, CA5, P0027, P0026, 40001)'
       await new Promise((resolve) => setTimeout(resolve, 15));
     });
 
-    const deleteMidiaBtn = renderer.root.findAllByType('button').find(
-      (b) => b.props['aria-label'] === 'Excluir função Projeção'
-    );
-    assert.ok(deleteMidiaBtn, 'Botão Excluir função Projeção deve aparecer na Equipe 2');
-    assert.equal(
-      deleteMidiaBtn.props.disabled,
-      false,
-      'Ao trocar de equipe, refreshingRolesOnly deve voltar a false e não travar botões'
-    );
+    assert.match(visibleText(renderer.root), /Projeção/, 'Após fim da operação e recarga, troca de equipe deve funcionar');
+  });
 
-    // Limpa promise pendente da Equipe 1
+  it('2.30 Resposta tardia de detalhes da equipe anterior não altera a equipe atual (guarda mínima em loadTeamDetails)', async (t) => {
+    let resolveTeam1Details;
+
+    setupEnvironment({
+      teams: [
+        { id: 'team-1', team_id: 'team-1', name: 'Louvor', leader_member_id: 'member-leader', leader_name: 'Carlos Líder', version: 1 },
+        { id: 'team-2', team_id: 'team-2', name: 'Mídia', leader_member_id: null, leader_name: null, version: 1 },
+      ],
+      rpcHandler: async (name, args) => {
+        if (name === 'list_church_team_roles') {
+          if (args.p_team_id === 'team-1') {
+            return new Promise((resolve) => {
+              resolveTeam1Details = () => resolve({
+                data: [{ roles: [{ id: 'role-a', team_role_id: 'role-a', name: 'Função Atrasada A', status: 'active' }] }],
+                error: null,
+              });
+            });
+          }
+          if (args.p_team_id === 'team-2') {
+            return { data: [{ roles: [{ id: 'role-b', team_role_id: 'role-b', name: 'Projeção', status: 'active' }] }], error: null };
+          }
+        }
+        return undefined;
+      },
+    });
+
+    const renderer = await mount(React.createElement(AuthProvider, null, React.createElement(TeamsPage)));
+    t.after(() => act(() => renderer.unmount()));
+
+    // Seleciona Equipe 1 (detalhes ficam pendentes)
+    await openFirstTeam(renderer);
+    assert.ok(resolveTeam1Details, 'Detalhes da Equipe 1 devem estar pendentes');
+
+    // Troca rapidamente para Equipe 2 (sem operação pendente)
+    const team2Heading = renderer.root.findAll((node) => {
+      return typeof node.props?.onClick === 'function' && visibleText(node).includes('Mídia');
+    })[0];
     await act(async () => {
-      resolveTeam1Reload();
+      await team2Heading.props.onClick();
+      await new Promise((resolve) => setTimeout(resolve, 15));
+    });
+    assert.match(visibleText(renderer.root), /Projeção/);
+
+    // Agora resolve a resposta tardia de loadTeamDetails da Equipe 1 -> deve ser descartada
+    await act(async () => {
+      resolveTeam1Details();
+      await new Promise((resolve) => setTimeout(resolve, 15));
+    });
+
+    const finalText = visibleText(renderer.root);
+    assert.match(finalText, /Projeção/, 'Equipe atual (Mídia) deve permanecer intacta');
+    assert.doesNotMatch(finalText, /Função Atrasada A/, 'Resposta tardia de detalhes da equipe anterior não pode sobrescrever a equipe atual');
+  });
+
+  it('2.31 Com teamOpPending=true, trava de saída/seletor de igreja é acionada (onTeamOpPendingChange=true e botão Voltar ao Início desabilitado) e liberada ao terminar', async (t) => {
+    let resolveDelete;
+    let backCalled = 0;
+    const pendingStates = [];
+
+    setupEnvironment({
+      rpcHandler: async (name, args) => {
+        if (name === 'delete_team_role') {
+          return new Promise((resolve) => {
+            resolveDelete = () => resolve({
+              data: {
+                team_role_id: args.p_team_role_id,
+                deleted: true,
+                removed_assignment_ids: [],
+                removed_qualification_ids: [],
+              },
+              error: null,
+            });
+          });
+        }
+        return undefined;
+      },
+    });
+
+    const renderer = await mount(
+      React.createElement(
+        AuthProvider,
+        null,
+        React.createElement(TeamsPage, {
+          onBack: () => { backCalled += 1; },
+          onTeamOpPendingChange: (pending) => { pendingStates.push(pending); },
+        })
+      )
+    );
+    t.after(() => act(() => renderer.unmount()));
+
+    await openFirstTeam(renderer);
+
+    await act(async () => {
+      findButtonByText(renderer.root, 'Excluir função').props.onClick();
+    });
+    let deletePromise;
+    await act(async () => {
+      deletePromise = findButtonByText(renderer.root, 'Confirmar Exclusão').props.onClick();
+      await new Promise((resolve) => setTimeout(resolve, 15));
+    });
+    assert.ok(resolveDelete, 'Exclusão deve estar pendente');
+
+    // Callback para o pai (seletor de igreja em ChurchHomePage) recebeu true
+    assert.equal(pendingStates[pendingStates.length - 1], true, 'onTeamOpPendingChange deve sinalizar true ao pai (trava do seletor de igreja)');
+
+    // Botão Voltar ao Início fica desabilitado e não navega enquanto pendente
+    const backBtn = findButtonByText(renderer.root, 'Voltar ao Início');
+    assert.equal(backBtn.props.disabled, true, 'Botão Voltar ao Início deve ficar desabilitado durante teamOpPending');
+    assert.equal(backBtn.props.title, 'Aguarde a operação terminar.');
+    await act(async () => {
+      backBtn.props.onClick();
+    });
+    assert.equal(backCalled, 0, 'onBack não deve ser chamado enquanto teamOpPending é true');
+
+    // Finaliza operação e recarga -> trava é liberada
+    await act(async () => {
+      resolveDelete();
       await deletePromise;
     });
+
+    assert.equal(pendingStates[pendingStates.length - 1], false, 'onTeamOpPendingChange deve voltar a false após término da operação e recarga');
+    const backBtnAfter = findButtonByText(renderer.root, 'Voltar ao Início');
+    assert.equal(backBtnAfter.props.disabled, false, 'Botão Voltar ao Início volta a ficar habilitado após término');
   });
 });
