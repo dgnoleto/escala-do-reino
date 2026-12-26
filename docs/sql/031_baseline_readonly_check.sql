@@ -3,14 +3,35 @@
 -- Conferência de baseline estritamente somente leitura — ANTES do run_031.sql
 -- Migration 031 (Issue #147 / #164 — edição exclusiva de nome de membro)
 -- ============================================================================
--- 1. ESTRITAMENTE SOMENTE LEITURA: apenas SELECT em pg_catalog e blocos de
---    verificação sem DDL, sem DML, sem SET ROLE e sem chamada a função que
---    escreva (compatível com TRANSACTION READ ONLY).
+-- 1. ESTRITAMENTE SOMENTE LEITURA: apenas SELECT em pg_catalog e bloco de
+--    verificação sem DDL, sem DML, sem troca de papel e sem chamada a função
+--    que escreva (compatível com TRANSACTION READ ONLY).
 -- 2. Retorna uma linha por check com (nome, resultado, detalhe), onde
 --    resultado é 'OK' ou 'FALHA'.
 -- 3. Ao final, se qualquer check retornar 'FALHA', encerra com RAISE EXCEPTION
 --    para que o psql interrompa imediatamente com ON_ERROR_STOP=1.
--- 4. Sem dados reais, senhas, tokens ou identificadores de ambiente de produção.
+-- 4. HASHES CANÔNICOS DAS FUNÇÕES PRESERVADAS:
+--    - Normalização aplicada sobre pg_get_functiondef(oid):
+--        1) remove CR (replace(..., E'\r', ''));
+--        2) substitui sequências de espaços em branco por um único espaço
+--           (regexp_replace(..., '[[:space:]]+', ' ', 'g'));
+--        3) remove espaços nas bordas (btrim(...));
+--        4) calcula md5(...) da string normalizada.
+--    - Referências obtidas em laboratório PostgreSQL 17.12 (cadeia canônica
+--      pré-031, com dados fictícios):
+--        * app_private.touch_member_updated_at()
+--          origem: docs/sql/013_member_lifecycle.sql (linha 70)
+--          md5 normalizado: ce35bcc53e5842fff32bf07f2d7215c8
+--        * public.list_church_members_admin(uuid,text,integer,integer)
+--          origem: docs/sql/018_manage_church_admin.sql (linha 38)
+--          md5 normalizado: 170b64dec27d70d63d9431513cee1e17
+--    - AVISO: estes hashes vêm exclusivamente do laboratório. A conferência
+--      no PILOTO exige leitura somente leitura com autorização específica do
+--      responsável, ainda não concedida.
+-- 5. Schemas expostos no PostgREST dependem da configuração do serviço
+--    PostgREST (não apenas do catálogo PostgreSQL) e permanecem conferidos no
+--    verify pós-migração.
+-- 6. Sem dados reais, senhas, tokens ou identificadores de ambiente de produção.
 -- ============================================================================
 
 \set ON_ERROR_STOP on
@@ -210,9 +231,37 @@ acl_members_check as (
     limit 1
   ) m on true
 ),
-acl_list_fn_check as (
+acl_app_private_relations_check as (
   select
     61 as ord,
+    'acl_app_private_relations' as nome,
+    case
+      when r.total_relations > 0 and r.rel_priv_leaks is null then 'OK'
+      else 'FALHA'
+    end as resultado,
+    format(
+      'total_relacoes_app_private=%s vazamentos_incl_maintain=%s',
+      r.total_relations,
+      coalesce(r.rel_priv_leaks, 'nenhum')
+    ) as detalhe
+  from (
+    select
+      count(*)::integer as total_relations,
+      string_agg(n.nspname || '.' || c.relname, ', ' order by 1) filter (
+        where has_table_privilege('public', c.oid, 'SELECT, INSERT, UPDATE, DELETE, TRUNCATE, REFERENCES, TRIGGER, MAINTAIN')
+           or has_table_privilege('anon', c.oid, 'SELECT, INSERT, UPDATE, DELETE, TRUNCATE, REFERENCES, TRIGGER, MAINTAIN')
+           or has_table_privilege('authenticated', c.oid, 'SELECT, INSERT, UPDATE, DELETE, TRUNCATE, REFERENCES, TRIGGER, MAINTAIN')
+           or has_table_privilege('service_role', c.oid, 'SELECT, INSERT, UPDATE, DELETE, TRUNCATE, REFERENCES, TRIGGER, MAINTAIN')
+      ) as rel_priv_leaks
+    from pg_class c
+    join pg_namespace n on n.oid = c.relnamespace
+    where n.nspname = 'app_private'
+      and c.relkind in ('r', 'p', 'v', 'm', 'f')
+  ) r
+),
+acl_list_fn_check as (
+  select
+    62 as ord,
     'acl_list_church_members_admin' as nome,
     case
       when f.oid is not null
@@ -254,7 +303,7 @@ acl_list_fn_check as (
 ),
 acl_secdef_universe_check as (
   select
-    62 as ord,
+    63 as ord,
     'acl_security_definer_universe' as nome,
     case
       when u.total_count > 0 and u.public_or_null_fns is null then 'OK'
@@ -281,60 +330,42 @@ acl_secdef_universe_check as (
       and p.prosecdef = true
   ) u
 ),
-preserved_touch_fn_check as (
+preserved_fn_hash_checks as (
   select
-    70 as ord,
-    'preserved_fn_touch_member_updated_at' as nome,
-    case
-      when f.oid is not null
-        and f.fn_def ~* 'greatest\(clock_timestamp\(\),\s*old\.updated_at\s*\+\s*interval\s*''1 microsecond''\)'
-      then 'OK'
-      else 'FALHA'
-    end as resultado,
-    case
-      when f.oid is null then 'funcao app_private.touch_member_updated_at() ausente'
-      when f.fn_def ~* 'greatest\(clock_timestamp\(\),\s*old\.updated_at\s*\+\s*interval\s*''1 microsecond''\)'
-        then 'app_private.touch_member_updated_at() presente com avanco monotonico estrito'
-      else 'app_private.touch_member_updated_at() presente sem avanco monotonico esperado'
-    end as detalhe
-  from (select 1) s
-  left join lateral (
-    select p.oid, pg_get_functiondef(p.oid) as fn_def
-    from pg_proc p
-    where p.oid = to_regprocedure('app_private.touch_member_updated_at()')
-  ) f on true
-),
-preserved_list_fn_check as (
-  select
-    71 as ord,
-    'preserved_fn_list_church_members_admin' as nome,
+    ef.ord,
+    ef.check_name as nome,
     case
       when f.oid is not null
         and pg_get_userbyid(f.proowner) = 'postgres'
-        and coalesce(f.prosecdef, false) = true
-        and exists (
-          select 1
-          from unnest(coalesce(f.proconfig, array[]::text[])) as cfg
-          where cfg in ('search_path=""', 'search_path=')
-        )
-        and ('statement_timeout=5s' = any(coalesce(f.proconfig, array[]::text[])))
+        and f.actual_md5 = ef.expected_md5
       then 'OK'
       else 'FALHA'
     end as resultado,
     case
-      when f.oid is null then 'funcao public.list_church_members_admin(uuid,text,integer,integer) ausente'
+      when f.oid is null then format('funcao %s ausente', ef.fn_sig)
       else format(
-        'owner=%s secdef=%s config=%s',
+        'owner=%s md5_esperado=%s md5_obtido=%s',
         pg_get_userbyid(f.proowner),
-        coalesce(f.prosecdef, false),
-        coalesce(array_to_string(f.proconfig, ','), 'nenhum')
+        ef.expected_md5,
+        f.actual_md5
       )
     end as detalhe
-  from (select 1) s
+  from (
+    values
+      (70, 'preserved_fn_touch_member_updated_at',
+       'app_private.touch_member_updated_at()',
+       'ce35bcc53e5842fff32bf07f2d7215c8'),
+      (71, 'preserved_fn_list_church_members_admin',
+       'public.list_church_members_admin(uuid,text,integer,integer)',
+       '170b64dec27d70d63d9431513cee1e17')
+  ) as ef(ord, check_name, fn_sig, expected_md5)
   left join lateral (
-    select p.oid, p.proowner, p.prosecdef, p.proconfig
+    select
+      p.oid,
+      p.proowner,
+      md5(btrim(regexp_replace(replace(pg_get_functiondef(p.oid), E'\r', ''), '[[:space:]]+', ' ', 'g'))) as actual_md5
     from pg_proc p
-    where p.oid = to_regprocedure('public.list_church_members_admin(uuid,text,integer,integer)')
+    where p.oid = to_regprocedure(ef.fn_sig)
   ) f on true
 ),
 all_checks as (
@@ -343,10 +374,10 @@ all_checks as (
   union all select * from trigger_check
   union all select * from overload_checks
   union all select * from acl_members_check
+  union all select * from acl_app_private_relations_check
   union all select * from acl_list_fn_check
   union all select * from acl_secdef_universe_check
-  union all select * from preserved_touch_fn_check
-  union all select * from preserved_list_fn_check
+  union all select * from preserved_fn_hash_checks
 )
 select nome, resultado, detalhe
 from all_checks
@@ -498,6 +529,26 @@ begin
     union all
 
     select
+      'acl_app_private_relations' as nome,
+      (r.total_relations > 0 and r.leak_count = 0) as passed
+    from (
+      select
+        count(*)::integer as total_relations,
+        count(*) filter (
+          where has_table_privilege('public', c.oid, 'SELECT, INSERT, UPDATE, DELETE, TRUNCATE, REFERENCES, TRIGGER, MAINTAIN')
+             or has_table_privilege('anon', c.oid, 'SELECT, INSERT, UPDATE, DELETE, TRUNCATE, REFERENCES, TRIGGER, MAINTAIN')
+             or has_table_privilege('authenticated', c.oid, 'SELECT, INSERT, UPDATE, DELETE, TRUNCATE, REFERENCES, TRIGGER, MAINTAIN')
+             or has_table_privilege('service_role', c.oid, 'SELECT, INSERT, UPDATE, DELETE, TRUNCATE, REFERENCES, TRIGGER, MAINTAIN')
+        )::integer as leak_count
+      from pg_class c
+      join pg_namespace n on n.oid = c.relnamespace
+      where n.nspname = 'app_private'
+        and c.relkind in ('r', 'p', 'v', 'm', 'f')
+    ) r
+
+    union all
+
+    select
       'acl_list_church_members_admin' as nome,
       coalesce(
         f.oid is not null
@@ -543,40 +594,29 @@ begin
     union all
 
     select
-      'preserved_fn_touch_member_updated_at' as nome,
-      coalesce(
-        f.oid is not null
-        and f.fn_def ~* 'greatest\(clock_timestamp\(\),\s*old\.updated_at\s*\+\s*interval\s*''1 microsecond''\)',
-        false
-      ) as passed
-    from (select 1) s
-    left join lateral (
-      select p.oid, pg_get_functiondef(p.oid) as fn_def
-      from pg_proc p
-      where p.oid = to_regprocedure('app_private.touch_member_updated_at()')
-    ) f on true
-
-    union all
-
-    select
-      'preserved_fn_list_church_members_admin' as nome,
+      ef.check_name as nome,
       coalesce(
         f.oid is not null
         and pg_get_userbyid(f.proowner) = 'postgres'
-        and coalesce(f.prosecdef, false) = true
-        and exists (
-          select 1
-          from unnest(coalesce(f.proconfig, array[]::text[])) as cfg
-          where cfg in ('search_path=""', 'search_path=')
-        )
-        and ('statement_timeout=5s' = any(coalesce(f.proconfig, array[]::text[]))),
+        and f.actual_md5 = ef.expected_md5,
         false
       ) as passed
-    from (select 1) s
+    from (
+      values
+        ('preserved_fn_touch_member_updated_at',
+         'app_private.touch_member_updated_at()',
+         'ce35bcc53e5842fff32bf07f2d7215c8'),
+        ('preserved_fn_list_church_members_admin',
+         'public.list_church_members_admin(uuid,text,integer,integer)',
+         '170b64dec27d70d63d9431513cee1e17')
+    ) as ef(check_name, fn_sig, expected_md5)
     left join lateral (
-      select p.oid, p.proowner, p.prosecdef, p.proconfig
+      select
+        p.oid,
+        p.proowner,
+        md5(btrim(regexp_replace(replace(pg_get_functiondef(p.oid), E'\r', ''), '[[:space:]]+', ' ', 'g'))) as actual_md5
       from pg_proc p
-      where p.oid = to_regprocedure('public.list_church_members_admin(uuid,text,integer,integer)')
+      where p.oid = to_regprocedure(ef.fn_sig)
     ) f on true
   )
   select
@@ -591,7 +631,7 @@ begin
       v_fail_count, v_total_count, v_failed_summary;
   end if;
 
-  raise notice 'BASELINE 031 APROVADO: %/% checks retornaram OK (18 constraints, trigger monotônico, ausência de sobrecargas, ACLs e funções preservadas).',
+  raise notice 'BASELINE 031 APROVADO: %/% checks retornaram OK (18 constraints, trigger monotônico, ausência de sobrecargas, ACLs incl. MAINTAIN/PUBLIC e hashes das funções preservadas).',
     v_total_count, v_total_count;
 end;
 $$;
