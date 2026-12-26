@@ -99,11 +99,39 @@ export default function TeamsPage({ onBack, onTeamOpPendingChange }) {
   const isMountedRef = useRef(true);
   const selectedTeamIdRef = useRef(null);
   const activeChurchIdRef = useRef(churchId);
+  const activeUserIdRef = useRef(currentUserId);
+  const loadTeamsRequestRef = useRef(0);
+  const pageReadSeqRef = useRef(0);
+  const teamOpSeqRef = useRef(0);
+  const availableMembersReqSeqRef = useRef(0);
+  const activeQualsMemberIdRef = useRef(null);
+  const qualsModalSeqRef = useRef(0);
+  const rolesRefreshTokenRef = useRef(0);
 
   const handleSelectTeam = (nextTeamId) => {
     if (teamOpPending) return;
     selectedTeamIdRef.current = nextTeamId;
     setSelectedTeamId(nextTeamId);
+  };
+
+  const handleCancelTeamOpPending = () => {
+    teamOpSeqRef.current += 1;
+    pageReadSeqRef.current += 1;
+    loadTeamsRequestRef.current += 1;
+    qualsModalSeqRef.current += 1;
+    rolesRefreshTokenRef.current += 1;
+    activeQualsMemberIdRef.current = null;
+    setTeamOpPending(false);
+    setIsSubmitting(false);
+    setRefreshingRolesOnly(false);
+    setLoadingDetails(false);
+    setLoadingQuals(false);
+    setLoading(false);
+    setRoleActionModal(null);
+    setIsTransferModalOpen(false);
+    setSelectedMemberForQuals(null);
+    setMemberQuals([]);
+    setErrorMsg('Espera cancelada. Se a operação estava em andamento, atualize a lista para conferir o estado atual.');
   };
 
   useEffect(() => {
@@ -125,7 +153,15 @@ export default function TeamsPage({ onBack, onTeamOpPendingChange }) {
   // Limpa estados imediatamente ao alternar igreja ou conta para evitar contaminação
   useEffect(() => {
     activeChurchIdRef.current = churchId;
+    activeUserIdRef.current = currentUserId;
     selectedTeamIdRef.current = null;
+    loadTeamsRequestRef.current += 1;
+    pageReadSeqRef.current += 1;
+    teamOpSeqRef.current += 1;
+    availableMembersReqSeqRef.current += 1;
+    qualsModalSeqRef.current += 1;
+    rolesRefreshTokenRef.current += 1;
+    activeQualsMemberIdRef.current = null;
     setTeams([]);
     setSelectedTeamId(null);
     setTeamRoles([]);
@@ -134,10 +170,14 @@ export default function TeamsPage({ onBack, onTeamOpPendingChange }) {
     setSelectedRoleIds([]);
     setMemberQualsMap({});
     setSelectedMemberForQuals(null);
+    setMemberQuals([]);
+    setLoadingDetails(false);
+    setLoadingQuals(false);
     setRoleActionModal(null);
     setRolesRefreshWarning(null);
     setRefreshingRolesOnly(false);
     setTeamOpPending(false);
+    setIsSubmitting(false);
     setErrorMsg(null);
     setSuccessMsg(null);
     setHasLoadedSuccessfully(false);
@@ -154,46 +194,69 @@ export default function TeamsPage({ onBack, onTeamOpPendingChange }) {
     }
   }, [currentUserId, churchId]);
 
-  // 2. Carrega a lista real de equipes do servidor
-  const loadTeams = useCallback(async () => {
+  // 2. Carrega a lista real de equipes do servidor (com controle de versão loadTeamsRequestRef)
+  const loadTeams = useCallback(async (options = {}) => {
     if (!supabase || !churchId) {
       setLoading(false);
       return;
     }
+    const reqId = ++loadTeamsRequestRef.current;
+    const reqChurchId = churchId;
+    const reqUserId = currentUserId;
+    const expectedOpSeq = options?.opSeq ?? null;
+    const isStillCurrentTeamsLoad = () => (
+      isMountedRef.current &&
+      loadTeamsRequestRef.current === reqId &&
+      activeChurchIdRef.current === reqChurchId &&
+      activeUserIdRef.current === reqUserId &&
+      (expectedOpSeq === null || teamOpSeqRef.current === expectedOpSeq)
+    );
     setLoading(true);
     setErrorMsg(null);
     try {
-      const list = await fetchChurchTeams({ supabase, churchId });
-      if (isMountedRef.current && activeChurchIdRef.current === churchId) {
+      const list = await fetchChurchTeams({ supabase, churchId: reqChurchId });
+      if (isStillCurrentTeamsLoad()) {
         setTeams(Array.isArray(list) ? list : []);
         setHasLoadedSuccessfully(true);
       }
     } catch (err) {
-      if (isMountedRef.current && activeChurchIdRef.current === churchId) {
+      if (isStillCurrentTeamsLoad()) {
         const classified = formatTeamsListErrorMessage(err, { isRefresh: teams.length > 0 });
         setErrorMsg(classified);
       }
     } finally {
-      if (isMountedRef.current && activeChurchIdRef.current === churchId) {
+      if (isStillCurrentTeamsLoad()) {
         setLoading(false);
       }
     }
-  }, [churchId, teams.length]);
+  }, [churchId, currentUserId, teams.length]);
 
   useEffect(() => {
     loadTeams();
   }, [loadTeams]);
 
-  // 3. Carrega detalhes da equipe selecionada (guarda mínima: só aplica se teamId ainda é a equipe selecionada)
-  const loadTeamDetails = useCallback(async (teamId) => {
+  // 3. Carrega detalhes da equipe selecionada (contador global pageReadSeqRef + equipe/igreja/conta + opSeq)
+  const loadTeamDetails = useCallback(async (teamId, options = {}) => {
     if (!supabase || !churchId || !teamId) return;
+    const readSeq = ++pageReadSeqRef.current;
+    const reqChurchId = churchId;
+    const reqUserId = currentUserId;
+    const expectedOpSeq = options?.opSeq ?? null;
+    const isStillCurrentRead = () => (
+      isMountedRef.current &&
+      pageReadSeqRef.current === readSeq &&
+      selectedTeamIdRef.current === teamId &&
+      activeChurchIdRef.current === reqChurchId &&
+      activeUserIdRef.current === reqUserId &&
+      (expectedOpSeq === null || teamOpSeqRef.current === expectedOpSeq)
+    );
     setLoadingDetails(true);
     try {
       const [roles, members] = await Promise.all([
-        fetchChurchTeamRoles({ supabase, churchId, teamId }),
-        fetchTeamMembers({ supabase, churchId, teamId }),
+        fetchChurchTeamRoles({ supabase, churchId: reqChurchId, teamId }),
+        fetchTeamMembers({ supabase, churchId: reqChurchId, teamId }),
       ]);
-      if (isMountedRef.current && selectedTeamIdRef.current === teamId) {
+      if (isStillCurrentRead()) {
         setTeamRoles(roles);
         setRolesRefreshWarning(null);
         setTeamMembers(members);
@@ -204,7 +267,7 @@ export default function TeamsPage({ onBack, onTeamOpPendingChange }) {
             (members || []).map(async (m) => {
               const mId = m.member_id || m.id;
               try {
-                const quals = await fetchMemberQualifications({ supabase, churchId, memberId: mId });
+                const quals = await fetchMemberQualifications({ supabase, churchId: reqChurchId, memberId: mId });
                 const teamQuals = Array.isArray(quals)
                   ? quals.filter((q) => (q.team_id === teamId || !q.team_id) && q.status === 'active')
                   : [];
@@ -214,7 +277,7 @@ export default function TeamsPage({ onBack, onTeamOpPendingChange }) {
               }
             })
           );
-          if (isMountedRef.current && selectedTeamIdRef.current === teamId) {
+          if (isStillCurrentRead()) {
             setMemberQualsMap(Object.fromEntries(qualsEntries));
           }
         } catch {
@@ -222,23 +285,30 @@ export default function TeamsPage({ onBack, onTeamOpPendingChange }) {
         }
       }
     } catch (err) {
-      if (isMountedRef.current && selectedTeamIdRef.current === teamId) {
+      if (isStillCurrentRead()) {
         setErrorMsg(err.message || 'Falha ao carregar dados da equipe.');
       }
     } finally {
-      if (isMountedRef.current && selectedTeamIdRef.current === teamId) {
+      if (isStillCurrentRead()) {
         setLoadingDetails(false);
       }
     }
-  }, [churchId]);
+  }, [churchId, currentUserId]);
 
   useEffect(() => {
     selectedTeamIdRef.current = selectedTeamId;
+    pageReadSeqRef.current += 1;
+    availableMembersReqSeqRef.current += 1;
+    qualsModalSeqRef.current += 1;
+    rolesRefreshTokenRef.current += 1;
+    activeQualsMemberIdRef.current = null;
     setSelectedRoleIds([]);
     setTeamRoles([]);
     setTeamMembers([]);
     setMemberQualsMap({});
     setSelectedMemberForQuals(null);
+    setMemberQuals([]);
+    setLoadingQuals(false);
     setRoleActionModal(null);
     setRolesRefreshWarning(null);
     setRefreshingRolesOnly(false);
@@ -280,28 +350,40 @@ export default function TeamsPage({ onBack, onTeamOpPendingChange }) {
       setAvailableMembers([]);
       return;
     }
+    const reqSeq = ++availableMembersReqSeqRef.current;
+    const reqChurchId = churchId;
+    const reqUserId = currentUserId;
+    const isStillCurrentAvailableRead = () => (
+      isMountedRef.current &&
+      availableMembersReqSeqRef.current === reqSeq &&
+      activeChurchIdRef.current === reqChurchId &&
+      activeUserIdRef.current === reqUserId
+    );
     try {
       let items = [];
       if (isAdmin) {
         const { data, error } = await supabase.rpc('list_church_members_admin', {
-          p_church_id: churchId,
+          p_church_id: reqChurchId,
           p_status_filter: 'active',
           p_limit: 100,
           p_offset: 0,
         });
+        if (!isStillCurrentAvailableRead()) return;
         if (!error && Array.isArray(data) && data[0]?.items) {
           items = data[0].items;
         }
       }
       if (items.length === 0 && (isAdmin || isCurrentTeamLeader)) {
+        if (!isStillCurrentAvailableRead()) return;
         const { data: teamData, error: teamErr } = await supabase.rpc('list_church_members_for_team', {
-          p_church_id: churchId,
+          p_church_id: reqChurchId,
         });
+        if (!isStillCurrentAvailableRead()) return;
         if (!teamErr && Array.isArray(teamData)) {
           items = teamData[0]?.members || teamData;
         }
       }
-      if (isMountedRef.current && items.length > 0) {
+      if (isStillCurrentAvailableRead() && items.length > 0) {
         const normalized = items.map((m) => ({
           member_id: m.member_id || m.id,
           display_name: m.display_name,
@@ -311,7 +393,7 @@ export default function TeamsPage({ onBack, onTeamOpPendingChange }) {
     } catch {
       // Falha silenciosa de enriquecimento
     }
-  }, [churchId, isAdmin, isCurrentTeamLeader]);
+  }, [churchId, currentUserId, isAdmin, isCurrentTeamLeader]);
 
   useEffect(() => {
     if ((isAdmin && (isCreateModalOpen || isTransferModalOpen)) || (selectedTeamId && canManageSelectedTeam)) {
@@ -425,41 +507,83 @@ export default function TeamsPage({ onBack, onTeamOpPendingChange }) {
   };
 
   // 7. Gestão de Aptidões do Integrante (B2-02)
+  const handleCloseQualsModal = () => {
+    pageReadSeqRef.current += 1;
+    qualsModalSeqRef.current += 1;
+    activeQualsMemberIdRef.current = null;
+    setSelectedMemberForQuals(null);
+    setMemberQuals([]);
+    setLoadingQuals(false);
+  };
+
   const handleOpenQuals = async (member) => {
     if (!canManageSelectedTeam) return;
+    const targetMemberId = member.member_id || member.id;
+    const readSeq = ++pageReadSeqRef.current;
+    const modalSeq = ++qualsModalSeqRef.current;
+    activeQualsMemberIdRef.current = targetMemberId;
+    const reqChurchId = churchId;
+    const reqUserId = currentUserId;
+    const reqTeamId = selectedTeamId;
+    const isStillCurrentRead = () => (
+      isMountedRef.current &&
+      pageReadSeqRef.current === readSeq &&
+      qualsModalSeqRef.current === modalSeq &&
+      activeQualsMemberIdRef.current === targetMemberId &&
+      selectedTeamIdRef.current === reqTeamId &&
+      activeChurchIdRef.current === reqChurchId &&
+      activeUserIdRef.current === reqUserId
+    );
     setSelectedMemberForQuals(member);
+    setMemberQuals([]);
     setLoadingQuals(true);
     try {
-      const targetMemberId = member.member_id || member.id;
-      const quals = await fetchMemberQualifications({ supabase, churchId, memberId: targetMemberId });
-      if (isMountedRef.current) {
+      const quals = await fetchMemberQualifications({ supabase, churchId: reqChurchId, memberId: targetMemberId });
+      if (isStillCurrentRead()) {
         setMemberQuals(quals);
       }
     } catch {
-      if (isMountedRef.current) setMemberQuals([]);
+      if (isStillCurrentRead()) setMemberQuals([]);
     } finally {
-      if (isMountedRef.current) setLoadingQuals(false);
+      if (isStillCurrentRead()) setLoadingQuals(false);
     }
   };
 
   const handleGrantQual = async (roleId) => {
     if (!canManageSelectedTeam || !selectedMemberForQuals || !selectedTeamId || isSubmitting || teamOpPending) return;
     const targetMemberId = selectedMemberForQuals.member_id || selectedMemberForQuals.id;
+    const opSeq = ++teamOpSeqRef.current;
+    const modalSeq = qualsModalSeqRef.current;
+    const reqTeamId = selectedTeamId;
+    const reqChurchId = churchId;
+    const reqUserId = currentUserId;
+    const isStillActiveQualsOp = () => (
+      isMountedRef.current &&
+      teamOpSeqRef.current === opSeq &&
+      qualsModalSeqRef.current === modalSeq &&
+      activeQualsMemberIdRef.current === targetMemberId &&
+      selectedTeamIdRef.current === reqTeamId &&
+      activeChurchIdRef.current === reqChurchId &&
+      activeUserIdRef.current === reqUserId
+    );
     setTeamOpPending(true);
     setIsSubmitting(true);
     try {
       const res = await grantMemberQualification({
         supabase,
-        churchId,
+        churchId: reqChurchId,
         commandId: crypto.randomUUID(),
         memberId: targetMemberId,
-        teamId: selectedTeamId,
+        teamId: reqTeamId,
         teamRoleId: roleId,
       });
+      if (!isStillActiveQualsOp()) return;
       if (res.status === 'SUCCESS') {
-        const quals = await fetchMemberQualifications({ supabase, churchId, memberId: targetMemberId });
+        const readSeq = ++pageReadSeqRef.current;
+        const quals = await fetchMemberQualifications({ supabase, churchId: reqChurchId, memberId: targetMemberId });
+        if (!isStillActiveQualsOp() || pageReadSeqRef.current !== readSeq) return;
         const teamQuals = Array.isArray(quals)
-          ? quals.filter((q) => (q.team_id === selectedTeamId || !q.team_id) && q.status === 'active')
+          ? quals.filter((q) => (q.team_id === reqTeamId || !q.team_id) && q.status === 'active')
           : [];
         setMemberQuals(quals);
         setMemberQualsMap((prev) => ({
@@ -471,9 +595,11 @@ export default function TeamsPage({ onBack, onTeamOpPendingChange }) {
         setErrorMsg(res.message || 'Falha ao conceder aptidão.');
       }
     } catch (err) {
-      setErrorMsg(err.message || 'Erro ao conceder aptidão.');
+      if (isStillActiveQualsOp()) {
+        setErrorMsg(err.message || 'Erro ao conceder aptidão.');
+      }
     } finally {
-      if (isMountedRef.current) {
+      if (isMountedRef.current && teamOpSeqRef.current === opSeq) {
         setIsSubmitting(false);
         setTeamOpPending(false);
       }
@@ -483,21 +609,38 @@ export default function TeamsPage({ onBack, onTeamOpPendingChange }) {
   const handleRevokeQual = async (roleId) => {
     if (!canManageSelectedTeam || !selectedMemberForQuals || !selectedTeamId || isSubmitting || teamOpPending) return;
     const targetMemberId = selectedMemberForQuals.member_id || selectedMemberForQuals.id;
+    const opSeq = ++teamOpSeqRef.current;
+    const modalSeq = qualsModalSeqRef.current;
+    const reqTeamId = selectedTeamId;
+    const reqChurchId = churchId;
+    const reqUserId = currentUserId;
+    const isStillActiveQualsOp = () => (
+      isMountedRef.current &&
+      teamOpSeqRef.current === opSeq &&
+      qualsModalSeqRef.current === modalSeq &&
+      activeQualsMemberIdRef.current === targetMemberId &&
+      selectedTeamIdRef.current === reqTeamId &&
+      activeChurchIdRef.current === reqChurchId &&
+      activeUserIdRef.current === reqUserId
+    );
     setTeamOpPending(true);
     setIsSubmitting(true);
     try {
       const res = await revokeMemberQualification({
         supabase,
-        churchId,
+        churchId: reqChurchId,
         commandId: crypto.randomUUID(),
         memberId: targetMemberId,
-        teamId: selectedTeamId,
+        teamId: reqTeamId,
         teamRoleId: roleId,
       });
+      if (!isStillActiveQualsOp()) return;
       if (res.status === 'SUCCESS') {
-        const quals = await fetchMemberQualifications({ supabase, churchId, memberId: targetMemberId });
+        const readSeq = ++pageReadSeqRef.current;
+        const quals = await fetchMemberQualifications({ supabase, churchId: reqChurchId, memberId: targetMemberId });
+        if (!isStillActiveQualsOp() || pageReadSeqRef.current !== readSeq) return;
         const teamQuals = Array.isArray(quals)
-          ? quals.filter((q) => (q.team_id === selectedTeamId || !q.team_id) && q.status === 'active')
+          ? quals.filter((q) => (q.team_id === reqTeamId || !q.team_id) && q.status === 'active')
           : [];
         setMemberQuals(quals);
         setMemberQualsMap((prev) => ({
@@ -509,9 +652,11 @@ export default function TeamsPage({ onBack, onTeamOpPendingChange }) {
         setErrorMsg(res.message || 'Falha ao revogar aptidão.');
       }
     } catch (err) {
-      setErrorMsg(err.message || 'Erro ao revogar aptidão.');
+      if (isStillActiveQualsOp()) {
+        setErrorMsg(err.message || 'Erro ao revogar aptidão.');
+      }
     } finally {
-      if (isMountedRef.current) {
+      if (isMountedRef.current && teamOpSeqRef.current === opSeq) {
         setIsSubmitting(false);
         setTeamOpPending(false);
       }
@@ -523,6 +668,7 @@ export default function TeamsPage({ onBack, onTeamOpPendingChange }) {
     e.preventDefault();
     if (!selectedMemberToAdd || !selectedTeamId || isSubmitting || teamOpPending) return;
 
+    const opSeq = ++teamOpSeqRef.current;
     const commandId = crypto.randomUUID();
     const targetMemberId = selectedMemberToAdd;
     const rolesToGrant = [...selectedRoleIds];
@@ -538,6 +684,7 @@ export default function TeamsPage({ onBack, onTeamOpPendingChange }) {
         teamId: selectedTeamId,
         memberId: targetMemberId,
       });
+      if (!isMountedRef.current || teamOpSeqRef.current !== opSeq) return;
 
       if (res.status === 'SUCCESS') {
         const memberObj = availableMembers.find(
@@ -560,12 +707,14 @@ export default function TeamsPage({ onBack, onTeamOpPendingChange }) {
                 teamId: selectedTeamId,
                 teamRoleId: roleId,
               });
+              if (!isMountedRef.current || teamOpSeqRef.current !== opSeq) return;
               if (qualRes.status === 'SUCCESS') {
                 grantedCount++;
               } else {
                 grantErrors.push(qualRes.message || 'Erro ao conceder aptidão');
               }
             } catch (qErr) {
+              if (!isMountedRef.current || teamOpSeqRef.current !== opSeq) return;
               grantErrors.push(qErr.message || 'Erro ao conceder aptidão');
             }
           }
@@ -584,15 +733,18 @@ export default function TeamsPage({ onBack, onTeamOpPendingChange }) {
         }
 
         setSelectedMemberToAdd('');
-        await loadTeamDetails(selectedTeamId);
-        await loadTeams();
+        await loadTeamDetails(selectedTeamId, { opSeq });
+        if (!isMountedRef.current || teamOpSeqRef.current !== opSeq) return;
+        await loadTeams({ opSeq });
       } else {
         setErrorMsg(res.message);
       }
     } catch (err) {
-      setErrorMsg(err.message || 'Falha ao adicionar integrante.');
+      if (isMountedRef.current && teamOpSeqRef.current === opSeq) {
+        setErrorMsg(err.message || 'Falha ao adicionar integrante.');
+      }
     } finally {
-      if (isMountedRef.current) {
+      if (isMountedRef.current && teamOpSeqRef.current === opSeq) {
         setIsSubmitting(false);
         setTeamOpPending(false);
       }
@@ -603,6 +755,7 @@ export default function TeamsPage({ onBack, onTeamOpPendingChange }) {
   const handleRemoveMember = async (memberId) => {
     if (teamOpPending || isSubmitting) return;
     if (!confirm('Deseja remover este integrante da equipe?')) return;
+    const opSeq = ++teamOpSeqRef.current;
     const commandId = crypto.randomUUID();
     setTeamOpPending(true);
     setIsSubmitting(true);
@@ -616,18 +769,22 @@ export default function TeamsPage({ onBack, onTeamOpPendingChange }) {
         teamId: selectedTeamId,
         memberId,
       });
+      if (!isMountedRef.current || teamOpSeqRef.current !== opSeq) return;
 
       if (res.status === 'SUCCESS') {
         setSuccessMsg('Integrante removido da equipe.');
-        await loadTeamDetails(selectedTeamId);
-        await loadTeams();
+        await loadTeamDetails(selectedTeamId, { opSeq });
+        if (!isMountedRef.current || teamOpSeqRef.current !== opSeq) return;
+        await loadTeams({ opSeq });
       } else {
         setErrorMsg(res.message);
       }
     } catch (err) {
-      setErrorMsg(err.message || 'Falha ao remover integrante.');
+      if (isMountedRef.current && teamOpSeqRef.current === opSeq) {
+        setErrorMsg(err.message || 'Falha ao remover integrante.');
+      }
     } finally {
-      if (isMountedRef.current) {
+      if (isMountedRef.current && teamOpSeqRef.current === opSeq) {
         setIsSubmitting(false);
         setTeamOpPending(false);
       }
@@ -639,6 +796,7 @@ export default function TeamsPage({ onBack, onTeamOpPendingChange }) {
     e.preventDefault();
     if (!newRoleName.trim() || !selectedTeamId || isSubmitting || teamOpPending) return;
 
+    const opSeq = ++teamOpSeqRef.current;
     const roleNameTrimmed = newRoleName.trim();
     const commandId = crypto.randomUUID();
     setTeamOpPending(true);
@@ -657,6 +815,7 @@ export default function TeamsPage({ onBack, onTeamOpPendingChange }) {
           name: roleNameTrimmed,
           description: newRoleDesc.trim() || null,
         });
+        if (!isMountedRef.current || teamOpSeqRef.current !== opSeq) return;
 
         if (res.status === 'SUCCESS') {
           createdRes = res;
@@ -667,21 +826,23 @@ export default function TeamsPage({ onBack, onTeamOpPendingChange }) {
           setErrorMsg(res.message);
         }
       } catch (err) {
-        setErrorMsg(err.message || 'Falha ao cadastrar função técnica.');
+        if (isMountedRef.current && teamOpSeqRef.current === opSeq) {
+          setErrorMsg(err.message || 'Falha ao cadastrar função técnica.');
+        }
       } finally {
-        if (isMountedRef.current) {
+        if (isMountedRef.current && teamOpSeqRef.current === opSeq) {
           setIsSubmitting(false);
         }
       }
 
-      if (createdRes) {
+      if (createdRes && isMountedRef.current && teamOpSeqRef.current === opSeq) {
         const reloadResult = await reloadTeamRolesOnly({
           targetTeamId: selectedTeamId,
           targetChurchId: churchId,
           failureMessage: 'Função cadastrada, mas não foi possível atualizar a lista.',
         });
 
-        if (reloadResult.applied && isMountedRef.current) {
+        if (reloadResult.applied && isMountedRef.current && teamOpSeqRef.current === opSeq) {
           const updatedRoles = reloadResult.roles;
           // Localiza o ID da nova função criada
           const createdRoleId =
@@ -698,7 +859,7 @@ export default function TeamsPage({ onBack, onTeamOpPendingChange }) {
         }
       }
     } finally {
-      if (isMountedRef.current) {
+      if (isMountedRef.current && teamOpSeqRef.current === opSeq) {
         setTeamOpPending(false);
       }
     }
@@ -711,33 +872,45 @@ export default function TeamsPage({ onBack, onTeamOpPendingChange }) {
     failureMessage = 'Não foi possível atualizar a lista de funções.',
     managePending = false,
   }) => {
+    const readSeq = ++pageReadSeqRef.current;
+    const refreshToken = ++rolesRefreshTokenRef.current;
+    const reqUserId = currentUserId;
+    const opSeq = managePending ? ++teamOpSeqRef.current : teamOpSeqRef.current;
     if (managePending) {
       setTeamOpPending(true);
     }
     setRefreshingRolesOnly(true);
+    const isStillCurrentRead = () => (
+      isMountedRef.current &&
+      pageReadSeqRef.current === readSeq &&
+      selectedTeamIdRef.current === targetTeamId &&
+      activeChurchIdRef.current === targetChurchId &&
+      activeUserIdRef.current === reqUserId &&
+      (!managePending || teamOpSeqRef.current === opSeq)
+    );
     try {
       const updatedRoles = await fetchChurchTeamRoles({
         supabase,
         churchId: targetChurchId,
         teamId: targetTeamId,
       });
-      if (isMountedRef.current) {
+      if (isStillCurrentRead()) {
         setTeamRoles(updatedRoles);
         setRolesRefreshWarning(null);
         return { applied: true, roles: updatedRoles };
       }
       return { applied: false, roles: null };
     } catch {
-      if (isMountedRef.current) {
+      if (isStillCurrentRead()) {
         setRolesRefreshWarning(failureMessage);
       }
       return { applied: false, roles: null };
     } finally {
-      if (isMountedRef.current) {
+      if (isMountedRef.current && rolesRefreshTokenRef.current === refreshToken) {
         setRefreshingRolesOnly(false);
-        if (managePending) {
-          setTeamOpPending(false);
-        }
+      }
+      if (managePending && isMountedRef.current && teamOpSeqRef.current === opSeq) {
+        setTeamOpPending(false);
       }
     }
   };
@@ -781,6 +954,7 @@ export default function TeamsPage({ onBack, onTeamOpPendingChange }) {
   const handleConfirmDeleteRole = async (overrideConfirmFutureRemoval) => {
     if (!isAdmin || !selectedTeamId || !roleActionModal?.roleId || isSubmitting || teamOpPending) return;
 
+    const opSeq = ++teamOpSeqRef.current;
     const shouldConfirmFuture =
       typeof overrideConfirmFutureRemoval === 'boolean'
         ? overrideConfirmFutureRemoval
@@ -811,7 +985,7 @@ export default function TeamsPage({ onBack, onTeamOpPendingChange }) {
           confirmFutureRemoval: shouldConfirmFuture,
         });
 
-        if (!isMountedRef.current) return;
+        if (!isMountedRef.current || teamOpSeqRef.current !== opSeq) return;
 
         if (res.status === 'SUCCESS') {
           mutationSucceeded = true;
@@ -884,7 +1058,7 @@ export default function TeamsPage({ onBack, onTeamOpPendingChange }) {
           setErrorMsg(res.message || 'Não foi possível excluir a função técnica.');
         }
       } catch (err) {
-        if (isMountedRef.current) {
+        if (isMountedRef.current && teamOpSeqRef.current === opSeq) {
           setRoleActionModal({
             mode: 'uncertain_retry',
             roleId: targetRoleId,
@@ -896,13 +1070,13 @@ export default function TeamsPage({ onBack, onTeamOpPendingChange }) {
           });
         }
       } finally {
-        if (isMountedRef.current) {
+        if (isMountedRef.current && teamOpSeqRef.current === opSeq) {
           setIsSubmitting(false);
         }
       }
 
       // Recarga separada da mutação: falha de leitura nunca reabre o modal de escrita
-      if (mutationSucceeded) {
+      if (mutationSucceeded && isMountedRef.current && teamOpSeqRef.current === opSeq) {
         await reloadTeamRolesOnly({
           targetTeamId: selectedTeamId,
           targetChurchId: churchId,
@@ -910,7 +1084,7 @@ export default function TeamsPage({ onBack, onTeamOpPendingChange }) {
         });
       }
     } finally {
-      if (isMountedRef.current) {
+      if (isMountedRef.current && teamOpSeqRef.current === opSeq) {
         setTeamOpPending(false);
       }
     }
@@ -919,6 +1093,7 @@ export default function TeamsPage({ onBack, onTeamOpPendingChange }) {
   const handleConfirmInactivateRole = async () => {
     if (!isAdmin || !selectedTeamId || !roleActionModal?.roleId || isSubmitting || teamOpPending) return;
 
+    const opSeq = ++teamOpSeqRef.current;
     const targetRoleId = roleActionModal.roleId;
     const targetRoleName = roleActionModal.roleName;
     const canReuseCommandId =
@@ -943,7 +1118,7 @@ export default function TeamsPage({ onBack, onTeamOpPendingChange }) {
           teamRoleId: targetRoleId,
         });
 
-        if (!isMountedRef.current) return;
+        if (!isMountedRef.current || teamOpSeqRef.current !== opSeq) return;
 
         if (res.status === 'SUCCESS') {
           mutationSucceeded = true;
@@ -969,7 +1144,7 @@ export default function TeamsPage({ onBack, onTeamOpPendingChange }) {
           setErrorMsg(res.message || 'Não foi possível inativar a função técnica.');
         }
       } catch (err) {
-        if (isMountedRef.current) {
+        if (isMountedRef.current && teamOpSeqRef.current === opSeq) {
           setRoleActionModal({
             mode: 'uncertain_retry',
             roleId: targetRoleId,
@@ -981,13 +1156,13 @@ export default function TeamsPage({ onBack, onTeamOpPendingChange }) {
           });
         }
       } finally {
-        if (isMountedRef.current) {
+        if (isMountedRef.current && teamOpSeqRef.current === opSeq) {
           setIsSubmitting(false);
         }
       }
 
       // Recarga separada da mutação: falha de leitura nunca reabre o modal de escrita
-      if (mutationSucceeded) {
+      if (mutationSucceeded && isMountedRef.current && teamOpSeqRef.current === opSeq) {
         await reloadTeamRolesOnly({
           targetTeamId: selectedTeamId,
           targetChurchId: churchId,
@@ -995,7 +1170,7 @@ export default function TeamsPage({ onBack, onTeamOpPendingChange }) {
         });
       }
     } finally {
-      if (isMountedRef.current) {
+      if (isMountedRef.current && teamOpSeqRef.current === opSeq) {
         setTeamOpPending(false);
       }
     }
@@ -1006,6 +1181,7 @@ export default function TeamsPage({ onBack, onTeamOpPendingChange }) {
     e.preventDefault();
     if (!newLeaderId || !selectedTeamId || isSubmitting || teamOpPending) return;
 
+    const opSeq = ++teamOpSeqRef.current;
     const commandId = crypto.randomUUID();
     setTeamOpPending(true);
     setIsSubmitting(true);
@@ -1023,6 +1199,7 @@ export default function TeamsPage({ onBack, onTeamOpPendingChange }) {
         newLeaderMemberId: newLeaderId,
         expectedVersion: currentTeam?.version ?? null,
       });
+      if (!isMountedRef.current || teamOpSeqRef.current !== opSeq) return;
 
       if (res.status === 'SUCCESS') {
         setSuccessMsg(
@@ -1032,15 +1209,18 @@ export default function TeamsPage({ onBack, onTeamOpPendingChange }) {
         );
         setIsTransferModalOpen(false);
         setNewLeaderId('');
-        await loadTeams();
-        await loadTeamDetails(selectedTeamId);
+        await loadTeams({ opSeq });
+        if (!isMountedRef.current || teamOpSeqRef.current !== opSeq) return;
+        await loadTeamDetails(selectedTeamId, { opSeq });
       } else {
         setErrorMsg(res.message);
       }
     } catch (err) {
-      setErrorMsg(err.message || (hasLeader ? 'Falha ao transferir liderança.' : 'Falha ao selecionar líder.'));
+      if (isMountedRef.current && teamOpSeqRef.current === opSeq) {
+        setErrorMsg(err.message || (hasLeader ? 'Falha ao transferir liderança.' : 'Falha ao selecionar líder.'));
+      }
     } finally {
-      if (isMountedRef.current) {
+      if (isMountedRef.current && teamOpSeqRef.current === opSeq) {
         setIsSubmitting(false);
         setTeamOpPending(false);
       }
@@ -1171,12 +1351,23 @@ export default function TeamsPage({ onBack, onTeamOpPendingChange }) {
             marginBottom: '12px',
             display: 'flex',
             alignItems: 'center',
+            justifyContent: 'space-between',
             gap: '8px',
             fontSize: '0.85rem',
           }}
         >
-          <RefreshCw size={15} className="spin" />
-          <span>Aguarde a operação terminar.</span>
+          <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+            <RefreshCw size={15} className="spin" />
+            <span>Aguarde a operação terminar.</span>
+          </div>
+          <button
+            type="button"
+            className="btn btn-secondary"
+            onClick={handleCancelTeamOpPending}
+            style={{ fontSize: '0.76rem', padding: '3px 10px', whiteSpace: 'nowrap' }}
+          >
+            Cancelar espera
+          </button>
         </div>
       )}
 
@@ -1699,6 +1890,19 @@ export default function TeamsPage({ onBack, onTeamOpPendingChange }) {
                     : (selectedTeam.leader_member_id ? 'Confirmar Transferência' : 'Confirmar Líder')}
                 </button>
               </div>
+              {teamOpPending && (
+                <div style={{ marginTop: '12px', paddingTop: '10px', borderTop: '1px solid var(--border-subtle)', display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '8px' }}>
+                  <span style={{ fontSize: '0.8rem', color: '#1e40af' }}>Aguarde a operação terminar.</span>
+                  <button
+                    type="button"
+                    className="btn btn-secondary"
+                    onClick={handleCancelTeamOpPending}
+                    style={{ fontSize: '0.76rem', padding: '3px 10px', whiteSpace: 'nowrap' }}
+                  >
+                    Cancelar espera
+                  </button>
+                </div>
+              )}
             </form>
           </div>
         </div>
@@ -1907,6 +2111,20 @@ export default function TeamsPage({ onBack, onTeamOpPendingChange }) {
                 </div>
               </>
             )}
+
+            {teamOpPending && (
+              <div style={{ marginTop: '12px', paddingTop: '10px', borderTop: '1px solid var(--border-subtle)', display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '8px' }}>
+                <span style={{ fontSize: '0.8rem', color: '#1e40af' }}>Aguarde a operação terminar.</span>
+                <button
+                  type="button"
+                  className="btn btn-secondary"
+                  onClick={handleCancelTeamOpPending}
+                  style={{ fontSize: '0.76rem', padding: '3px 10px', whiteSpace: 'nowrap' }}
+                >
+                  Cancelar espera
+                </button>
+              </div>
+            )}
           </div>
         </div>
       )}
@@ -1922,12 +2140,26 @@ export default function TeamsPage({ onBack, onTeamOpPendingChange }) {
               <button
                 type="button"
                 className="btn btn-secondary"
-                onClick={() => setSelectedMemberForQuals(null)}
+                onClick={handleCloseQualsModal}
                 style={{ fontSize: '0.75rem', padding: '2px 8px' }}
               >
                 Fechar
               </button>
             </div>
+
+            {teamOpPending && (
+              <div style={{ marginBottom: '12px', padding: '8px 10px', borderRadius: '6px', background: '#eff6ff', border: '1px solid #93c5fd', display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '8px' }}>
+                <span style={{ fontSize: '0.8rem', color: '#1e40af' }}>Aguarde a operação terminar.</span>
+                <button
+                  type="button"
+                  className="btn btn-secondary"
+                  onClick={handleCancelTeamOpPending}
+                  style={{ fontSize: '0.76rem', padding: '3px 10px', whiteSpace: 'nowrap' }}
+                >
+                  Cancelar espera
+                </button>
+              </div>
+            )}
 
             <p style={{ fontSize: '0.82rem', color: 'var(--text-secondary)', marginBottom: '14px' }}>
               Habilitação e homologação de funções técnicas para atuação na equipe <strong>{selectedTeam?.name}</strong>.
