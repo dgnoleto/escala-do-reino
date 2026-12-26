@@ -625,17 +625,22 @@ describe('Issue #180 — Versionamento de leituras e cancelamento manual em Team
     assert.ok(text.includes('Espera cancelada.'), 'Mensagem clara de espera cancelada deve aparecer');
     assert.equal(pendingEvents[pendingEvents.length - 1], false, 'onTeamOpPendingChange deve voltar para false');
 
-    // Resposta tardia da operação cancelada chega depois — deve ser descartada
+    // Resposta tardia da operação cancelada chega depois (payload válido do contrato 033) — deve ser descartada
     await act(async () => {
       deleteDeferred.resolve({
-        data: { deleted_role_id: 'role-1', removed_qualification_ids: [] },
+        data: {
+          team_role_id: 'role-1',
+          deleted: true,
+          removed_assignment_ids: [],
+          removed_qualification_ids: [],
+        },
         error: null,
       });
       await new Promise((r) => setTimeout(r, 25));
     });
 
     text = visibleText(renderer.toJSON());
-    assert.ok(!text.includes('excluída com sucesso'), 'Resposta tardia da escrita cancelada não pode exibir sucesso');
+    assert.ok(!text.includes('excluída!'), 'Resposta tardia da escrita cancelada não pode exibir sucesso ("Função técnica ... excluída!")');
 
     // E agora a troca para Equipe B funciona normalmente
     const headerB2 = renderer.root.findAllByType('div').find(
@@ -855,6 +860,111 @@ describe('Issue #180 — Versionamento de leituras e cancelamento manual em Team
     });
   });
 
+  it('6b. (NB-C) cancelar espera com loadTeams já em voo descarta a resposta tardia e limpa loading', async () => {
+    const reloadTeamsDeferred = deferred();
+    let memberAdded = false;
+    let teamsCallsAfterAdd = 0;
+
+    setupEnvironment({
+      rpcHandler: async (name, args) => {
+        if (name === 'list_church_teams') {
+          if (memberAdded) {
+            teamsCallsAfterAdd += 1;
+            return reloadTeamsDeferred.promise;
+          }
+          return {
+            data: [{
+              teams: [{
+                id: 'team-a',
+                team_id: 'team-a',
+                name: 'Equipe A Estável',
+                leader_member_id: 'm-la',
+                leader_name: 'Líder A',
+                version: 1,
+              }],
+            }],
+            error: null,
+          };
+        }
+        if (name === 'list_church_members_admin') {
+          return {
+            data: [{ items: [{ member_id: 'mem-novo', display_name: 'João Novo' }] }],
+            error: null,
+          };
+        }
+        if (name === 'list_church_team_roles') {
+          return { data: [{ roles: [{ id: 'role-1', team_role_id: 'role-1', name: 'Bateria', status: 'active' }] }], error: null };
+        }
+        if (name === 'add_team_member') {
+          memberAdded = true;
+          return {
+            data: [{
+              command_id: args.p_command_id,
+              church_id: args.p_church_id,
+              action: 'add_team_member',
+              result_entity_id: 'tm-1',
+              created_at: new Date().toISOString(),
+              result_payload: { membership_id: 'tm-1', team_id: 'team-a', member_id: 'mem-novo' },
+            }],
+            error: null,
+          };
+        }
+        return undefined;
+      },
+    });
+
+    const renderer = await mount(
+      React.createElement(AuthProvider, null, React.createElement(TeamsPage, { onBack: () => {} }))
+    );
+
+    const headerA = renderer.root.findAllByType('div').find(
+      (d) => typeof d.props.onClick === 'function' && visibleText(d).includes('Equipe A Estável')
+    );
+    await act(async () => { headerA.props.onClick(); });
+    await flush();
+
+    const memberSelect = renderer.root.findByType('select');
+    await act(async () => { memberSelect.props.onChange({ target: { value: 'mem-novo' } }); });
+
+    const addMemberForm = renderer.root.findAllByType('form').find((f) => visibleText(f).includes('Selecione um membro'));
+    await act(async () => {
+      addMemberForm.props.onSubmit({ preventDefault() {} });
+      await new Promise((r) => setTimeout(r, 35));
+    });
+
+    // loadTeamDetails já resolveu e loadTeams({ opSeq }) está em voo
+    assert.equal(teamsCallsAfterAdd, 1, 'loadTeams da operação deve estar em voo');
+
+    const cancelWaitBtn = findButtonByText(renderer.root, 'Cancelar espera');
+    assert.ok(cancelWaitBtn, 'Botão Cancelar espera deve aparecer enquanto loadTeams da op está em voo');
+    await act(async () => { cancelWaitBtn.props.onClick(); });
+
+    // Resposta tardia de loadTeams chega após o cancelamento — deve ser descartada
+    await act(async () => {
+      reloadTeamsDeferred.resolve({
+        data: [{
+          teams: [{
+            id: 'team-vencida',
+            team_id: 'team-vencida',
+            name: 'Equipe Vencida Pós-Cancelamento',
+            leader_member_id: 'm-x',
+            leader_name: 'Líder X',
+            version: 9,
+          }],
+        }],
+        error: null,
+      });
+      await new Promise((r) => setTimeout(r, 25));
+    });
+
+    const text = visibleText(renderer.toJSON());
+    assert.ok(text.includes('Equipe A Estável'), 'Lista original deve permanecer');
+    assert.ok(!text.includes('Equipe Vencida Pós-Cancelamento'), 'loadTeams em voo da operação cancelada não pode sobrescrever teams');
+    assert.ok(!text.includes('Carregando equipes'), 'Indicador de loading não pode ficar preso');
+
+    await act(async () => { renderer.unmount(); });
+  });
+
   it('7. (B3) fechar o modal de aptidões antes da resposta de conceder/revogar impede releitura, repovoamento e erro tardio', async () => {
     const grantDeferred = deferred();
     const revokeDeferred = deferred();
@@ -980,6 +1090,121 @@ describe('Issue #180 — Versionamento de leituras e cancelamento manual em Team
     });
   });
 
+  it('7b. (NB-D) releitura controlada de aptidões: (1) falha com modal aberto exibe erro; (2) fechar modal durante releitura descarta resultado', async () => {
+    let nextQualReadDeferred = null;
+    let lastGrantArgs = null;
+    let grantCount = 0;
+
+    setupEnvironment({
+      rpcHandler: async (name, args) => {
+        if (name === 'list_church_team_roles') {
+          return {
+            data: [{
+              roles: [
+                { id: 'role-1', team_role_id: 'role-1', name: 'Bateria', status: 'active' },
+                { id: 'role-2', team_role_id: 'role-2', name: 'Teclado', status: 'active' },
+              ],
+            }],
+            error: null,
+          };
+        }
+        if (name === 'list_team_members') {
+          return {
+            data: [{ members: [{ member_id: 'mem-1', display_name: 'Maria' }] }],
+            error: null,
+          };
+        }
+        if (name === 'list_member_qualifications') {
+          if (nextQualReadDeferred) {
+            const d = nextQualReadDeferred;
+            nextQualReadDeferred = null;
+            return d.promise;
+          }
+          return {
+            data: [{ qualifications: [] }],
+            error: null,
+          };
+        }
+        if (name === 'grant_member_qualification') {
+          grantCount += 1;
+          lastGrantArgs = args;
+          return {
+            data: [{
+              command_id: args.p_command_id,
+              church_id: args.p_church_id,
+              action: 'grant_member_qualification',
+              result_entity_id: `qual-${grantCount}`,
+              created_at: new Date().toISOString(),
+              result_payload: { qualification_id: `qual-${grantCount}`, team_id: 'team-a', team_role_id: args.p_team_role_id },
+            }],
+            error: null,
+          };
+        }
+        return undefined;
+      },
+    });
+
+    const renderer = await mount(
+      React.createElement(AuthProvider, null, React.createElement(TeamsPage, { onBack: () => {} }))
+    );
+
+    const headerA = renderer.root.findAllByType('div').find(
+      (d) => typeof d.props.onClick === 'function' && visibleText(d).includes('Equipe A')
+    );
+    await act(async () => { headerA.props.onClick(); });
+    await flush();
+
+    // Abre modal de Maria
+    await act(async () => {
+      renderer.root.findAllByType('button').find((b) => b.props.title === 'Gerenciar aptidões técnicas').props.onClick();
+    });
+    await flush();
+
+    // (1) Falha da releitura de aptidões após escrita bem-sucedida, com o modal ainda aberto
+    const failingReRead = deferred();
+    nextQualReadDeferred = failingReRead;
+    const grantBtn1 = renderer.root.findAllByType('button').find((b) => visibleText(b).trim() === 'Conceder');
+    await act(async () => {
+      grantBtn1.props.onClick();
+      await new Promise((r) => setTimeout(r, 20));
+    });
+
+    await act(async () => {
+      failingReRead.reject(new Error('Falha na releitura de aptidões'));
+      await new Promise((r) => setTimeout(r, 25));
+    });
+
+    let text = visibleText(renderer.toJSON());
+    assert.ok(text.includes('Falha na releitura de aptidões'), 'Falha na releitura com modal aberto deve ser reportada');
+    assert.ok(!text.includes('Aguarde a operação terminar.'), 'Trava deve ser liberada após falha da releitura');
+
+    // (2) Fechamento do modal DURANTE a releitura de aptidões — resultado tardio deve ser descartado
+    const inFlightReRead = deferred();
+    nextQualReadDeferred = inFlightReRead;
+    const grantBtn2 = renderer.root.findAllByType('button').find((b) => visibleText(b).trim() === 'Conceder');
+    await act(async () => {
+      grantBtn2.props.onClick();
+      await new Promise((r) => setTimeout(r, 20));
+    });
+
+    // Fecha o modal enquanto a releitura ainda está em voo
+    const closeBtn = renderer.root.findAllByType('button').find((b) => visibleText(b).trim() === 'Fechar');
+    await act(async () => { closeBtn.props.onClick(); });
+
+    await act(async () => {
+      inFlightReRead.resolve({
+        data: [{ qualifications: [{ team_id: 'team-a', team_role_id: 'role-1', status: 'active' }] }],
+        error: null,
+      });
+      await new Promise((r) => setTimeout(r, 25));
+    });
+
+    text = visibleText(renderer.toJSON());
+    assert.ok(!text.includes('Aptidão técnica homologada com sucesso!'), 'Fechar modal durante releitura não pode aplicar sucesso tardio');
+
+    await act(async () => { renderer.unmount(); });
+  });
+
   it('8. (B4) loadAvailableMembers descarta resposta tardia da igreja anterior e não dispara fallback após troca de igreja', async () => {
     const churchAAdminMembersDeferred = deferred();
     let fallbackCalledForChurchA = false;
@@ -1073,9 +1298,11 @@ describe('Issue #180 — Versionamento de leituras e cancelamento manual em Team
     });
   });
 
-  it('9. (NB1) resposta antiga durante nova operação em outra equipe e após desmontagem é descartada com segurança', async () => {
+  it('9. (NB-A/NB-B) resposta antiga com payload válido durante nova operação em outra equipe e após desmontagem é descartada sem recarga ou callback ao pai', async () => {
     const deleteADeferred = deferred();
     const deleteBDeferred = deferred();
+    let rolesReadsCount = 0;
+    const pendingEvents = [];
 
     setupEnvironment({
       teams: [
@@ -1084,6 +1311,7 @@ describe('Issue #180 — Versionamento de leituras e cancelamento manual em Team
       ],
       rpcHandler: async (name, args) => {
         if (name === 'list_church_team_roles') {
+          rolesReadsCount += 1;
           if (args.p_team_id === 'team-a') {
             return { data: [{ roles: [{ id: 'role-a', team_role_id: 'role-a', name: 'Bateria A', status: 'active' }] }], error: null };
           }
@@ -1098,7 +1326,14 @@ describe('Issue #180 — Versionamento de leituras e cancelamento manual em Team
     });
 
     const renderer = await mount(
-      React.createElement(AuthProvider, null, React.createElement(TeamsPage, { onBack: () => {} }))
+      React.createElement(
+        AuthProvider,
+        null,
+        React.createElement(TeamsPage, {
+          onBack: () => {},
+          onTeamOpPendingChange: (pending) => pendingEvents.push(pending),
+        })
+      )
     );
 
     // 1. Inicia exclusão na Equipe A e cancela a espera pelo modal
@@ -1126,25 +1361,141 @@ describe('Issue #180 — Versionamento de leituras e cancelamento manual em Team
     await act(async () => { findButtonByText(renderer.root, 'Excluir função').props.onClick(); });
     await act(async () => { findButtonByText(renderer.root, 'Confirmar Exclusão').props.onClick(); });
 
-    // 3. Resposta antiga da Equipe A chega DURANTE a operação ativa da Equipe B
+    const rolesReadsBeforeLateA = rolesReadsCount;
+
+    // 3. Resposta antiga da Equipe A (payload válido do contrato 033) chega DURANTE a operação ativa da Equipe B
     await act(async () => {
-      deleteADeferred.resolve({ data: { deleted_role_id: 'role-a', removed_qualification_ids: [] }, error: null });
+      deleteADeferred.resolve({
+        data: {
+          team_role_id: 'role-a',
+          deleted: true,
+          removed_assignment_ids: [],
+          removed_qualification_ids: [],
+        },
+        error: null,
+      });
       await new Promise((r) => setTimeout(r, 25));
     });
 
-    // A trava da Equipe B deve continuar ativa e o modal da Equipe B deve permanecer aberto
+    // A trava da Equipe B deve continuar ativa, o modal da Equipe B aberto e nenhuma recarga de A iniciada
     const textDuringB = visibleText(renderer.toJSON());
     assert.ok(textDuringB.includes('Aguarde a operação terminar.'), 'Resposta antiga de A não pode derrubar a trava da operação ativa em B');
-    assert.ok(!textDuringB.includes('Bateria A'), 'Resposta antiga de A não pode aparecer em B');
+    assert.ok(!textDuringB.includes('excluída!'), 'Resposta antiga de A não pode exibir sucesso em B');
+    assert.equal(rolesReadsCount, rolesReadsBeforeLateA, 'Resposta antiga de A não pode iniciar recarga de funções');
 
     // 4. Desmonta componente com a operação da Equipe B ainda pendente, e resolve depois
     await act(async () => {
       renderer.unmount();
     });
+    const readsAfterUnmount = rolesReadsCount;
+    const pendingEventsAfterUnmount = pendingEvents.length;
 
     await act(async () => {
-      deleteBDeferred.resolve({ data: { deleted_role_id: 'role-b', removed_qualification_ids: [] }, error: null });
+      deleteBDeferred.resolve({
+        data: {
+          team_role_id: 'role-b',
+          deleted: true,
+          removed_assignment_ids: [],
+          removed_qualification_ids: [],
+        },
+        error: null,
+      });
       await new Promise((r) => setTimeout(r, 25));
     });
+
+    assert.equal(rolesReadsCount, readsAfterUnmount, 'Resolução após desmontagem não pode iniciar nova recarga (NB-B)');
+    assert.equal(pendingEvents.length, pendingEventsAfterUnmount, 'Resolução após desmontagem não pode emitir onTeamOpPendingChange (NB-B)');
+  });
+
+  it('10. (B5) abrir modal de aptidões durante Atualizar lista descarta dados vencidos mas limpa refreshingRolesOnly e reabilita o botão', async () => {
+    const manualRefreshDeferred = deferred();
+    let rolesCallCount = 0;
+
+    setupEnvironment({
+      rpcHandler: async (name, args) => {
+        if (name === 'list_church_team_roles') {
+          rolesCallCount += 1;
+          if (rolesCallCount === 1) {
+            return {
+              data: [{ roles: [{ id: 'role-1', team_role_id: 'role-1', name: 'Bateria', status: 'active' }] }],
+              error: null,
+            };
+          }
+          if (rolesCallCount === 2) {
+            // 2a chamada (recarga pós-exclusão) falha para exibir o aviso + botão "Atualizar lista"
+            return { data: null, error: { message: 'Falha transitória na recarga' } };
+          }
+          // 3a chamada (clique em "Atualizar lista") fica pendente
+          return manualRefreshDeferred.promise;
+        }
+        if (name === 'list_team_members') {
+          return {
+            data: [{ members: [{ member_id: 'mem-1', display_name: 'Carlos' }] }],
+            error: null,
+          };
+        }
+        if (name === 'delete_team_role') {
+          return {
+            data: {
+              team_role_id: args.p_team_role_id,
+              deleted: true,
+              removed_assignment_ids: [],
+              removed_qualification_ids: [],
+            },
+            error: null,
+          };
+        }
+        return undefined;
+      },
+    });
+
+    const renderer = await mount(
+      React.createElement(AuthProvider, null, React.createElement(TeamsPage, { onBack: () => {} }))
+    );
+
+    const headerA = renderer.root.findAllByType('div').find(
+      (d) => typeof d.props.onClick === 'function' && visibleText(d).includes('Equipe A')
+    );
+    await act(async () => { headerA.props.onClick(); });
+    await flush();
+
+    // Exclui função; a recarga pós-exclusão falha, exibindo o botão "Atualizar lista"
+    await act(async () => { findButtonByText(renderer.root, 'Excluir função').props.onClick(); });
+    await act(async () => { findButtonByText(renderer.root, 'Confirmar Exclusão').props.onClick(); });
+    await flush();
+
+    const refreshListBtn = findButtonByText(renderer.root, 'Atualizar lista');
+    assert.ok(refreshListBtn, 'Botão Atualizar lista deve aparecer após falha na recarga');
+
+    // Clica em "Atualizar lista" (fica pendente)
+    await act(async () => { refreshListBtn.props.onClick(); });
+    assert.ok(visibleText(renderer.toJSON()).includes('Atualizando...'), 'Botão deve entrar em estado Atualizando...');
+
+    // Com a recarga pendente, abre o modal de aptidões (avança pageReadSeqRef)
+    const qualsBtn = renderer.root.findAllByType('button').find((b) => b.props.title === 'Gerenciar aptidões técnicas');
+    await act(async () => { qualsBtn.props.onClick(); });
+    await flush();
+
+    // Resolve a recarga pendente de funções
+    await act(async () => {
+      manualRefreshDeferred.resolve({
+        data: [{ roles: [{ id: 'role-stale', team_role_id: 'role-stale', name: 'Função Vencida B5', status: 'active' }] }],
+        error: null,
+      });
+      await new Promise((r) => setTimeout(r, 25));
+    });
+
+    // Fecha o modal de aptidões e confere o estado de "Atualizar lista"
+    const closeBtn = renderer.root.findAllByType('button').find((b) => visibleText(b).trim() === 'Fechar');
+    await act(async () => { closeBtn.props.onClick(); });
+
+    const text = visibleText(renderer.toJSON());
+    assert.ok(!text.includes('Função Vencida B5'), 'Dados da recarga invalidada por pageReadSeqRef devem ser descartados');
+    assert.ok(!text.includes('Atualizando...'), 'refreshingRolesOnly deve ser limpo mesmo quando pageReadSeqRef avançou (B5)');
+    const refreshListBtnAfter = findButtonByText(renderer.root, 'Atualizar lista');
+    assert.ok(refreshListBtnAfter, 'Botão Atualizar lista deve voltar ao rótulo normal (B5)');
+    assert.ok(!refreshListBtnAfter.props.disabled, 'Botão Atualizar lista deve voltar habilitado após o finally (B5)');
+
+    await act(async () => { renderer.unmount(); });
   });
 });

@@ -106,6 +106,7 @@ export default function TeamsPage({ onBack, onTeamOpPendingChange }) {
   const availableMembersReqSeqRef = useRef(0);
   const activeQualsMemberIdRef = useRef(null);
   const qualsModalSeqRef = useRef(0);
+  const rolesRefreshTokenRef = useRef(0);
 
   const handleSelectTeam = (nextTeamId) => {
     if (teamOpPending) return;
@@ -118,6 +119,7 @@ export default function TeamsPage({ onBack, onTeamOpPendingChange }) {
     pageReadSeqRef.current += 1;
     loadTeamsRequestRef.current += 1;
     qualsModalSeqRef.current += 1;
+    rolesRefreshTokenRef.current += 1;
     activeQualsMemberIdRef.current = null;
     setTeamOpPending(false);
     setIsSubmitting(false);
@@ -158,6 +160,7 @@ export default function TeamsPage({ onBack, onTeamOpPendingChange }) {
     teamOpSeqRef.current += 1;
     availableMembersReqSeqRef.current += 1;
     qualsModalSeqRef.current += 1;
+    rolesRefreshTokenRef.current += 1;
     activeQualsMemberIdRef.current = null;
     setTeams([]);
     setSelectedTeamId(null);
@@ -297,6 +300,7 @@ export default function TeamsPage({ onBack, onTeamOpPendingChange }) {
     pageReadSeqRef.current += 1;
     availableMembersReqSeqRef.current += 1;
     qualsModalSeqRef.current += 1;
+    rolesRefreshTokenRef.current += 1;
     activeQualsMemberIdRef.current = null;
     setSelectedRoleIds([]);
     setTeamRoles([]);
@@ -869,6 +873,7 @@ export default function TeamsPage({ onBack, onTeamOpPendingChange }) {
     managePending = false,
   }) => {
     const readSeq = ++pageReadSeqRef.current;
+    const refreshToken = ++rolesRefreshTokenRef.current;
     const reqUserId = currentUserId;
     const opSeq = managePending ? ++teamOpSeqRef.current : teamOpSeqRef.current;
     if (managePending) {
@@ -901,7 +906,7 @@ export default function TeamsPage({ onBack, onTeamOpPendingChange }) {
       }
       return { applied: false, roles: null };
     } finally {
-      if (isMountedRef.current && pageReadSeqRef.current === readSeq) {
+      if (isMountedRef.current && rolesRefreshTokenRef.current === refreshToken) {
         setRefreshingRolesOnly(false);
       }
       if (managePending && isMountedRef.current && teamOpSeqRef.current === opSeq) {
