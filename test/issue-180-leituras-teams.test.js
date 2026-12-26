@@ -606,11 +606,18 @@ describe('Issue #180 — Versionamento de leituras e cancelamento manual em Team
     });
     assert.ok(!visibleText(renderer.toJSON()).includes('Guitarra B'), 'Troca de equipe deve permanecer bloqueada');
 
-    // Clica no botão manual "Cancelar espera"
-    const cancelWaitBtn = findButtonByText(renderer.root, 'Cancelar espera');
-    assert.ok(cancelWaitBtn, 'Botão Cancelar espera deve aparecer durante a trava');
+    // Clica no botão manual "Cancelar espera" DENTRO do modal ativo (.modal-backdrop), não no banner atrás do overlay
+    const modalBackdrop = renderer.root.findAllByType('div').find(
+      (d) => d.props.className === 'modal-backdrop'
+    );
+    assert.ok(modalBackdrop, 'Modal fixo de exclusão deve estar aberto durante a espera');
+    const modalCancelWaitBtn = modalBackdrop.findAllByType('button').find(
+      (b) => visibleText(b).includes('Cancelar espera')
+    );
+    assert.ok(modalCancelWaitBtn, 'Botão Cancelar espera deve estar dentro do modal ativo durante a espera (B1)');
+    assert.ok(!modalCancelWaitBtn.props.disabled, 'Botão Cancelar espera dentro do modal deve estar habilitado');
     await act(async () => {
-      cancelWaitBtn.props.onClick();
+      modalCancelWaitBtn.props.onClick();
     });
 
     text = visibleText(renderer.toJSON());
@@ -730,6 +737,414 @@ describe('Issue #180 — Versionamento de leituras e cancelamento manual em Team
 
     await act(async () => {
       renderer.unmount();
+    });
+  });
+
+  it('6. (B2) cancelar espera durante recarga de detalhes após adicionar integrante limpa loadingDetails e descarta loadTeams da operação', async () => {
+    const reloadRolesDeferred = deferred();
+    const reloadTeamsDeferred = deferred();
+    let memberAdded = false;
+    let teamsCallsAfterAdd = 0;
+
+    setupEnvironment({
+      rpcHandler: async (name, args) => {
+        if (name === 'list_church_teams') {
+          if (memberAdded) {
+            teamsCallsAfterAdd += 1;
+            return reloadTeamsDeferred.promise;
+          }
+          return {
+            data: [{
+              teams: [{
+                id: 'team-a',
+                team_id: 'team-a',
+                name: 'Equipe A Original',
+                leader_member_id: 'm-la',
+                leader_name: 'Líder A',
+                version: 1,
+              }],
+            }],
+            error: null,
+          };
+        }
+        if (name === 'list_church_members_admin') {
+          return {
+            data: [{ items: [{ member_id: 'mem-novo', display_name: 'João Novo' }] }],
+            error: null,
+          };
+        }
+        if (name === 'list_church_team_roles') {
+          if (memberAdded) {
+            return reloadRolesDeferred.promise;
+          }
+          return { data: [{ roles: [{ id: 'role-1', team_role_id: 'role-1', name: 'Bateria', status: 'active' }] }], error: null };
+        }
+        if (name === 'add_team_member') {
+          memberAdded = true;
+          return {
+            data: [{
+              command_id: args.p_command_id,
+              church_id: args.p_church_id,
+              action: 'add_team_member',
+              result_entity_id: 'tm-1',
+              created_at: new Date().toISOString(),
+              result_payload: { membership_id: 'tm-1', team_id: 'team-a', member_id: 'mem-novo' },
+            }],
+            error: null,
+          };
+        }
+        return undefined;
+      },
+    });
+
+    const renderer = await mount(
+      React.createElement(AuthProvider, null, React.createElement(TeamsPage, { onBack: () => {} }))
+    );
+
+    // Expande Equipe A
+    const headerA = renderer.root.findAllByType('div').find(
+      (d) => typeof d.props.onClick === 'function' && visibleText(d).includes('Equipe A Original')
+    );
+    await act(async () => {
+      headerA.props.onClick();
+    });
+    await flush();
+
+    // Seleciona João Novo e submete o formulário de adicionar integrante
+    const memberSelect = renderer.root.findByType('select');
+    await act(async () => {
+      memberSelect.props.onChange({ target: { value: 'mem-novo' } });
+    });
+
+    const addMemberForm = renderer.root.findAllByType('form').find((f) => visibleText(f).includes('Selecione um membro'));
+    assert.ok(addMemberForm, 'Formulário de adicionar integrante deve existir');
+    await act(async () => {
+      addMemberForm.props.onSubmit({ preventDefault() {} });
+      await new Promise((r) => setTimeout(r, 25));
+    });
+
+    // Agora handleAddMember está aguardando loadTeamDetails (reloadRolesDeferred pendente)
+    let text = visibleText(renderer.toJSON());
+    assert.ok(text.includes('Carregando detalhes...'), 'Recarga de detalhes deve estar em andamento');
+    assert.ok(text.includes('Aguarde a operação terminar.'), 'Trava deve estar ativa durante a recarga');
+
+    // Usuário cancela a espera durante a recarga
+    const cancelWaitBtn = findButtonByText(renderer.root, 'Cancelar espera');
+    assert.ok(cancelWaitBtn, 'Botão Cancelar espera deve aparecer durante a recarga');
+    await act(async () => {
+      cancelWaitBtn.props.onClick();
+    });
+
+    text = visibleText(renderer.toJSON());
+    assert.ok(!text.includes('Carregando detalhes...'), 'Cancelar espera deve limpar loadingDetails imediatamente (B2)');
+    assert.ok(text.includes('Espera cancelada.'));
+
+    // Resolve a recarga vencida — não deve deixar loadingDetails preso nem chamar/publicar loadTeams da op cancelada
+    await act(async () => {
+      reloadRolesDeferred.resolve({
+        data: [{ roles: [{ id: 'role-stale', team_role_id: 'role-stale', name: 'Função Vencida', status: 'active' }] }],
+        error: null,
+      });
+      await new Promise((r) => setTimeout(r, 25));
+    });
+
+    assert.equal(teamsCallsAfterAdd, 0, 'Operação cancelada não pode disparar loadTeams após cancelamento');
+
+    await act(async () => {
+      renderer.unmount();
+    });
+  });
+
+  it('7. (B3) fechar o modal de aptidões antes da resposta de conceder/revogar impede releitura, repovoamento e erro tardio', async () => {
+    const grantDeferred = deferred();
+    const revokeDeferred = deferred();
+    let qualReadCalls = 0;
+    let lastGrantArgs = null;
+
+    setupEnvironment({
+      rpcHandler: async (name, args) => {
+        if (name === 'list_church_team_roles') {
+          return {
+            data: [{
+              roles: [
+                { id: 'role-1', team_role_id: 'role-1', name: 'Bateria', status: 'active' },
+                { id: 'role-2', team_role_id: 'role-2', name: 'Teclado', status: 'active' },
+              ],
+            }],
+            error: null,
+          };
+        }
+        if (name === 'list_team_members') {
+          return {
+            data: [{ members: [{ member_id: 'mem-1', display_name: 'Maria' }] }],
+            error: null,
+          };
+        }
+        if (name === 'list_member_qualifications') {
+          qualReadCalls += 1;
+          // Inicialmente Maria só tem role-2 habilitada
+          return {
+            data: [{ qualifications: [{ team_id: 'team-a', team_role_id: 'role-2', status: 'active' }] }],
+            error: null,
+          };
+        }
+        if (name === 'grant_member_qualification') {
+          lastGrantArgs = args;
+          return grantDeferred.promise;
+        }
+        if (name === 'revoke_member_qualification') {
+          return revokeDeferred.promise;
+        }
+        return undefined;
+      },
+    });
+
+    const renderer = await mount(
+      React.createElement(AuthProvider, null, React.createElement(TeamsPage, { onBack: () => {} }))
+    );
+
+    const headerA = renderer.root.findAllByType('div').find(
+      (d) => typeof d.props.onClick === 'function' && visibleText(d).includes('Equipe A')
+    );
+    await act(async () => {
+      headerA.props.onClick();
+    });
+    await flush();
+
+    // Caso A: sucesso de grant após fechar o modal não pode disparar releitura
+    const qualsBtn = renderer.root.findAllByType('button').find((b) => b.props.title === 'Gerenciar aptidões técnicas');
+    await act(async () => {
+      qualsBtn.props.onClick();
+    });
+    await flush();
+    const callsBeforeGrant = qualReadCalls;
+
+    const grantBtn = renderer.root.findAllByType('button').find((b) => visibleText(b).trim() === 'Conceder');
+    assert.ok(grantBtn, 'Botão Conceder deve existir');
+    await act(async () => {
+      grantBtn.props.onClick();
+    });
+
+    // Fecha o modal ANTES de grantDeferred resolver
+    const closeBtn = renderer.root.findAllByType('button').find((b) => visibleText(b).trim() === 'Fechar');
+    await act(async () => {
+      closeBtn.props.onClick();
+    });
+
+    // Resolve grant com sucesso — não deve iniciar releitura de qualificações nem exibir sucesso do modal fechado
+    await act(async () => {
+      grantDeferred.resolve({
+        data: [{
+          command_id: lastGrantArgs.p_command_id,
+          church_id: lastGrantArgs.p_church_id,
+          action: 'grant_member_qualification',
+          result_entity_id: 'qual-1',
+          created_at: new Date().toISOString(),
+          result_payload: { qualification_id: 'qual-1', team_id: 'team-a', team_role_id: 'role-1' },
+        }],
+        error: null,
+      });
+      await new Promise((r) => setTimeout(r, 25));
+    });
+
+    assert.equal(qualReadCalls, callsBeforeGrant, 'Fechar modal antes da resposta de grant não pode disparar releitura (B3)');
+
+    // Caso B: erro (throw) em revoke após fechar o modal não pode publicar errorMsg
+    const qualsBtn2 = renderer.root.findAllByType('button').find((b) => b.props.title === 'Gerenciar aptidões técnicas');
+    await act(async () => {
+      qualsBtn2.props.onClick();
+    });
+    await flush();
+
+    const revokeBtn = renderer.root.findAllByType('button').find((b) => visibleText(b).trim() === 'Revogar');
+    assert.ok(revokeBtn, 'Botão Revogar deve existir');
+    await act(async () => {
+      revokeBtn.props.onClick();
+    });
+
+    const closeBtn2 = renderer.root.findAllByType('button').find((b) => visibleText(b).trim() === 'Fechar');
+    await act(async () => {
+      closeBtn2.props.onClick();
+    });
+
+    await act(async () => {
+      revokeDeferred.reject(new Error('Falha tardia após fechar modal'));
+      await new Promise((r) => setTimeout(r, 25));
+    });
+
+    const text = visibleText(renderer.toJSON());
+    assert.ok(!text.includes('Falha tardia após fechar modal'), 'Erro tardio de revoke após fechar modal não pode publicar errorMsg (B3)');
+
+    await act(async () => {
+      renderer.unmount();
+    });
+  });
+
+  it('8. (B4) loadAvailableMembers descarta resposta tardia da igreja anterior e não dispara fallback após troca de igreja', async () => {
+    const churchAAdminMembersDeferred = deferred();
+    let fallbackCalledForChurchA = false;
+    let currentChurchAccess = {
+      church_id: 'church-a',
+      church_name: 'Igreja A',
+      member_id: 'm-a',
+      is_admin: true,
+      status: 'active',
+    };
+
+    setupEnvironment({
+      rpcHandler: async (name, args) => {
+        if (name === 'get_my_church_access') {
+          return { data: [currentChurchAccess], error: null };
+        }
+        if (name === 'list_church_teams') {
+          if (args.p_church_id === 'church-a') {
+            return { data: [{ teams: [{ id: 'team-a', team_id: 'team-a', name: 'Equipe A', leader_member_id: 'm-a', version: 1 }] }], error: null };
+          }
+          return { data: [{ teams: [{ id: 'team-b', team_id: 'team-b', name: 'Equipe B', leader_member_id: 'm-b', version: 1 }] }], error: null };
+        }
+        if (name === 'list_church_members_admin') {
+          if (args.p_church_id === 'church-a') {
+            return churchAAdminMembersDeferred.promise;
+          }
+          return {
+            data: [{ items: [{ member_id: 'mem-b', display_name: 'Membro da Igreja B' }] }],
+            error: null,
+          };
+        }
+        if (name === 'list_church_members_for_team') {
+          if (args.p_church_id === 'church-a') {
+            fallbackCalledForChurchA = true;
+            return { data: [{ members: [{ member_id: 'mem-a-fallback', display_name: 'Membro Vazado Igreja A' }] }], error: null };
+          }
+          return { data: [{ members: [] }], error: null };
+        }
+        return undefined;
+      },
+    });
+
+    const renderer = await mount(
+      React.createElement(AuthProvider, null, React.createElement(TeamsPage, { onBack: () => {} }))
+    );
+
+    // Expande Equipe A para disparar loadAvailableMembers da Igreja A (pendente)
+    const headerA = renderer.root.findAllByType('div').find(
+      (d) => typeof d.props.onClick === 'function' && visibleText(d).includes('Equipe A')
+    );
+    await act(async () => {
+      headerA.props.onClick();
+    });
+    await flush();
+
+    // Troca para Igreja B via foco
+    currentChurchAccess = {
+      church_id: 'church-b',
+      church_name: 'Igreja B',
+      member_id: 'm-b',
+      is_admin: true,
+      status: 'active',
+    };
+    await act(async () => {
+      globalThis.window.dispatchEvent({ type: 'focus' });
+      await new Promise((r) => setTimeout(r, 60));
+    });
+
+    // Expande Equipe B na Igreja B
+    const headerB = renderer.root.findAllByType('div').find(
+      (d) => typeof d.props.onClick === 'function' && visibleText(d).includes('Equipe B')
+    );
+    await act(async () => {
+      headerB.props.onClick();
+    });
+    await flush();
+
+    // Resolve list_church_members_admin da Igreja A com vazio (o que dispararia fallback se não validasse contexto antes!)
+    await act(async () => {
+      churchAAdminMembersDeferred.resolve({ data: [{ items: [] }], error: null });
+      await new Promise((r) => setTimeout(r, 25));
+    });
+
+    assert.equal(fallbackCalledForChurchA, false, 'Fallback list_church_members_for_team da Igreja A não pode rodar após troca para Igreja B (B4)');
+    const text = visibleText(renderer.toJSON());
+    assert.ok(text.includes('Membro da Igreja B'), 'Membros disponíveis da Igreja B devem permanecer');
+    assert.ok(!text.includes('Membro Vazado Igreja A'), 'Membros da Igreja A não podem contaminar Igreja B (B4)');
+
+    await act(async () => {
+      renderer.unmount();
+    });
+  });
+
+  it('9. (NB1) resposta antiga durante nova operação em outra equipe e após desmontagem é descartada com segurança', async () => {
+    const deleteADeferred = deferred();
+    const deleteBDeferred = deferred();
+
+    setupEnvironment({
+      teams: [
+        { id: 'team-a', team_id: 'team-a', name: 'Equipe A', leader_member_id: 'm-la', leader_name: 'Líder A', version: 1 },
+        { id: 'team-b', team_id: 'team-b', name: 'Equipe B', leader_member_id: 'm-lb', leader_name: 'Líder B', version: 1 },
+      ],
+      rpcHandler: async (name, args) => {
+        if (name === 'list_church_team_roles') {
+          if (args.p_team_id === 'team-a') {
+            return { data: [{ roles: [{ id: 'role-a', team_role_id: 'role-a', name: 'Bateria A', status: 'active' }] }], error: null };
+          }
+          return { data: [{ roles: [{ id: 'role-b', team_role_id: 'role-b', name: 'Guitarra B', status: 'active' }] }], error: null };
+        }
+        if (name === 'delete_team_role') {
+          if (args.p_team_role_id === 'role-a') return deleteADeferred.promise;
+          if (args.p_team_role_id === 'role-b') return deleteBDeferred.promise;
+        }
+        return undefined;
+      },
+    });
+
+    const renderer = await mount(
+      React.createElement(AuthProvider, null, React.createElement(TeamsPage, { onBack: () => {} }))
+    );
+
+    // 1. Inicia exclusão na Equipe A e cancela a espera pelo modal
+    const headerA = renderer.root.findAllByType('div').find(
+      (d) => typeof d.props.onClick === 'function' && visibleText(d).includes('Equipe A')
+    );
+    await act(async () => { headerA.props.onClick(); });
+    await flush();
+
+    await act(async () => { findButtonByText(renderer.root, 'Excluir função').props.onClick(); });
+    await act(async () => { findButtonByText(renderer.root, 'Confirmar Exclusão').props.onClick(); });
+
+    const modalA = renderer.root.findAllByType('div').find((d) => d.props.className === 'modal-backdrop');
+    const cancelModalA = modalA.findAllByType('button').find((b) => visibleText(b).includes('Cancelar espera'));
+    assert.ok(cancelModalA, 'Botão Cancelar espera deve estar no modal da Equipe A');
+    await act(async () => { cancelModalA.props.onClick(); });
+
+    // 2. Troca para Equipe B e inicia nova exclusão em Equipe B
+    const headerB = renderer.root.findAllByType('div').find(
+      (d) => typeof d.props.onClick === 'function' && visibleText(d).includes('Equipe B')
+    );
+    await act(async () => { headerB.props.onClick(); });
+    await flush();
+
+    await act(async () => { findButtonByText(renderer.root, 'Excluir função').props.onClick(); });
+    await act(async () => { findButtonByText(renderer.root, 'Confirmar Exclusão').props.onClick(); });
+
+    // 3. Resposta antiga da Equipe A chega DURANTE a operação ativa da Equipe B
+    await act(async () => {
+      deleteADeferred.resolve({ data: { deleted_role_id: 'role-a', removed_qualification_ids: [] }, error: null });
+      await new Promise((r) => setTimeout(r, 25));
+    });
+
+    // A trava da Equipe B deve continuar ativa e o modal da Equipe B deve permanecer aberto
+    const textDuringB = visibleText(renderer.toJSON());
+    assert.ok(textDuringB.includes('Aguarde a operação terminar.'), 'Resposta antiga de A não pode derrubar a trava da operação ativa em B');
+    assert.ok(!textDuringB.includes('Bateria A'), 'Resposta antiga de A não pode aparecer em B');
+
+    // 4. Desmonta componente com a operação da Equipe B ainda pendente, e resolve depois
+    await act(async () => {
+      renderer.unmount();
+    });
+
+    await act(async () => {
+      deleteBDeferred.resolve({ data: { deleted_role_id: 'role-b', removed_qualification_ids: [] }, error: null });
+      await new Promise((r) => setTimeout(r, 25));
     });
   });
 });
