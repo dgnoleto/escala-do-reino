@@ -41,6 +41,7 @@ Migração 032 **não será aplicada no PILOTO (`jvpctgqudvjealzileib`) nesta sp
 | Atualização dos critérios no corpo da #148 | Aguardando autorização do responsável | Ação separada |
 | Encerramento da Sprint 4 | Não há registro de encerramento em `main` | Verificar com o responsável |
 | Resultado histórico do replay de saída | Pode diferir do estado atual se o operador for readmitido | Limite registrado no PR e na issue |
+| Leituras por equipe sem controle de versão (#180) | Respostas vencidas em TeamsPage, anteriores à #152, expostas pela exclusão de função (#152) | Issue #180, fora do escopo da #152 |
 
 ## 5. Limites
 
