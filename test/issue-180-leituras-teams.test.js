@@ -934,10 +934,29 @@ describe('Issue #180 — Versionamento de leituras e cancelamento manual em Team
 
     // loadTeamDetails já resolveu e loadTeams({ opSeq }) está em voo
     assert.equal(teamsCallsAfterAdd, 1, 'loadTeams da operação deve estar em voo');
+    assert.ok(
+      visibleText(renderer.toJSON()).includes('Carregando equipes...'),
+      'Indicador Carregando equipes... deve estar visível enquanto loadTeams está em voo'
+    );
 
     const cancelWaitBtn = findButtonByText(renderer.root, 'Cancelar espera');
     assert.ok(cancelWaitBtn, 'Botão Cancelar espera deve aparecer enquanto loadTeams da op está em voo');
     await act(async () => { cancelWaitBtn.props.onClick(); });
+
+    // Imediatamente após o cancelamento, com reloadTeamsDeferred AINDA pendente, o carregamento deve ter sumido
+    const textImmediatelyAfterCancel = visibleText(renderer.toJSON());
+    assert.ok(
+      !textImmediatelyAfterCancel.includes('Carregando equipes...'),
+      'Carregando equipes... deve sumir imediatamente após cancelar, mesmo com a promessa ainda pendente'
+    );
+    assert.ok(
+      !textImmediatelyAfterCancel.includes('Carregando detalhes...'),
+      'Carregando detalhes... não pode permanecer ativo após cancelar'
+    );
+    assert.ok(
+      textImmediatelyAfterCancel.includes('Equipe A Estável'),
+      'Lista original deve voltar visível imediatamente após cancelar'
+    );
 
     // Resposta tardia de loadTeams chega após o cancelamento — deve ser descartada
     await act(async () => {
@@ -1201,6 +1220,45 @@ describe('Issue #180 — Versionamento de leituras e cancelamento manual em Team
 
     text = visibleText(renderer.toJSON());
     assert.ok(!text.includes('Aptidão técnica homologada com sucesso!'), 'Fechar modal durante releitura não pode aplicar sucesso tardio');
+
+    // (3) Fechamento do modal DURANTE a releitura de aptidões seguido de REJEIÇÃO tardia (catch)
+    await act(async () => {
+      renderer.root.findAllByType('button').find((b) => b.props.title === 'Gerenciar aptidões técnicas').props.onClick();
+    });
+    await flush();
+
+    const inFlightFailingReRead = deferred();
+    nextQualReadDeferred = inFlightFailingReRead;
+    const grantBtn3 = renderer.root.findAllByType('button').find((b) => visibleText(b).trim() === 'Conceder');
+    await act(async () => {
+      grantBtn3.props.onClick();
+      await new Promise((r) => setTimeout(r, 20));
+    });
+
+    // Fecha o modal enquanto a releitura ainda está pendente
+    const closeBtn3 = renderer.root.findAllByType('button').find((b) => visibleText(b).trim() === 'Fechar');
+    await act(async () => { closeBtn3.props.onClick(); });
+
+    // Rejeita a promessa da releitura depois do fechamento do modal
+    await act(async () => {
+      inFlightFailingReRead.reject(new Error('Falha tardia na releitura com modal fechado'));
+      await new Promise((r) => setTimeout(r, 25));
+    });
+
+    const textAfterLateReject = visibleText(renderer.toJSON());
+    assert.ok(
+      !textAfterLateReject.includes('Falha tardia na releitura com modal fechado'),
+      'Erro tardio (catch) na releitura após fechar o modal não pode ser publicado'
+    );
+    assert.ok(
+      !textAfterLateReject.includes('Habilitação e homologação'),
+      'Modal fechado não pode ser reaberto nem repovoado após erro tardio'
+    );
+    assert.equal(
+      renderer.root.findAllByType('div').filter((d) => d.props.className === 'modal-backdrop').length,
+      0,
+      'Nenhum backdrop de modal deve reaparecer após erro tardio'
+    );
 
     await act(async () => { renderer.unmount(); });
   });
