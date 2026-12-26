@@ -44,6 +44,7 @@ declare
   v_assignment_ids uuid[];
   v_qualification_ids uuid[];
   v_result jsonb;
+  v_locked_event_id uuid;
 begin
   if v_uid is null then
     raise exception 'Não autenticado.' using errcode = '28000';
@@ -104,6 +105,25 @@ begin
   if not found then
     raise exception 'Função não encontrada nesta igreja.' using errcode = 'P0002';
   end if;
+
+  -- 3b. Bloqueia os eventos das escalas desta função antes de revalidar o status.
+  -- Ordem ascendente por id e posterior a members/teams, conforme a ordem canônica
+  -- usada por start_event e replace_event_participant (015). Sem este bloqueio, um
+  -- start_event concorrente podia marcar o evento como em andamento depois da leitura
+  -- do bloqueio e antes da remoção das escalas.
+  for v_locked_event_id in
+    select distinct e.id
+    from app_private.assignments a
+    join app_private.events e on e.church_id = a.church_id and e.id = a.event_id
+    where a.church_id = p_church_id
+      and a.team_role_id = p_team_role_id
+    order by e.id
+  loop
+    perform 1
+    from app_private.events e
+    where e.church_id = p_church_id and e.id = v_locked_event_id
+    for update;
+  end loop;
 
   -- 4. Bloqueio: escala em evento concluído, cancelado ou em andamento
   select count(*) into v_blocking_count
