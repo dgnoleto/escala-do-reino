@@ -174,11 +174,15 @@ export function isDefinitiveLiturgicalError(error) {
   // P0022 = Membro lidera ministério ativo
   // P0023 = Membro lidera liturgia em evento ativo
   // P0024 = Membro escalado ou nominalmente responsável em evento ativo
+  // 23503 = Violação de chave estrangeira (ex: vínculo externo referenciando escala do conjunto)
   // P0025 = Evento com horário expirado sem encerramento formal ou conflito de agenda
+  // P0026 = Função técnica usada em evento concluído/cancelado/em andamento ou com escala futura ativa (exclusão bloqueada; usar inativação)
+  // P0027 = Função técnica vinculada a escalas futuras substituídas (exige confirmação explícita)
   if ([
-    '40001', '42501', '22000', '22004', '23505', '23514',
+    '40001', '42501', '22000', '22004', '22023', '23503', '23505', '23514',
     'P0002', 'P0004', 'P0015', 'P0016', 'P0018',
-    'P0019', 'P0020', 'P0021', 'P0022', 'P0023', 'P0024', 'P0025'
+    'P0019', 'P0020', 'P0021', 'P0022', 'P0023', 'P0024', 'P0025',
+    'P0026', 'P0027'
   ].includes(code)) {
     return true;
   }
@@ -192,6 +196,7 @@ export function isDefinitiveLiturgicalError(error) {
     msg.includes('não autenticado') ||
     msg.includes('não autorizado') ||
     msg.includes('apenas administradores') ||
+    msg.includes('exclusiva de administradores') ||
     msg.includes('apenas o líder') ||
     msg.includes('apenas o líder da liturgia') ||
     msg.includes('membro inativo') ||
@@ -204,7 +209,9 @@ export function isDefinitiveLiturgicalError(error) {
     msg.includes('p0022') ||
     msg.includes('p0023') ||
     msg.includes('p0024') ||
-    msg.includes('p0025')
+    msg.includes('p0025') ||
+    msg.includes('p0026') ||
+    msg.includes('p0027')
   ) {
     return true;
   }
@@ -410,6 +417,227 @@ export async function createTeamRole({ supabase, churchId, commandId, teamId, na
       p_description: description || null,
     },
   });
+}
+
+/**
+ * Formata mensagem clara em português para erros das RPCs de exclusão e inativação
+ * de função técnica (migração 033 — Issue #152).
+ *
+ * @param {object|Error|string|null} error
+ * @param {{ action?: 'delete' | 'inactivate' }} [options]
+ * @returns {string}
+ */
+export function formatTeamRoleActionErrorMessage(error, { action = 'delete' } = {}) {
+  const extracted = extractRpcErrorInfo(error);
+  const code = String(extracted.code || '');
+  const rawMsg = typeof error === 'string' ? error : String(extracted.message || error?.message || '');
+  const lower = rawMsg.toLowerCase();
+
+  if (code === 'P0026') {
+    if (lower.includes('escala futura ativa')) {
+      return 'Esta função possui escala futura ativa e não pode ser excluída. Utilize a inativação.';
+    }
+    return 'Esta função foi usada em evento concluído, cancelado ou em andamento e não pode ser excluída. Utilize a inativação.';
+  }
+
+  if (code === 'P0027') {
+    return 'Esta função está vinculada a escalas futuras substituídas. Confirme a remoção dessas escalas futuras para concluir a exclusão.';
+  }
+
+  if (code === '40001' || /concorr|serialization_failure/i.test(lower)) {
+    return 'As escalas desta função mudaram durante a operação. Tente novamente.';
+  }
+
+  if (code === '42501') {
+    return 'Operação exclusiva de administradores ativos desta igreja.';
+  }
+
+  if (code === '28000') {
+    return 'Sessão não autenticada ou expirada. Faça login novamente.';
+  }
+
+  if (code === 'P0002') {
+    return 'Função técnica não encontrada nesta igreja.';
+  }
+
+  if (code === '23503') {
+    return 'Esta função está vinculada a escalas em uso e não pode ser excluída no momento. Tente novamente após revisão das escalas.';
+  }
+
+  if (code === '23505') {
+    return 'Este comando já foi utilizado com outros parâmetros.';
+  }
+
+  if (code === 'PGRST202' || code === '42883' || lower.includes('could not find the function')) {
+    return 'Serviço de gerenciamento de funções técnicas indisponível no servidor.';
+  }
+
+  if (rawMsg.trim() && !rawMsg.includes('TypeError') && !rawMsg.includes('ReferenceError') && rawMsg.length < 180) {
+    return rawMsg;
+  }
+
+  return action === 'inactivate'
+    ? 'Não foi possível inativar a função técnica. Tente novamente.'
+    : 'Não foi possível excluir a função técnica. Tente novamente.';
+}
+
+/**
+ * Exclui uma função técnica do cadastro da equipe via RPC da migração 033 (Exclusivo Administrador).
+ * Trata diretamente o retorno jsonb da 033 ({ team_role_id, deleted, removed_assignment_ids, removed_qualification_ids }),
+ * sem reutilizar validateLiturgicalReceipt da 015.
+ */
+export async function deleteTeamRole({
+  supabase,
+  churchId,
+  commandId,
+  teamRoleId,
+  confirmFutureRemoval = false,
+}) {
+  if (!supabase || !churchId || !commandId || !teamRoleId) {
+    return {
+      status: 'DEFINITIVE_ERROR',
+      code: '22023',
+      message: 'Parâmetros obrigatórios ausentes para exclusão de função técnica.',
+    };
+  }
+
+  const normalizedConfirm = Boolean(confirmFutureRemoval);
+
+  try {
+    const { data, error } = await supabase.rpc('delete_team_role', {
+      p_church_id: churchId,
+      p_command_id: commandId,
+      p_team_role_id: teamRoleId,
+      p_confirm_future_removal: normalizedConfirm,
+    });
+
+    if (error) {
+      const extracted = extractRpcErrorInfo(error);
+      const code = extracted.code || null;
+      const errMessage = extracted.message || error.message || '';
+      const isConcurrency = code === '40001' || /concorr|serialization_failure/i.test(errMessage);
+      return {
+        status: isDefinitiveLiturgicalError(error) ? 'DEFINITIVE_ERROR' : 'UNCERTAIN',
+        error,
+        code,
+        concurrencyConflict: isConcurrency,
+        requiresFutureConfirmation: code === 'P0027',
+        blockedRequiresInactivation: code === 'P0026',
+        message: formatTeamRoleActionErrorMessage(error, { action: 'delete' }),
+      };
+    }
+
+    const payload = Array.isArray(data) ? data[0] : data;
+    const isValidPayload =
+      Boolean(payload) &&
+      typeof payload === 'object' &&
+      !Array.isArray(payload) &&
+      String(payload.team_role_id) === String(teamRoleId) &&
+      payload.deleted === true &&
+      Array.isArray(payload.removed_assignment_ids) &&
+      Array.isArray(payload.removed_qualification_ids);
+
+    if (!isValidPayload) {
+      return {
+        status: 'UNCERTAIN',
+        message: 'Resposta recebida sem confirmação compatível para exclusão da função técnica.',
+      };
+    }
+
+    return {
+      status: 'SUCCESS',
+      data: payload,
+    };
+  } catch (err) {
+    const extracted = extractRpcErrorInfo(err);
+    const code = extracted.code || null;
+    const errMessage = extracted.message || err?.message || '';
+    const isConcurrency = code === '40001' || /concorr|serialization_failure/i.test(errMessage);
+    return {
+      status: isDefinitiveLiturgicalError(err) ? 'DEFINITIVE_ERROR' : 'UNCERTAIN',
+      error: err,
+      code,
+      concurrencyConflict: isConcurrency,
+      requiresFutureConfirmation: code === 'P0027',
+      blockedRequiresInactivation: code === 'P0026',
+      message: formatTeamRoleActionErrorMessage(err, { action: 'delete' }),
+    };
+  }
+}
+
+/**
+ * Inativa uma função técnica do cadastro da equipe via RPC da migração 033 (Exclusivo Administrador).
+ * Trata diretamente o retorno jsonb da 033 ({ team_role_id, status: 'inactive', already_inactive }),
+ * sem reutilizar validateLiturgicalReceipt da 015.
+ */
+export async function inactivateTeamRole({
+  supabase,
+  churchId,
+  commandId,
+  teamRoleId,
+}) {
+  if (!supabase || !churchId || !commandId || !teamRoleId) {
+    return {
+      status: 'DEFINITIVE_ERROR',
+      code: '22023',
+      message: 'Parâmetros obrigatórios ausentes para inativação de função técnica.',
+    };
+  }
+
+  try {
+    const { data, error } = await supabase.rpc('inactivate_team_role', {
+      p_church_id: churchId,
+      p_command_id: commandId,
+      p_team_role_id: teamRoleId,
+    });
+
+    if (error) {
+      const extracted = extractRpcErrorInfo(error);
+      const code = extracted.code || null;
+      const errMessage = extracted.message || error.message || '';
+      const isConcurrency = code === '40001' || /concorr|serialization_failure/i.test(errMessage);
+      return {
+        status: isDefinitiveLiturgicalError(error) ? 'DEFINITIVE_ERROR' : 'UNCERTAIN',
+        error,
+        code,
+        concurrencyConflict: isConcurrency,
+        message: formatTeamRoleActionErrorMessage(error, { action: 'inactivate' }),
+      };
+    }
+
+    const payload = Array.isArray(data) ? data[0] : data;
+    const isValidPayload =
+      Boolean(payload) &&
+      typeof payload === 'object' &&
+      !Array.isArray(payload) &&
+      String(payload.team_role_id) === String(teamRoleId) &&
+      payload.status === 'inactive' &&
+      typeof payload.already_inactive === 'boolean';
+
+    if (!isValidPayload) {
+      return {
+        status: 'UNCERTAIN',
+        message: 'Resposta recebida sem confirmação compatível para inativação da função técnica.',
+      };
+    }
+
+    return {
+      status: 'SUCCESS',
+      data: payload,
+    };
+  } catch (err) {
+    const extracted = extractRpcErrorInfo(err);
+    const code = extracted.code || null;
+    const errMessage = extracted.message || err?.message || '';
+    const isConcurrency = code === '40001' || /concorr|serialization_failure/i.test(errMessage);
+    return {
+      status: isDefinitiveLiturgicalError(err) ? 'DEFINITIVE_ERROR' : 'UNCERTAIN',
+      error: err,
+      code,
+      concurrencyConflict: isConcurrency,
+      message: formatTeamRoleActionErrorMessage(err, { action: 'inactivate' }),
+    };
+  }
 }
 
 /**

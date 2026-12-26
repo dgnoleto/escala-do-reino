@@ -44,6 +44,7 @@ function AppContextWrapper({ children }) {
 export default function ChurchHomePage() {
   const { session, sessionId, churchAccess, availableAccesses, selectChurch, signOut, refreshAccess, recordCreationConfirmation, reloadChurchAccess } = useAuth();
   const [currentView, setCurrentView] = useState('home');
+  const [churchSwitchDisabled, setChurchSwitchDisabled] = useState(false);
   const [isCreateModalOpen, setIsCreateModalOpen] = useState(false);
 
   // Consulta de elegibilidade global para membros básicos
@@ -129,7 +130,14 @@ export default function ChurchHomePage() {
 
   // Navegação para a tela de ministérios e equipes (Admin ou Membro)
   if (currentView === 'teams') {
-    return <TeamsPage onBack={() => setCurrentView('home')} />;
+    return (
+      <TeamsPage
+        onBack={() => {
+          if (!churchSwitchDisabled) setCurrentView('home');
+        }}
+        onTeamOpPendingChange={setChurchSwitchDisabled}
+      />
+    );
   }
 
   // Navegação para cadastros administrativos e modelos litúrgicos
@@ -167,10 +175,19 @@ export default function ChurchHomePage() {
         </div>
 
         {availableAccesses && availableAccesses.length > 1 && (
-          <div className="church-home-switch-bar" style={{ display: 'flex', justifyContent: 'flex-end', marginBottom: '8px' }}>
+          <div className="church-home-switch-bar" style={{ display: 'flex', alignItems: 'center', justifyContent: 'flex-end', gap: '8px', marginBottom: '8px' }}>
+            {churchSwitchDisabled && (
+              <span role="status" style={{ fontSize: '0.78rem', color: 'var(--text-secondary)' }}>
+                Aguarde a operação terminar.
+              </span>
+            )}
             <button
               className="btn btn-secondary"
-              onClick={() => selectChurch(null)}
+              onClick={() => {
+                if (!churchSwitchDisabled) selectChurch(null);
+              }}
+              disabled={churchSwitchDisabled}
+              title={churchSwitchDisabled ? 'Aguarde a operação terminar.' : undefined}
               type="button"
               aria-label="Alternar igreja consultada"
               style={{ fontSize: '0.78rem', padding: '4px 10px', height: 'auto', borderRadius: '8px' }}
