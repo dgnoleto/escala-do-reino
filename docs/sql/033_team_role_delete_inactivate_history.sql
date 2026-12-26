@@ -167,7 +167,43 @@ begin
   where church_id = p_church_id
     and id = p_team_role_id;
 
-  -- 9. Auditoria
+  -- 9. Auditoria em múltiplas linhas (limite de 4096 bytes por details, audit_details_size).
+  -- Uma linha por escala removida, uma por aptidão removida e uma linha-resumo.
+  -- Todas compartilham command_id em details, para rastreamento pelo comando.
+  insert into app_private.audit_entries (
+    church_id, action, actor_user_id, actor_source, target_type, target_id, details
+  )
+  select
+    p_church_id,
+    'delete_team_role_assignment',
+    v_uid,
+    'application',
+    'assignment',
+    removed.id,
+    jsonb_build_object(
+      'command_id', p_command_id,
+      'team_role_id', p_team_role_id,
+      'team_id', v_role.team_id
+    )
+  from unnest(v_assignment_ids) as removed(id);
+
+  insert into app_private.audit_entries (
+    church_id, action, actor_user_id, actor_source, target_type, target_id, details
+  )
+  select
+    p_church_id,
+    'delete_team_role_qualification',
+    v_uid,
+    'application',
+    'member_qualification',
+    removed.id,
+    jsonb_build_object(
+      'command_id', p_command_id,
+      'team_role_id', p_team_role_id,
+      'team_id', v_role.team_id
+    )
+  from unnest(v_qualification_ids) as removed(id);
+
   insert into app_private.audit_entries (
     church_id, action, actor_user_id, actor_source, target_type, target_id, details
   ) values (
@@ -182,8 +218,8 @@ begin
       'team_id', v_role.team_id,
       'team_role_name', v_role.name,
       'future_removal_confirmed', v_confirm,
-      'removed_assignment_ids', to_jsonb(v_assignment_ids),
-      'removed_qualification_ids', to_jsonb(v_qualification_ids)
+      'removed_assignment_count', coalesce(array_length(v_assignment_ids, 1), 0),
+      'removed_qualification_count', coalesce(array_length(v_qualification_ids, 1), 0)
     )
   );
 
