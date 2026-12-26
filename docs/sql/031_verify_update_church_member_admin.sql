@@ -325,40 +325,15 @@ begin
     raise exception 'VERIFY 031 FALHOU: universo SECURITY DEFINER retornou 0 funções.';
   end if;
 
-  -- 9. Bloco 4.1 & 4.2: MAINTAIN em relações, padrão escapado '\_audit\_%' e schemas expostos vs PostgREST
+  -- 9. Bloco 4.1 & 4.2: MAINTAIN em relações, padrão escapado '\_audit\_%' e MAINTAIN e escape (schemas expostos conferidos manualmente no painel, ver DEPLOY_PROCEDURE_031.md)
   if not (('a_b_c' not like '\_audit\_%' escape '\') and not ('_audit_tmp' not like '\_audit\_%' escape '\')) then
     raise exception 'VERIFY 031 FALHOU: filtro escapado \_audit\_%% falhou no autoteste com underscore.';
   end if;
 
   declare
     v_pgrst_raw text;
-    v_pgrst_arr text[];
-    v_scope_exposed text[] := array['public'];
     v_rel_priv_leaks text;
   begin
-    select coalesce(
-      (
-        select split_part(cfg, '=', 2)
-        from pg_db_role_setting s
-        join pg_roles r on r.oid = s.setrole,
-             unnest(s.setconfig) as cfg
-        where r.rolname = 'authenticator'
-          and cfg like 'pgrst.db\_schemas=%' escape '\'
-        limit 1
-      ),
-      nullif(btrim(coalesce(current_setting('audit.pgrst_db_schemas', true), '')), '')
-    ) into v_pgrst_raw;
-
-    select array_agg(distinct btrim(x) order by btrim(x))
-      into v_pgrst_arr
-    from unnest(string_to_array(coalesce(v_pgrst_raw, ''), ',')) as x
-    where btrim(x) <> '';
-
-    if v_pgrst_arr is distinct from v_scope_exposed then
-      raise exception 'VERIFY 031 FALHOU: schemas expostos divergem do PostgREST (esperado=%, obtido=%).',
-        v_scope_exposed, v_pgrst_arr;
-    end if;
-
     select string_agg(n.nspname || '.' || c.relname, ', ' order by 1)
       into v_rel_priv_leaks
     from pg_class c
