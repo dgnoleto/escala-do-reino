@@ -37,6 +37,7 @@ Escopo operacional aprovado pela product owner: deploy em janelas controladas, c
    - Responsável pela leitura: `[preencher]`
    - Lista exibida no painel: `[preencher]`
    - Resultado: `[ ] conforme (public, graphql_public; app_private fora)` / `[ ] divergente (não avançar)`
+   - Antes do runner, o registro desta leitura (data, responsável e lista) deve estar preenchido e conforme; se faltar ou divergir, parar.
 
 ### Nota sobre hashes canônicos de baseline e checagem de schemas expostos (PostgREST)
 
@@ -73,7 +74,8 @@ Os totais do manifesto de catálogo (`docs/sql/preflight/manifest-catalogo.json`
      psql "<conexão>" -v ON_ERROR_STOP=1 -f docs/sql/031_preflight_update_church_member_admin.sql
      ```
   3. **Conferência do ensaio transacional (item 8):** confirmar que o ensaio aprovado é o da data registrada e que o SQL executado é o arquivo revisado pelo Codex. Não repetir nenhuma parte do ensaio dentro da janela.
-  4. **Conferência da 026 e aplicação exclusiva da 031** *(evidência: `026 confirmado aplicado no piloto em 2026-12-13 por consulta de leitura`)*:
+  4. Confirmar o registro do item 9 (`public` e `graphql_public` exibidos, `app_private` fora). Se faltar ou divergir, parar antes do runner.
+  5. **Conferência da 026 e aplicação exclusiva da 031** *(evidência: `026 confirmado aplicado no piloto em 2026-12-13 por consulta de leitura`)*:
      - a) Conferir no alvo que a `026` está presente com resolução positiva das duas assinaturas usando `to_regprocedure`:
        ```sql
        select
@@ -88,11 +90,11 @@ Os totais do manifesto de catálogo (`docs/sql/preflight/manifest-catalogo.json`
        - Conteúdo esperado de `docs/sql/run_031.sql` (arquivo de procedimento, sem credenciais nem dados): `\set ON_ERROR_STOP on`, bloco `DO $$ ... $$` que valida `current_user = 'postgres'` e `search_path` (incluindo `public` e sem `auth`), abortando com `RAISE EXCEPTION` antes de qualquer alteração caso divergente, seguido de `\ir 031_update_church_member_admin.sql` (caminho relativo ao próprio runner).
        - A migração mantém seus próprios `BEGIN` e `COMMIT` (sem `--single-transaction`): uma falha antes do `COMMIT` interrompe o arquivo e o encerramento da conexão descarta a transação não confirmada; nenhum SQL é executado depois do `COMMIT` na mesma invocação.
      - c) **Conferir o código de saída do `psql` antes de rodar o `verify`:** no PowerShell (Windows), executar `echo $LASTEXITCODE` imediatamente após o `psql` e confirmar `0`; no Bash/sh (Linux/macOS), executar `echo $?` e confirmar `0`. Se o código de saída for diferente de `0` (erro), **não** rodar o `verify`, **não** rodar nenhum outro SQL e seguir a Seção 4.
-  5. Somente após confirmar código de saída `0` do `psql`, rodar o `verify` com `-v ON_ERROR_STOP=1` e exigir `exit 0` com `APROVADO` (`VERIFY 031 (#147) APROVADO`), sem conferir schemas expostos, que já foram conferidos no painel conforme o item 9 das pré-condições. Se falhar, **parar** e seguir a Seção 4:
+  6. Somente após confirmar código de saída `0` do `psql`, rodar o `verify` com `-v ON_ERROR_STOP=1` e exigir `exit 0` com `APROVADO` (`VERIFY 031 (#147) APROVADO`), sem conferir schemas expostos, que já foram conferidos no painel conforme o item 9 das pré-condições. Se falhar, **parar** e seguir a Seção 4:
      ```bash
      psql "<conexão>" -v ON_ERROR_STOP=1 -f docs/sql/031_verify_update_church_member_admin.sql
      ```
-  6. Registrar a checagem de catálogo pós-migração dentro do limite definido em `[DATA A DEFINIR PELO PO]`. **Não** fazer deploy de front-end nesta janela.
+  7. Registrar a checagem de catálogo pós-migração dentro do limite definido em `[DATA A DEFINIR PELO PO]`. **Não** fazer deploy de front-end nesta janela.
 - **Critério de encerramento da Janela A:** `verify` aprovado (`APROVADO`) dentro do limite definido em `[DATA A DEFINIR PELO PO]`. Se não aprovado, seguir a Seção 4.
 - **Estado autorizado entre as janelas:** banco na versão nova e front antigo no ar, com compatibilidade verificada por leitura estática do front (`list_church_members_admin` mantém assinatura e retorno, e as chamadas em `MembersPage.jsx` e `TeamsPage.jsx` seguem válidas), ficando a verificação funcional com o front antigo marcada como pendente. A `030` permanece instalada durante a Janela A da `031`, mantendo-se vigente a restrição de eventos definida em `docs/sql/DEPLOY_PROCEDURE_030.md`.
 
@@ -110,7 +112,7 @@ Os totais do manifesto de catálogo (`docs/sql/preflight/manifest-catalogo.json`
 
 ## 4. Caminho de volta
 
-- **(a) Parada por pré-condição antes de qualquer alteração no banco** (por exemplo, falta de autorização expressa do responsável, falta de confirmação da product owner sobre sessões ativas, atividade recente no banco, horário incompatível com o limite definido em `[DATA A DEFINIR PELO PO]`, falha no preflight `031`, falha no ensaio transacional da 031 (item 8), `026` ausente ou divergente, ou `search_path` incompatível): encerra a tentativa sem alteração no banco e **sem** restauração (e registra o reagendamento da `031` quando aplicável).
+- **(a) Parada por pré-condição antes de qualquer alteração no banco** (por exemplo, falta de autorização expressa do responsável, falta de confirmação da product owner sobre sessões ativas, atividade recente no banco, horário incompatível com o limite definido em `[DATA A DEFINIR PELO PO]`, falha no preflight `031`, falha no ensaio transacional da 031 (item 8), ausência ou divergência do registro do item 9, `026` ausente ou divergente, ou `search_path` incompatível): encerra a tentativa sem alteração no banco e **sem** restauração (e registra o reagendamento da `031` quando aplicável).
 - **(b) Falha ou problema descoberto no banco após o início da execução nas Janelas A:**
   - **Antes do `COMMIT`:** a migração executa em transação única (`BEGIN`/`COMMIT`); se a falha ocorrer antes do `COMMIT`, a transação é desfeita automaticamente, sem nenhuma ação adicional de restauração.
   - **Perda de conexão ou resultado indefinido no `COMMIT` (inconclusivo):** o operador **não executa nenhum SQL** — nem de correção, nem de conferência — até obter **autorização explícita da product owner**. A leitura do estado, quando autorizada, é **somente leitura** e feita por ação autorizada. A decisão entre nova migração e reversão vem **depois** da identificação do estado, da revisão da mudança proposta e de autorização específica para executá-la.
