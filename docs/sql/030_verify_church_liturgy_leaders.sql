@@ -5,7 +5,7 @@
 --
 -- DELIMITAÇÃO EXPLÍCITA DE ESCOPO COBERTO POR ESTE VERIFY:
 --   Cobre 100% dos objetos criados, alterados ou diretamente dependentes da 030:
---     1. Tabela `app_private.church_liturgy_leaders`: dono `postgres`, RLS +
+--     1. Tabela `app_private.church_liturgy_leaders`: dono `postgres`, zero policies, RLS +
 --        FORCE RLS habilitados e `relacl` sob allowlist ESTRITA `('postgres')`
 --        — confirmada no catálogo do laboratório (`escala_rehearsal_086c`), onde
 --        `supabase_admin` é superuser (`rolsuper = t`) e NÃO possui grant direto
@@ -45,6 +45,7 @@ declare
   v_proacl aclitem[];
   v_relrowsec boolean;
   v_relforcerowsec boolean;
+  v_policy_count integer;
   v_relowner_oid oid;
   v_relacl aclitem[];
   v_effective_relacl aclitem[];
@@ -96,6 +97,17 @@ begin
 
   if not coalesce(v_relrowsec, false) or not coalesce(v_relforcerowsec, false) then
     raise exception 'VERIFY 030 FALHOU: RLS e FORCE RLS são obrigatórios em app_private.church_liturgy_leaders.';
+  end if;
+
+  -- Zero policies: a 030 não cria policy alguma. Com FORCE RLS, uma policy presente
+  -- mudaria o comportamento de acesso sem que nenhuma outra checagem acusasse.
+  select count(*)
+  into v_policy_count
+  from pg_policy pol
+  where pol.polrelid = 'app_private.church_liturgy_leaders'::regclass;
+
+  if v_policy_count <> 0 then
+    raise exception 'VERIFY 030 FALHOU: app_private.church_liturgy_leaders deve ter zero policies, obtido %.', v_policy_count;
   end if;
 
   -- Verifica pg_class.relacl por allowlist estrita (somente postgres; sem exceção não confirmada para supabase_admin)
@@ -313,6 +325,6 @@ begin
     end if;
   end;
 
-  raise notice 'VERIFY 030 (#150) APROVADO: 17/17 constraints conferidas por definição, RLS/FORCE RLS, sobrecargas=1, dono, allowlist ACL estrita (postgres / authenticated), MAINTAIN e privilégios de tabela (incluindo service_role) e universo SECURITY DEFINER (% funções, 0 com PUBLIC/NULL) conferidos.', v_inventory_count;
+  raise notice 'VERIFY 030 (#150) APROVADO: 17/17 constraints conferidas por definição, RLS/FORCE RLS, zero policies, sobrecargas=1, dono, allowlist ACL estrita (postgres / authenticated), MAINTAIN e privilégios de tabela (incluindo service_role) e universo SECURITY DEFINER (% funções, 0 com PUBLIC/NULL) conferidos.', v_inventory_count;
 end;
 $$;

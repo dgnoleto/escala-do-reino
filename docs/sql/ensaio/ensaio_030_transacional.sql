@@ -2,11 +2,15 @@
 -- ensaio_030_transacional.sql
 -- Ensaio transacional da migração 030 (#150/#167), somente para execução com
 -- autorização expressa do responsável, sem COMMIT (encerra em ROLLBACK).
--- Origens concatenadas (sem alteração):
+-- Origens concatenadas (sem alteração, exceto remoção de begin;/commit; de topo da 030):
 --   * docs/sql/030_church_liturgy_leaders.sql
 --     SHA-256: 099CFDAADAB9C4471412C44F06C67C72ADDA87F6A94811990675B2F40145D133
 --   * docs/sql/030_verify_church_liturgy_leaders.sql
---     SHA-256: E5E23B6E00E00C0C5E85023E4A6A8D3D0FBEF8E6339061065E1DBBE548B99D1D
+--     SHA-256: 81CD0BDD97018BDCC482FC9C277539E7C30B58C7BBFACFD9C1D25D7C175D9206
+--   * docs/sql/030_manifesto_teste.sql
+--     SHA-256: C46ECDD4DCF7EE70AAD1C0B6DCB3F430D6EA61A7555ECCFFCBE5502F722C7993
+--   * docs/sql/030_comparacao_manifesto.sql
+--     SHA-256: 38561CA5925C694A981728E2D64AEA351A04BB7F23527B8F7129B0769BC0F31F
 --   * docs/sql/run_030.sql
 --     SHA-256: BF44A11817B27291EC3AF30BA25188D4D412CD99B2A8F8E7AA7CD2C43D72610C
 -- ============================================================================
@@ -1479,7 +1483,6 @@ alter function public.assign_event_liturgy_leader(uuid, uuid, uuid, uuid, intege
 revoke all on function public.assign_event_liturgy_leader(uuid, uuid, uuid, uuid, integer) from public, anon, service_role;
 grant execute on function public.assign_event_liturgy_leader(uuid, uuid, uuid, uuid, integer) to authenticated;
 
-
 -- ============================================================================
 -- 030_verify_church_liturgy_leaders.sql
 -- Verificação assertiva (allowlist + conjunto completo de constraints + universo SECURITY DEFINER)
@@ -1487,7 +1490,7 @@ grant execute on function public.assign_event_liturgy_leader(uuid, uuid, uuid, u
 --
 -- DELIMITAÇÃO EXPLÍCITA DE ESCOPO COBERTO POR ESTE VERIFY:
 --   Cobre 100% dos objetos criados, alterados ou diretamente dependentes da 030:
---     1. Tabela `app_private.church_liturgy_leaders`: dono `postgres`, RLS +
+--     1. Tabela `app_private.church_liturgy_leaders`: dono `postgres`, zero policies, RLS +
 --        FORCE RLS habilitados e `relacl` sob allowlist ESTRITA `('postgres')`
 --        — confirmada no catálogo do laboratório (`escala_rehearsal_086c`), onde
 --        `supabase_admin` é superuser (`rolsuper = t`) e NÃO possui grant direto
@@ -1527,6 +1530,7 @@ declare
   v_proacl aclitem[];
   v_relrowsec boolean;
   v_relforcerowsec boolean;
+  v_policy_count integer;
   v_relowner_oid oid;
   v_relacl aclitem[];
   v_effective_relacl aclitem[];
@@ -1578,6 +1582,17 @@ begin
 
   if not coalesce(v_relrowsec, false) or not coalesce(v_relforcerowsec, false) then
     raise exception 'VERIFY 030 FALHOU: RLS e FORCE RLS são obrigatórios em app_private.church_liturgy_leaders.';
+  end if;
+
+  -- Zero policies: a 030 não cria policy alguma. Com FORCE RLS, uma policy presente
+  -- mudaria o comportamento de acesso sem que nenhuma outra checagem acusasse.
+  select count(*)
+  into v_policy_count
+  from pg_policy pol
+  where pol.polrelid = 'app_private.church_liturgy_leaders'::regclass;
+
+  if v_policy_count <> 0 then
+    raise exception 'VERIFY 030 FALHOU: app_private.church_liturgy_leaders deve ter zero policies, obtido %.', v_policy_count;
   end if;
 
   -- Verifica pg_class.relacl por allowlist estrita (somente postgres; sem exceção não confirmada para supabase_admin)
@@ -1795,60 +1810,209 @@ begin
     end if;
   end;
 
-  raise notice 'VERIFY 030 (#150) APROVADO: 17/17 constraints conferidas por definição, RLS/FORCE RLS, sobrecargas=1, dono, allowlist ACL estrita (postgres / authenticated), MAINTAIN e privilégios de tabela (incluindo service_role) e universo SECURITY DEFINER (% funções, 0 com PUBLIC/NULL) conferidos.', v_inventory_count;
+  raise notice 'VERIFY 030 (#150) APROVADO: 17/17 constraints conferidas por definição, RLS/FORCE RLS, zero policies, sobrecargas=1, dono, allowlist ACL estrita (postgres / authenticated), MAINTAIN e privilégios de tabela (incluindo service_role) e universo SECURITY DEFINER (% funções, 0 com PUBLIC/NULL) conferidos.', v_inventory_count;
 end;
 $$;
 
--- Comparação dos hashes normalizados com o estado homologado do TESTE
+-- ============================================================================
+-- 030_manifesto_teste.sql
+-- Manifesto do estado homologado da 030 no ambiente de TESTE
+-- (yshmtmjqwwsjrclhaqaf), lido em 2026-12-26 por consulta somente leitura do
+-- catálogo, com search_path = public.
+--
+-- Uso: carregado dentro do ensaio transacional, antes da comparação. Cria a
+-- tabela temporária _manifesto_030 com os pares (chave, valor) esperados e não
+-- altera nenhum objeto permanente.
+--
+-- O search_path consta como chave do próprio manifesto porque
+-- pg_get_constraintdef renderiza chaves estrangeiras de forma diferente
+-- conforme o caminho de busca (ver docs/sql/concurrency/2026-12-13-diagnostico-preflight-026.txt).
+-- ============================================================================
+
+create temporary table _manifesto_030 (
+  chave text primary key,
+  valor text not null
+) on commit drop;
+
+insert into _manifesto_030 (chave, valor) values
+  ('meta.search_path', 'public'),
+  ('meta.server_version_major', '17'),
+  ('rpc.add_church_liturgy_leader.args', 'p_church_id uuid, p_command_id uuid, p_member_id uuid'),
+  ('rpc.add_church_liturgy_leader.config', 'search_path="",statement_timeout=5s'),
+  ('rpc.add_church_liturgy_leader.dono', 'postgres'),
+  ('rpc.add_church_liturgy_leader.md5', '61a107ae8b105c5ed58376fe428bfcf8'),
+  ('rpc.add_church_liturgy_leader.proacl', 'postgres=X/postgres,authenticated=X/postgres'),
+  ('rpc.add_church_liturgy_leader.secdef', 'true'),
+  ('rpc.assign_event_liturgy_leader.args', 'p_church_id uuid, p_command_id uuid, p_event_id uuid, p_new_liturgy_leader_member_id uuid, p_expected_version integer'),
+  ('rpc.assign_event_liturgy_leader.config', 'search_path="",statement_timeout=5s'),
+  ('rpc.assign_event_liturgy_leader.dono', 'postgres'),
+  ('rpc.assign_event_liturgy_leader.md5', '84eff43fab5463e95ad4426794237a8b'),
+  ('rpc.assign_event_liturgy_leader.proacl', 'postgres=X/postgres,authenticated=X/postgres'),
+  ('rpc.assign_event_liturgy_leader.secdef', 'true'),
+  ('rpc.create_church_event.args', 'p_church_id uuid, p_command_id uuid, p_title text, p_event_type text, p_planned_start_at timestamp with time zone, p_planned_end_at timestamp with time zone, p_liturgy_leader_member_id uuid'),
+  ('rpc.create_church_event.config', 'search_path="",statement_timeout=5s'),
+  ('rpc.create_church_event.dono', 'postgres'),
+  ('rpc.create_church_event.md5', '9f175180c38b1acb8dd581a96283b2af'),
+  ('rpc.create_church_event.proacl', 'postgres=X/postgres,authenticated=X/postgres'),
+  ('rpc.create_church_event.secdef', 'true'),
+  ('rpc.create_church_event_edition.args', 'p_church_id uuid, p_command_id uuid, p_title text, p_event_type text, p_planned_start_at timestamp with time zone, p_planned_end_at timestamp with time zone, p_liturgy_leader_member_id uuid, p_duration_policy text'),
+  ('rpc.create_church_event_edition.config', 'search_path="",statement_timeout=5s'),
+  ('rpc.create_church_event_edition.dono', 'postgres'),
+  ('rpc.create_church_event_edition.md5', '6d620723e90f5f3d7f6569cf1a096e3b'),
+  ('rpc.create_church_event_edition.proacl', 'postgres=X/postgres,authenticated=X/postgres'),
+  ('rpc.create_church_event_edition.secdef', 'true'),
+  ('rpc.list_church_liturgy_leaders.args', 'p_church_id uuid'),
+  ('rpc.list_church_liturgy_leaders.config', 'search_path="",statement_timeout=5s'),
+  ('rpc.list_church_liturgy_leaders.dono', 'postgres'),
+  ('rpc.list_church_liturgy_leaders.md5', '744907e8280a6b3d639c314dbcaf4e72'),
+  ('rpc.list_church_liturgy_leaders.proacl', 'postgres=X/postgres,authenticated=X/postgres'),
+  ('rpc.list_church_liturgy_leaders.secdef', 'true'),
+  ('rpc.remove_church_liturgy_leader.args', 'p_church_id uuid, p_command_id uuid, p_member_id uuid'),
+  ('rpc.remove_church_liturgy_leader.config', 'search_path="",statement_timeout=5s'),
+  ('rpc.remove_church_liturgy_leader.dono', 'postgres'),
+  ('rpc.remove_church_liturgy_leader.md5', '5de722a1fbc11869644a9b0415a85725'),
+  ('rpc.remove_church_liturgy_leader.proacl', 'postgres=X/postgres,authenticated=X/postgres'),
+  ('rpc.remove_church_liturgy_leader.secdef', 'true'),
+  ('tabela.coluna.added_by_user_id', 'uuid|ordem=5|notnull=true|default=(none)'),
+  ('tabela.coluna.church_id', 'uuid|ordem=2|notnull=true|default=(none)'),
+  ('tabela.coluna.created_at', 'timestamp with time zone|ordem=6|notnull=true|default=clock_timestamp()'),
+  ('tabela.coluna.id', 'uuid|ordem=1|notnull=true|default=gen_random_uuid()'),
+  ('tabela.coluna.member_id', 'uuid|ordem=3|notnull=true|default=(none)'),
+  ('tabela.coluna.status', 'text|ordem=4|notnull=true|default=''active''::text'),
+  ('tabela.coluna.updated_at', 'timestamp with time zone|ordem=7|notnull=true|default=clock_timestamp()'),
+  ('tabela.constraint.church_liturgy_leaders_added_by_user_id_fkey', 'FOREIGN KEY (added_by_user_id) REFERENCES auth.users(id) ON DELETE RESTRICT'),
+  ('tabela.constraint.church_liturgy_leaders_church_id_fkey', 'FOREIGN KEY (church_id) REFERENCES app_private.churches(id) ON DELETE RESTRICT'),
+  ('tabela.constraint.church_liturgy_leaders_church_member_fkey', 'FOREIGN KEY (church_id, member_id) REFERENCES app_private.members(church_id, id) ON DELETE RESTRICT'),
+  ('tabela.constraint.church_liturgy_leaders_church_member_unique', 'UNIQUE (church_id, member_id)'),
+  ('tabela.constraint.church_liturgy_leaders_pkey', 'PRIMARY KEY (id)'),
+  ('tabela.constraint.church_liturgy_leaders_status_check', 'CHECK ((status = ANY (ARRAY[''active''::text, ''inactive''::text])))'),
+  ('tabela.dono', 'postgres'),
+  ('tabela.force_rls', 'true'),
+  ('tabela.indice.church_liturgy_leaders_church_active_idx', 'CREATE INDEX church_liturgy_leaders_church_active_idx ON app_private.church_liturgy_leaders USING btree (church_id, member_id) WHERE (status = ''active''::text)'),
+  ('tabela.indice.church_liturgy_leaders_church_member_unique', 'CREATE UNIQUE INDEX church_liturgy_leaders_church_member_unique ON app_private.church_liturgy_leaders USING btree (church_id, member_id)'),
+  ('tabela.indice.church_liturgy_leaders_pkey', 'CREATE UNIQUE INDEX church_liturgy_leaders_pkey ON app_private.church_liturgy_leaders USING btree (id)'),
+  ('tabela.policies.count', '0'),
+  ('tabela.relacl', 'postgres=arwdDxtm/postgres'),
+  ('tabela.rls', 'true');
+
+-- ============================================================================
+-- 030_comparacao_manifesto.sql
+-- Compara o estado do alvo com o manifesto homologado do TESTE
+-- (docs/sql/030_manifesto_teste.sql), que precisa ter sido carregado antes na
+-- mesma transação.
+--
+-- Uso exclusivo dentro do ensaio transacional. Não altera nenhum objeto
+-- permanente: cria apenas a tabela temporária _observado_030.
+--
+-- O search_path é fixado em `public` porque o manifesto foi lido com esse
+-- mesmo valor e pg_get_constraintdef depende dele.
+-- ============================================================================
+
+set local search_path = public;
+
+create temporary table _observado_030 on commit drop as
+with alvo_tabela as (
+  select c.oid, c.relowner, c.relrowsecurity, c.relforcerowsecurity, c.relacl
+  from pg_class c
+  join pg_namespace n on n.oid = c.relnamespace
+  where n.nspname = 'app_private' and c.relname = 'church_liturgy_leaders'
+),
+rpcs as (
+  select p.oid, p.proname, p.proowner, p.prosecdef, p.proconfig, p.proacl
+  from pg_proc p
+  join pg_namespace n on n.oid = p.pronamespace
+  where n.nspname = 'public'
+    and p.proname in (
+      'list_church_liturgy_leaders', 'add_church_liturgy_leader', 'remove_church_liturgy_leader',
+      'create_church_event_edition', 'create_church_event', 'assign_event_liturgy_leader'
+    )
+)
+select chave, valor from (
+  select 'meta.search_path'::text as chave, current_setting('search_path')::text as valor
+  union all
+  select 'meta.server_version_major'::text, (current_setting('server_version_num')::int / 10000)::text
+  union all
+  select 'tabela.dono'::text, pg_get_userbyid(t.relowner)::text from alvo_tabela t
+  union all
+  select 'tabela.rls'::text, t.relrowsecurity::text from alvo_tabela t
+  union all
+  select 'tabela.force_rls'::text, t.relforcerowsecurity::text from alvo_tabela t
+  union all
+  select 'tabela.relacl'::text, coalesce(array_to_string(t.relacl::text[], ','), '(null)')::text from alvo_tabela t
+  union all
+  select 'tabela.policies.count'::text, (select count(*) from pg_policy pol where pol.polrelid = t.oid)::text from alvo_tabela t
+  union all
+  select ('tabela.coluna.' || a.attname)::text,
+         (format_type(a.atttypid, a.atttypmod) || '|ordem=' || a.attnum::text
+          || '|notnull=' || a.attnotnull::text
+          || '|default=' || coalesce(pg_get_expr(d.adbin, d.adrelid), '(none)'))::text
+  from pg_attribute a
+  join alvo_tabela t on t.oid = a.attrelid
+  left join pg_attrdef d on d.adrelid = a.attrelid and d.adnum = a.attnum
+  where a.attnum > 0 and not a.attisdropped
+  union all
+  select ('tabela.constraint.' || con.conname)::text, pg_get_constraintdef(con.oid)::text
+  from pg_constraint con join alvo_tabela t on t.oid = con.conrelid
+  union all
+  select ('tabela.indice.' || i.relname)::text, pg_get_indexdef(x.indexrelid)::text
+  from pg_index x
+  join pg_class i on i.oid = x.indexrelid
+  join alvo_tabela t on t.oid = x.indrelid
+  union all
+  select ('rpc.' || r.proname || '.args')::text, pg_get_function_identity_arguments(r.oid)::text from rpcs r
+  union all
+  select ('rpc.' || r.proname || '.dono')::text, pg_get_userbyid(r.proowner)::text from rpcs r
+  union all
+  select ('rpc.' || r.proname || '.secdef')::text, r.prosecdef::text from rpcs r
+  union all
+  select ('rpc.' || r.proname || '.config')::text, coalesce(array_to_string(r.proconfig, ','), '(null)')::text from rpcs r
+  union all
+  select ('rpc.' || r.proname || '.proacl')::text, coalesce(array_to_string(r.proacl::text[], ','), '(null)')::text from rpcs r
+  union all
+  select ('rpc.' || r.proname || '.md5')::text,
+         md5(btrim(regexp_replace(replace(pg_get_functiondef(r.oid), E'\r', ''), '[[:space:]]+', ' ', 'g')))::text
+  from rpcs r
+) s;
+
+-- Relatório visível da comparação (alvo x manifesto do TESTE)
 select
-  e.proname,
-  e.expected_md5 as esperado_teste,
-  md5(btrim(regexp_replace(replace(pg_get_functiondef(p.oid), E'\r', ''), '[[:space:]]+', ' ', 'g'))) as obtido_piloto,
-  (md5(btrim(regexp_replace(replace(pg_get_functiondef(p.oid), E'\r', ''), '[[:space:]]+', ' ', 'g'))) = e.expected_md5) as confere
-from (values
-  ('assign_event_liturgy_leader', '84eff43fab5463e95ad4426794237a8b'),
-  ('create_church_event', '9f175180c38b1acb8dd581a96283b2af'),
-  ('create_church_event_edition', '6d620723e90f5f3d7f6569cf1a096e3b')
-) as e(proname, expected_md5)
-left join pg_proc p
-  on p.proname = e.proname
- and p.pronamespace = 'public'::regnamespace
-order by e.proname;
+  coalesce(m.chave, o.chave) as chave,
+  m.valor as esperado_teste,
+  o.valor as obtido_alvo,
+  case
+    when m.chave is null then 'EXTRA NO ALVO'
+    when o.chave is null then 'AUSENTE NO ALVO'
+    when m.valor is distinct from o.valor then 'DIVERGENTE'
+    else 'OK'
+  end as situacao
+from _manifesto_030 m
+full join _observado_030 o on o.chave = m.chave
+order by 4, 1;
 
 do $$
 declare
-  v_divergencias text;
-  v_qtd integer;
+  v_diffs text;
+  v_total integer;
 begin
-  select count(*) into v_qtd
-  from pg_proc p
-  where p.pronamespace = 'public'::regnamespace
-    and p.proname in ('assign_event_liturgy_leader', 'create_church_event', 'create_church_event_edition');
-
-  if v_qtd <> 3 then
-    raise exception 'ENSAIO 030 FALHOU: quantidade inesperada de funcoes em public (esperado=3, obtido=%).', v_qtd;
+  select count(*) into v_total from _manifesto_030;
+  if v_total <> 59 then
+    raise exception 'ENSAIO 030 FALHOU: manifesto do TESTE com % chaves (esperado=59).', v_total;
   end if;
 
   select string_agg(
-    format('%s: esperado=%s obtido=%s', e.proname, e.expected_md5, coalesce(f.obtido, '(ausente)')),
-    '; ' order by e.proname
+    format('%s [esperado=%s | obtido=%s]',
+           coalesce(m.chave, o.chave),
+           coalesce(m.valor, '(ausente)'),
+           coalesce(o.valor, '(ausente)')),
+    E'\n  ' order by coalesce(m.chave, o.chave)
   )
-  into v_divergencias
-  from (values
-    ('assign_event_liturgy_leader', '84eff43fab5463e95ad4426794237a8b'),
-    ('create_church_event', '9f175180c38b1acb8dd581a96283b2af'),
-    ('create_church_event_edition', '6d620723e90f5f3d7f6569cf1a096e3b')
-  ) as e(proname, expected_md5)
-  left join lateral (
-    select md5(btrim(regexp_replace(replace(pg_get_functiondef(p.oid), E'\r', ''), '[[:space:]]+', ' ', 'g'))) as obtido
-    from pg_proc p
-    where p.pronamespace = 'public'::regnamespace
-      and p.proname = e.proname
-  ) f on true
-  where f.obtido is distinct from e.expected_md5;
+  into v_diffs
+  from _manifesto_030 m
+  full join _observado_030 o on o.chave = m.chave
+  where m.valor is distinct from o.valor;
 
-  if v_divergencias is not null then
-    raise exception 'ENSAIO 030 FALHOU: hash divergente do TESTE em %', v_divergencias;
+  if v_diffs is not null then
+    raise exception E'ENSAIO 030 FALHOU: divergencias entre o alvo e o manifesto do TESTE:\n  %', v_diffs;
   end if;
 end
 $$;
