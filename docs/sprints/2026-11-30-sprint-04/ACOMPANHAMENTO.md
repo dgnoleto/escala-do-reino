@@ -101,7 +101,7 @@ Itens que já estavam fechados antes da planning e por isso não entram: #89 e #
 
 ## 7. Encerramento
 
-Estado do registro: **rascunho — aceite do responsável pendente**. Consolidado em 27/12/2026 pelo Claude (orquestrador), com autorização expressa do responsável, catorze dias após o término do período.
+Estado do registro: **encerramento aceito pelo responsável em 27/12/2026**. Consolidado em 27/12/2026 pelo Claude (orquestrador), com autorização expressa do responsável, catorze dias após o término do período.
 
 ### 7.1 Identificação
 
@@ -149,6 +149,6 @@ Sobre o firewall do `EscalaReinoLab`, a pendência não permanece como estava na
 
 - Sprint seguinte: Sprint 5, com período de 14 a 27/12/2026 e encerramento na seção 6 do [acompanhamento dela](../2026-12-25-sprint-05/ACOMPANHAMENTO.md).
 - Conferência do registro: Claude (orquestrador), 27/12/2026, por leitura das issues e PRs pela API do GitHub.
-- Aceite do encerramento pelo responsável: **pendente**.
+- Aceite do encerramento pelo responsável: **aprovado em 27/12/2026**, nos termos registrados nesta seção e com os limites que ela declara, em especial o de que o resultado frente ao objetivo não foi aferido e os critérios de cada issue não foram reconferidos.
 
 Referência de processo: [guia de trabalho no GitHub](../../operacao/GUIA-TRABALHO-GITHUB.md). Esta planning não autoriza implicitamente commit, push, PR, merge, SQL, deploy ou descarte de recursos.

@@ -51,7 +51,7 @@ Este registro não autoriza commit, push, PR, merge, SQL, alteração de issue o
 
 ## 6. Encerramento
 
-Estado do registro: **rascunho — aceite do responsável pendente**. Consolidado em 27/12/2026 pelo Claude (orquestrador), com autorização expressa do responsável.
+Estado do registro: **encerramento aceito pelo responsável em 27/12/2026**. Consolidado em 27/12/2026 pelo Claude (orquestrador), com autorização expressa do responsável.
 
 ### 6.1 Identificação
 
@@ -105,4 +105,4 @@ As demais issues e PRs do período não tiveram critérios reconferidos neste en
 - Último passo comprovado: Janela B aprovada pela product owner, com um item em cobertura parcial.
 - Planejamento seguinte: **não há planning da Sprint 6 registrada.** Registrar antes de iniciar.
 - Conferência do registro: Claude (orquestrador), 27/12/2026, por leitura das issues e PRs pela API do GitHub e, para a seção 6.3, pelas releituras ali descritas.
-- Aceite do encerramento pelo responsável: **pendente**.
+- Aceite do encerramento pelo responsável: **aprovado em 27/12/2026**, nos termos registrados nesta seção e com os limites que ela declara, em especial o da cobertura parcial de um item da verificação funcional e o de que os critérios das demais issues do período não foram reconferidos.
