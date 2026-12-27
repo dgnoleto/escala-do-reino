@@ -78,7 +78,11 @@ Instale uma vez em cada clone, a partir da raiz:
 git config core.hooksPath scripts/hooks
 ```
 
-A partir daí, todo `git push` roda `npm test` (cerca de 15 segundos) e é **bloqueado se algum teste falhar**.
+A partir daí, **nas branches e worktrees que contêm `scripts/hooks/pre-push`**, o `git push` roda `npm test` (cerca de 15 segundos) e é **bloqueado se algum teste falhar**. Onde o script não existe, o push segue sem teste e sem aviso.
+
+Mantenha o caminho relativo, como acima. Um caminho absoluto faria todos os worktrees dependerem de um único checkout.
+
+**Clone com `core.autocrlf=true`:** até a issue #198 ser corrigida, 25 testes falham por causa do fim de linha e o hook bloqueia o push. Não há exceção no script.
 
 **Nenhum agente usa `git push --no-verify`**, que pula o hook. Se a suíte estiver vermelha, corrija-a ou leve o caso ao responsável pelo produto.
 
@@ -86,8 +90,7 @@ O hook substitui a CI provisoriamente, enquanto ela estiver bloqueada (issue #19
 
 - não barra merge no GitHub;
 - testa os arquivos que estão na pasta, e não o commit enviado. Antes do push, deixe a árvore limpa e a branch enviada em checkout;
-- não roda em ambiente limpo, e o resultado depende da máquina;
-- **não roda, e não avisa, em branch ou worktree que ainda não tenha `scripts/hooks/pre-push`**.
+- não roda em ambiente limpo, e o resultado depende da máquina.
 
 ### Ambiente de Desenvolvimento Local (Laboratório Supabase)
 
