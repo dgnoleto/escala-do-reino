@@ -1,8 +1,17 @@
 # Estado atual — Escala do Reino
 
-Atualização do checkpoint local: 21/12/2026 (checkpoint atual, no topo). As versões de main e provas históricas abaixo conservam a data de sua conferência original. Este documento resume o estado conhecido e deve ser atualizado a cada entrega relevante. Relatórios históricos preservam os fatos de sua própria data; consultar também as issues abertas.
+Atualização do checkpoint local: 27/12/2026 (checkpoint atual, no topo). As versões de main e provas históricas abaixo conservam a data de sua conferência original. Este documento resume o estado conhecido e deve ser atualizado a cada entrega relevante. Relatórios históricos preservam os fatos de sua própria data; consultar também as issues abertas.
 
-## Atualização de 21/12/2026
+## Atualização de 27/12/2026
+
+- **Janela A executada no piloto (`jvpctgqudvjealzileib`), com autorização expressa do PO por ação:** `030` e `031` aplicadas, cada uma com `verify` aprovado e comparação pós-aplicação contra o manifesto do TESTE aprovada (59/59 e 91/91 chaves). Registro, com o incidente de codificação da primeira aplicação da `030` e os limites da conferência, em [`docs/historico/2026-12-27-janela-a-030-031-piloto.md`](historico/2026-12-27-janela-a-030-031-piloto.md).
+- **Quanto à `030` e à `031` no piloto, isto supera o que a seção de 21/12/2026 registra.** A `029` **não** fez parte desta janela e sua situação não foi reconferida; para ela vale o que está registrado naquela seção.
+- **Janela B (deploy do front-end): pendente.** Segue vinculada ao lançamento do v1 (a partir de 16/01/2027). Enquanto a lista de líderes da `030` estiver vazia, continua vigente a restrição de eventos com líder descrita em `docs/sql/DEPLOY_PROCEDURE_030.md`.
+- **Procedimentos de deploy:** a `030` e a `031` passaram a exigir `PGCLIENTENCODING=UTF8`, confirmado por leitura, antes de qualquer execução que escreva (pré-condição 8 e item 10, respectivamente).
+
+---
+
+## Atualização de 21/12/2026 *(fotografia daquela data; para a `030` e a `031` no piloto, ver a atualização de 27/12/2026 acima)*
 
 - **Issues #147 (edição de membro somente para admin) e #150 (lista de líderes de liturgia):**
   - Migrations `030` e `031` aplicadas e verificadas somente no ambiente de teste (`yshmtmjqwwsjrclhaqaf`) em 17/12/2026.
@@ -17,7 +26,6 @@ Atualização do checkpoint local: 21/12/2026 (checkpoint atual, no topo). As ve
   - Houve uma pausa de 4 dias no projeto, por decisão do PO.
   - O lançamento do v1 (antes previsto para antes da virada do ano, para uso real na igreja) foi adiado. Nova data-alvo: início da segunda quinzena de janeiro de 2027 (a partir de 16/01/2027).
   - Janela A originalmente prevista para 26/12 (migrations `030`/`031` no piloto) e Janela B para 28/12 (deploy do front): **não executadas** nessas datas. Decisão registrada na época: opção B — nada no piloto em 26/12.
-  - **Janela A executada em 27/12/2026, com autorização expressa do PO por ação:** `030` e `031` aplicadas no piloto, ambas com `verify` aprovado e comparação pós-aplicação contra o manifesto do TESTE aprovada. Registro em [`docs/historico/2026-12-27-janela-a-030-031-piloto.md`](historico/2026-12-27-janela-a-030-031-piloto.md). A Janela B (deploy do front-end) permanece **pendente** e continua vinculada ao lançamento do v1.
 
 ---
 

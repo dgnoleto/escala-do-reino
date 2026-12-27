@@ -39,15 +39,15 @@ Escopo aprovado pela product owner: deploy em janelas controladas, com transaç�
    - Resultado: `[x] aprovado (marcador retornado e nada persistido)` / `[ ] reprovado (não avançar)`
    - Registro completo: `docs/sql/ensaio/registro_ensaio_030.md`
    - Se o ensaio for executado pelo SQL Editor do Supabase, o editor detecta `CREATE TABLE` sem RLS (as tabelas temporárias do próprio ensaio) e oferece "Run and enable RLS". Essa opção acrescenta comandos ao final da consulta, depois do `ROLLBACK`, e falha com `relation "_manifesto_030" does not exist`, substituindo o resultado real por um erro alheio ao arquivo. Usar "Run without RLS", que não altera a consulta: a RLS da tabela é habilitada pela própria migração e conferida pelo verify.
-8. **Codificação do cliente em UTF-8 (gate obrigatório imediatamente antes de executar):** os arquivos `.sql` do repositório estão em UTF-8, mas o `psql` no Windows herda a codificação do console (tipicamente `WIN1252`) e, nesse caso, o servidor transcodifica o conteúdo recebido, gravando texto acentuado corrompido dentro das funções. Antes de qualquer execução que escreva, definir `PGCLIENTENCODING=UTF8` na mesma sessão de terminal e confirmar por leitura:
+8. **Codificação do cliente em UTF-8 (gate obrigatório imediatamente antes de executar):** os arquivos `.sql` do repositório estão em UTF-8. Quando a entrada e a saída padrão são terminais, o `psql` seleciona o `client_encoding` a partir do locale, o que no Windows costuma resultar na página de código do console (por exemplo `WIN1252`, que não é `LATIN1`). Se o `client_encoding` declarado não for UTF-8, os bytes UTF-8 enviados são interpretados sob essa codificação e convertidos para a codificação do servidor, gravando texto acentuado corrompido dentro das funções. Antes de qualquer execução que escreva, definir `PGCLIENTENCODING=UTF8` na sessão de terminal e confirmar por leitura:
 
    ```bash
    psql "<conexão>" -c "show client_encoding;"
    ```
 
    - Exigir o retorno exato `UTF8`. Sem essa confirmação, a janela **não** começa.
-   - A variável vale apenas para a sessão de terminal em que foi definida: ao abrir outro terminal, redefinir e reconfirmar.
-   - **As mensagens do `psql` no console não servem como indicador.** Com `client_encoding = UTF8`, acentos em `NOTICE` aparecem errados no console do Windows, porque o servidor envia UTF-8 e o console decodifica de outro modo; com `WIN1252` aparecem corretos no console enquanto os dados estão sendo corrompidos. O indicador é `show client_encoding;` e, depois da aplicação, a comparação pós-aplicação.
+   - `SHOW` informa a sessão consultada, não as seguintes. A confirmação só vale para a execução se for feita na **mesma sessão de terminal**, com a variável de ambiente já definida nela, e com os **mesmos parâmetros de conexão** usados pelo runner. Ao abrir outro terminal, redefinir e reconfirmar.
+   - **Não usar a aparência dos acentos no console como indicador.** A aparência das mensagens de `NOTICE` depende da codificação de saída e da configuração do terminal. No terminal usado na janela de 27/12/2026, com `client_encoding = UTF8` os acentos apareciam errados enquanto os dados gravados estavam corretos, e com `WIN1252` apareciam corretos enquanto os dados estavam sendo corrompidos. O indicador é `show client_encoding;` e, depois da aplicação, a comparação pós-aplicação.
 
 ## 3. Sequência
 
