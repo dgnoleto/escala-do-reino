@@ -453,11 +453,9 @@ describe('Issue #150 — Lista simples de líderes de liturgia da igreja e filtr
     assert.match(verifySql, /aclexplode\(v_effective_relacl\)/i);
     assert.match(verifySql, /universo SECURITY DEFINER/i);
     assert.match(verifySql, /MAINTAIN/);
-    assert.match(verifySql, /pgrst\.db\\_schemas/i);
   });
 
-  // Reprova regressão caso Seções 1, 3 ou 4 sejam alteradas (ex.: aplicar 026, omitir to_regprocedure,
-  // reordenar Janela A/B ou etapas, juntar 030 e 031 na mesma janela ou omitir restauração condicionada ao COMMIT).
+  // Reprova se o procedimento perder uma cláusula de segurança ou trocar a ordem das etapas.
   test('Contrato de ordem e condições de DEPLOY_PROCEDURE_030.md (#150)', () => {
     const proc = fs.readFileSync(path.resolve('docs/sql/DEPLOY_PROCEDURE_030.md'), 'utf8').replace(/\r\n/g, '\n');
     const sec1Start = proc.indexOf('## 1. Janelas e regras fixas\n');
@@ -470,71 +468,41 @@ describe('Issue #150 — Lista simples de líderes de liturgia da igreja e filtr
       'Seções 1 a 5 devem existir em ordem'
     );
     const sec1 = proc.slice(sec1Start, sec2Start);
+    const sec2 = proc.slice(sec2Start, sec3Start);
     const sec3 = proc.slice(sec3Start, sec4Start);
     const sec4 = proc.slice(sec4Start, sec5Start);
 
-    // Texto exato da Seção 1 (reprova se janelas ou regras fixas forem alteradas)
-    const expectedSec1 = [
-      '## 1. Janelas e regras fixas',
-      '',
-      '- **Janela A (equalização do banco, sem front):** sábado **26/12/2026**, sem deploy de front-end:',
-      '  - A `030` começa às **10:30**.',
-      '  - A `031` só começa após o `verify` da `030` aprovado e após o dump manual da `031`, e precisa estar concluída até **11:00**.',
-      '  - Se a `031` não puder ser concluída até **11:00**, ela **não** é aplicada naquele dia e fica reagendada (`[reagendamento da 031 a registrar pelo operador]`).',
-      '- **Janela B (deploy do front-end, banco já na versão nova):** segunda-feira **28/12/2026 às 19:00**, deploy normal do front-end.',
-      '- **Regras fixas:**',
-      '  - A `030` e a `031` **nunca** entram na mesma janela. Se uma das duas falhar, a outra não entra.',
-      '  - A Janela A da `030` acontece primeiro; a Janela A da `031` só começa depois que a da `030` estiver aprovada (com `verify` da `030` aprovado) e após o dump manual da `031`, respeitando o limite das **11:00**.',
-      '  - As duas Janelas A ocorrem antes da Janela B.',
-      '  - Cada Janela A tem seu próprio dump manual (`pg_dump` em formato custom) executado antes de qualquer escrita, com SHA-256 registrado fora do repositório, apenas como seguro extra (sem garantia de retorno ao estado anterior).',
-      '  - A Janela B só começa com as duas Janelas A aprovadas.',
-      '  - O caminho de volta segue estritamente a Seção 4 (desfazimento automático antes do `COMMIT` e correção para frente após `COMMIT`, sem restauração de banco).',
-    ].join('\n');
-    assert.ok(sec1.includes(expectedSec1), 'Seção 1 deve corresponder exatamente ao texto aprovado');
-
-    // a) Texto exato da Seção 3, Etapa 2 da Janela A (reprova se 026 voltar a ser aplicada ou to_regprocedure mudar)
-    const expectedStep2 = [
-      '  2. **Conferência da 026 e aplicação exclusiva da 030** *(evidência: `026 confirmado aplicado no piloto em 2026-12-13 por consulta de leitura`)*:',
-      '     - a) Conferir no alvo que a `026` está presente com resolução positiva das duas assinaturas usando `to_regprocedure`:',
-      '       ```sql',
-      '       select',
-      '         to_regprocedure(\'public.update_event_item(uuid,uuid,uuid,uuid,text,integer,integer,uuid,uuid,timestamptz)\') as update_event_item,',
-      '         to_regprocedure(\'public.remove_event_item(uuid,uuid,uuid,uuid,timestamptz)\') as remove_event_item;',
-      '       ```',
-      '       - Esperado: as duas colunas não nulas. Se qualquer uma for nula, parar sem alterar nada. Se a consulta falhar, parar sem alterar nada (a `026` deve ser tratada em janela separada, fora do escopo deste procedimento).',
-      '     - b) **Execução única (checagem + aplicação) pelo `psql` na máquina do operador via runner `docs/sql/run_030.sql`:** executar a partir da **raiz do checkout revisado**, usando uma única invocação do `psql` exclusivamente com a **conexão direta ao banco** (`db.<ref>.supabase.co`, porta `5432`) que se encerra ao fim do comando, sem `SET ROLE` nem `SET search_path` fora do runner. Pooler, em qualquer modo (sessão ou transação, nem porta `6543`), é **proibido** para este procedimento, porque checagem e aplicação precisam estar na mesma sessão PostgreSQL. Usar `<conexão>` sem credenciais no texto; o editor SQL do Supabase fica **proibido** para aplicar a migração; não executar a `026` nem a `031`, e o sucesso da `030` **não** libera a `031` na mesma janela:',
-      '       ```bash',
-      '       psql "<conexão>" -v ON_ERROR_STOP=1 -f docs/sql/run_030.sql',
-      '       ```',
-      '       - Conteúdo esperado de `docs/sql/run_030.sql` (arquivo de procedimento, sem credenciais nem dados): `\\set ON_ERROR_STOP on`, bloco `DO $$ ... $$` que valida `current_user = \'postgres\'` e `search_path` (incluindo `public` e sem `auth`), abortando com `RAISE EXCEPTION` antes de qualquer alteração caso divergente, seguido de `\\ir 030_church_liturgy_leaders.sql` (caminho relativo ao próprio runner).',
-      '       - A migração mantém seus próprios `BEGIN` e `COMMIT` (sem `--single-transaction`): uma falha antes do `COMMIT` interrompe o arquivo e o encerramento da conexão descarta a transação não confirmada; nenhum SQL é executado depois do `COMMIT` na mesma invocação.',
-      '     - c) **Conferir o código de saída do `psql` antes de rodar o `verify`:** no PowerShell (Windows), executar `echo $LASTEXITCODE` imediatamente após o `psql` e confirmar `0`; no Bash/sh (Linux/macOS), executar `echo $?` e confirmar `0`. Se o código de saída for diferente de `0` (erro), **não** rodar o `verify`, **não** rodar nenhum outro SQL e seguir a Seção 4.',
-    ].join('\n');
-    assert.ok(sec3.includes(expectedStep2), 'Etapa 2 da Janela A deve corresponder exatamente ao texto aprovado');
-
-    // b) Texto exato da Seção 4 (reprova se perder desfazimento antes do COMMIT, parada em COMMIT inconclusivo, correção para frente após COMMIT, ou não restauração de banco)
-    const expectedSec4 = [
-      '## 4. Caminho de volta',
-      '',
-      '- **(a) Parada por pré-condição antes de qualquer alteração no banco** (por exemplo, falta de confirmação da product owner sobre sessões ativas, atividade recente no banco, `026` ausente ou divergente, ou `search_path` incompatível): encerra a tentativa sem alteração no banco e **sem** restauração.',
-      '- **(b) Falha ou problema descoberto no banco após o início da execução nas Janelas A:**',
-      '  - **Antes do `COMMIT`:** a migração executa em transação única (`BEGIN`/`COMMIT`); se a falha ocorrer antes do `COMMIT`, a transação é desfeita automaticamente, sem nenhuma ação adicional de restauração.',
-      '  - **Perda de conexão ou resultado indefinido no `COMMIT` (inconclusivo):** o operador **não executa nenhum SQL** — nem de correção, nem de conferência — até obter **autorização explícita da product owner**. A leitura do estado, quando autorizada, é **somente leitura** e feita por ação autorizada. A decisão entre nova migração e reversão vem **depois** da identificação do estado, da revisão da mudança proposta e de autorização específica para executá-la.',
-      '  - **Depois do `COMMIT` confirmado:** a correção é para frente — nova migração revisada ou script de reversão, decidido caso a caso após revisão e autorização específica. **Não** há restauração de banco como caminho de volta.',
-      '  - O dump manual (`pg_dump`) realizado antes de cada janela, com SHA-256 registrado fora do repositório, permanece apenas como seguro extra; este procedimento não afirma que o dump garante o estado anterior.',
-      '  - Caso o front-end novo já esteja publicado e incompatível, reverter o front-end para o último build conhecido (`7101b9a`).',
-      '- **(c) Falha ou reprovação na Janela B (deploy do front-end):** reimplantar o último build de produção conhecido (commit `7101b9a`) e confirmar. **Não** há restauração de banco, porque a Janela B não altera o banco.',
-    ].join('\n');
-    assert.ok(sec4.includes(expectedSec4), 'Seção 4 deve corresponder exatamente ao texto aprovado');
+    // Cláusulas que o procedimento não pode perder (#199). São trechos curtos: datas, numeração, campos
+    // de registro da execução e redação ao redor podem mudar sem reprovar. Isto não prova aprovação do PO.
+    const clausulas = [
+      [sec1, '030 e 031 em janelas separadas', 'A `030` e a `031` **nunca** entram na mesma janela.'],
+      [sec1, 'Janelas A antes da Janela B', 'As duas Janelas A ocorrem antes da Janela B.'],
+      [sec1, 'dump antes de qualquer escrita', 'executado antes de qualquer escrita, com SHA-256 registrado fora do repositório'],
+      [sec2, 'conferência manual de schemas expostos', '**Conferência manual de schemas expostos na API (fora do verify)'],
+      [sec3, 'parar se a 026 não resolver', 'Se qualquer uma for nula, parar sem alterar nada.'],
+      [sec3, 'só conexão direta, sem pooler', 'Pooler, em qualquer modo (sessão ou transação, nem porta `6543`), é **proibido**'],
+      [sec3, 'editor SQL proibido', 'o editor SQL do Supabase fica **proibido** para aplicar a migração'],
+      [sec3, 'uma migração não libera a outra', 'não executar a `026` nem a `031`, e o sucesso da `030` **não** libera a `031` na mesma janela'],
+      [sec3, 'transação da própria migração', 'A migração mantém seus próprios `BEGIN` e `COMMIT` (sem `--single-transaction`)'],
+      [sec3, 'parar se o psql falhar', '**não** rodar o `verify`, **não** rodar nenhum outro SQL e seguir a Seção 4.'],
+      [sec4, 'desfazimento antes do COMMIT', 'se a falha ocorrer antes do `COMMIT`, a transação é desfeita automaticamente'],
+      [sec4, 'COMMIT inconclusivo', 'o operador **não executa nenhum SQL** — nem de correção, nem de conferência — até obter **autorização explícita da product owner**'],
+      [sec4, 'correção para frente após COMMIT', 'a correção é para frente'],
+      [sec4, 'sem restauração de banco', '**Não** há restauração de banco como caminho de volta.'],
+      [sec4, 'retorno do front por branch e commit fixos', '`prod/rollback-7101b9a`, fixada no commit `7101b9a2a4f794b4fda6bbd8af299b18fb932406`'],
+    ];
+    for (const [secao, nome, trecho] of clausulas) {
+      assert.ok(secao.includes(trecho), `DEPLOY_PROCEDURE_030.md perdeu a cláusula: ${nome}`);
+    }
 
     // c) Ordem das etapas da Seção 3 por índice: Janela A -> confirmar pré-condições -> 026 -> 030 -> verify -> Janela B -> deploy front -> verificação funcional
     const posJanelaA = sec3.indexOf('### Janela A — Equalização do banco (sem deploy de front)');
-    const posPrecondA = sec3.indexOf('Confirmar pré-condições (confirmação da product owner sobre ausência de outras sessões ativas na base piloto, checagem de atividade recente sem atividade, DDL congelado e dump manual da `030` concluído com SHA-256 registrado fora do repositório).');
+    const posPrecondA = sec3.indexOf('Confirmar pré-condições (');
     const pos026Check = sec3.indexOf('to_regprocedure(\'public.update_event_item(uuid,uuid,uuid,uuid,text,integer,integer,uuid,uuid,timestamptz)\')');
     const posApply030 = sec3.indexOf('psql "<conexão>" -v ON_ERROR_STOP=1 -f docs/sql/run_030.sql');
     const posVerify = sec3.indexOf('Somente após confirmar código de saída `0` do `psql`, rodar `docs/sql/030_verify_church_liturgy_leaders.sql`');
     const posJanelaB = sec3.indexOf('### Janela B — Deploy do front-end (banco já na versão nova)');
-    const posFront = sec3.indexOf('Fazer o deploy normal do front-end novo correspondente.');
+    const posFront = sec3.indexOf('Publicar o front-end novo.');
     const posFunc = sec3.indexOf('Executar a verificação funcional imediatamente depois, pela product owner com a própria conta (`authenticated`)');
     assert.ok(
       posJanelaA > -1 && posPrecondA > posJanelaA && pos026Check > posPrecondA && posApply030 > pos026Check && posVerify > posApply030 && posJanelaB > posVerify && posFront > posJanelaB && posFunc > posFront,
@@ -637,19 +605,12 @@ describe('Issue #150 — Lista simples de líderes de liturgia da igreja e filtr
     );
   });
 
-  // Verificação integral por SHA-256 do procedimento aprovado:
-  // Qualquer alteração em docs/sql/DEPLOY_PROCEDURE_030.md exige nova aprovação e novo registro do hash SHA-256.
-  test('Integridade SHA-256 do arquivo inteiro DEPLOY_PROCEDURE_030.md (#150)', () => {
-    const APPROVED_SHA256 = '22e63ffbf510b63442141a2d93e85ae50fa995333def06f56206c0914e1018a2';
+  // Hash só do que não deve mudar. O procedimento saiu daqui na #199: ele recebe registros da execução,
+  // então segui-lo mudava o hash. A aprovação do PO fica registrada na issue, com o SHA-256 do texto.
+  test('Integridade SHA-256 do arquivo run_030.sql (#150)', () => {
     const APPROVED_RUNNER_SHA256 = 'bf44a11817b27291ec3af30ba25188d4d412cd99b2a8f8e7aa7cd2c43d72610c';
     const sha256 = (text) => crypto.createHash('sha256').update(text.replace(/\r\n/g, '\n'), 'utf8').digest('hex');
 
-    const proc = fs.readFileSync(path.resolve('docs/sql/DEPLOY_PROCEDURE_030.md'), 'utf8');
-    assert.equal(
-      sha256(proc),
-      APPROVED_SHA256,
-      'DEPLOY_PROCEDURE_030.md diverge do hash SHA-256 aprovado; qualquer alteração exige nova aprovação e atualização do hash'
-    );
     const runner = fs.readFileSync(path.resolve('docs/sql/run_030.sql'), 'utf8');
     assert.equal(
       sha256(runner),
