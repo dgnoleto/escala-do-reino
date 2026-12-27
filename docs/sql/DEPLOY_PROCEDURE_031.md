@@ -46,6 +46,15 @@ Escopo operacional aprovado pela product owner: deploy em janelas controladas, c
    - Lista exibida no painel: 2 de 3 schemas expostos — `public` e `graphql_public` marcados, `app_private` não marcado. No mesmo painel: "Automatically expose new tables" desligado.
    - Resultado: `[x] conforme (public, graphql_public; app_private fora)` / `[ ] divergente (não avançar)`
    - Antes do runner, o registro desta leitura (data, responsável e lista) deve estar preenchido e conforme; se faltar ou divergir, parar.
+10. **Codificação do cliente em UTF-8 (gate obrigatório imediatamente antes de executar):** os arquivos `.sql` do repositório estão em UTF-8. Quando a entrada e a saída padrão são terminais, o `psql` seleciona o `client_encoding` a partir da codificação associada ao locale do cliente, que no Windows pode não coincidir com a página de código do console (por exemplo `WIN1252`, que não é `LATIN1`). Se o `client_encoding` declarado não for UTF-8, os bytes UTF-8 enviados são interpretados sob essa codificação: quando a conversão para a codificação do servidor é possível, ela ocorre em silêncio e grava texto acentuado corrompido dentro das funções; quando não é, a execução falha com erro de conversão. Os dois desfechos são indesejados, e o segundo não é garantido. Antes de qualquer execução que escreva, definir `PGCLIENTENCODING=UTF8` na sessão de terminal e confirmar por leitura:
+
+    ```bash
+    psql "<conexão>" -c "show client_encoding;"
+    ```
+
+    - Exigir o retorno exato `UTF8`. Sem essa confirmação, a janela **não** começa.
+    - `SHOW` informa a sessão consultada, não as seguintes. A confirmação só vale para a execução se for feita na **mesma sessão de terminal**, com a variável de ambiente já definida nela, e com os **mesmos parâmetros de conexão** usados pelo runner. Ao abrir outro terminal, redefinir e reconfirmar.
+    - **Não usar a aparência dos acentos no console como indicador.** A aparência das mensagens de `NOTICE` depende da codificação de saída e da configuração do terminal. No terminal usado na janela de 27/12/2026, com `client_encoding = UTF8` os acentos apareciam errados enquanto os dados gravados estavam corretos, e com `WIN1252` apareciam corretos enquanto os dados estavam sendo corrompidos. O indicador é `show client_encoding;` e, depois da aplicação, a comparação pós-aplicação.
 
 ### Nota sobre hashes canônicos de baseline e checagem de schemas expostos (PostgREST)
 

@@ -1,8 +1,17 @@
 # Estado atual — Escala do Reino
 
-Atualização do checkpoint local: 21/12/2026 (checkpoint atual, no topo). As versões de main e provas históricas abaixo conservam a data de sua conferência original. Este documento resume o estado conhecido e deve ser atualizado a cada entrega relevante. Relatórios históricos preservam os fatos de sua própria data; consultar também as issues abertas.
+Atualização do checkpoint local: 27/12/2026 (checkpoint atual, no topo). As versões de main e provas históricas abaixo conservam a data de sua conferência original. Este documento resume o estado conhecido e deve ser atualizado a cada entrega relevante. Relatórios históricos preservam os fatos de sua própria data; consultar também as issues abertas.
 
-## Atualização de 21/12/2026
+## Atualização de 27/12/2026
+
+- **Janela A executada no piloto (`jvpctgqudvjealzileib`), com autorização expressa do PO por ação:** `030` e `031` aplicadas, cada uma com `verify` aprovado e comparação pós-aplicação contra o manifesto do TESTE aprovada (59/59 e 91/91 chaves). Registro, com o incidente de codificação da primeira aplicação da `030` e os limites da conferência, em [`docs/historico/2026-12-27-janela-a-030-031-piloto.md`](historico/2026-12-27-janela-a-030-031-piloto.md).
+- **Quanto à `030` e à `031` no piloto, isto supera o que a seção de 21/12/2026 registra.** A `029` **não** fez parte desta janela e sua situação não foi reconferida; para ela vale o que está registrado naquela seção.
+- **Janela B (deploy do front-end): pendente.** Segue vinculada ao lançamento do v1 (a partir de 16/01/2027). Enquanto a lista de líderes da `030` estiver vazia, continua vigente a restrição de eventos com líder descrita em `docs/sql/DEPLOY_PROCEDURE_030.md`.
+- **Procedimentos de deploy:** a `030` e a `031` passaram a exigir `PGCLIENTENCODING=UTF8`, confirmado por leitura, antes de qualquer execução que escreva (pré-condição 8 e item 10, respectivamente).
+
+---
+
+## Atualização de 21/12/2026 *(fotografia daquela data; para a `030` e a `031` no piloto, ver a atualização de 27/12/2026 acima)*
 
 - **Issues #147 (edição de membro somente para admin) e #150 (lista de líderes de liturgia):**
   - Migrations `030` e `031` aplicadas e verificadas somente no ambiente de teste (`yshmtmjqwwsjrclhaqaf`) em 17/12/2026.
@@ -16,7 +25,7 @@ Atualização do checkpoint local: 21/12/2026 (checkpoint atual, no topo). As ve
 - **Pausa e novo cronograma (decisão do PO, 21/12/2026):**
   - Houve uma pausa de 4 dias no projeto, por decisão do PO.
   - O lançamento do v1 (antes previsto para antes da virada do ano, para uso real na igreja) foi adiado. Nova data-alvo: início da segunda quinzena de janeiro de 2027 (a partir de 16/01/2027).
-  - Janela A (26/12, migrations `030`/`031` no piloto) e Janela B (28/12, deploy do front): não executadas. Decisão final: opção B — nada no piloto em 26/12. Qualquer janela futura exige autorização escrita do PO e pré-condições verificadas.
+  - Janela A originalmente prevista para 26/12 (migrations `030`/`031` no piloto) e Janela B para 28/12 (deploy do front): **não executadas** nessas datas. Decisão registrada na época: opção B — nada no piloto em 26/12.
 
 ---
 
@@ -275,8 +284,8 @@ Escopo desta rodada: arquivos documentais locais. Sem commit, push, PR, merge, e
 - Evidências em `scratch/backups-lab/20261030-issue27-rehearsal-024` (`baseline_query.sql`, `baseline_before.txt`, `rehearsal_payload.sql`, `rehearsal_transcript.txt`, `rehearsal_024_consolidated_transcript.txt` e `post_rollback_after.txt`).
 - Instalação permanente, HTTP/PostgREST e aceite final da #27 não comprovados ou concedidos por esta etapa. Preservados o histórico do Gate 2 e suas ressalvas, os aceites da #55, #25, #26 e #54, e a fronteira de persistência da #29.
 
-**Situação consolidada das entregas e governança:**
-- **Branch atual de trabalho:** `fix/homologacao-issues-51-25-27` (três commits locais consolidados: `a267a4f`, `e265631`, `5ba5b57`).
+**Situação consolidada das entregas e governança (fotografia de outubro/novembro de 2026; para o estado vigente, ver a atualização de 27/12/2026 no topo):**
+- **Branch de trabalho à época:** `fix/homologacao-issues-51-25-27` (três commits locais consolidados: `a267a4f`, `e265631`, `5ba5b57`).
 - **Governança Multiagente:** estabelecida e documentada em [`AGENTS.md`](../AGENTS.md) e [`docs/operacao/FLUXO-MULTIAGENTE.md`](operacao/FLUXO-MULTIAGENTE.md).
 - **Marcos Concluídos (Gates 0 a 2, Subetapa R7 e Ensaio Corretivo 022/024 da #27):**
   - **Gate 0:** Inspeção inicial do laboratório e preflight de conectividade.
