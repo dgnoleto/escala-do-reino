@@ -99,4 +99,56 @@ Itens que já estavam fechados antes da planning e por isso não entram: #89 e #
 - **Próxima tarefa autorizada:** criar a iteração e aplicar os campos no Project, somente após autorização.
 - **Próxima revisão/planning:** a definir pelo responsável.
 
+## 7. Encerramento
+
+Estado do registro: **rascunho — aceite do responsável pendente**. Consolidado em 27/12/2026 pelo Claude (orquestrador), com autorização expressa do responsável, catorze dias após o término do período.
+
+### 7.1 Identificação
+
+- Objetivo e período inclusivo: finalizar a parte de cadastros iniciais antes de iniciar a etapa em que o culto acontece; de 30/11 a 13/12/2026, com início efetivo em 29/11/2026; fuso America/Sao_Paulo.
+- Corte das evidências: repositório e issues em 27/12/2026, com `main` em `a2e1d62`.
+- Planning de referência: seção 2 deste documento, aprovada em 29/11/2026. A [#58](https://github.com/dgnoleto/escala-do-reino/issues/58) entrou em 30/11/2026, após desbloqueio, e não constava da seleção inicial.
+- Project: a seção 5 registra a iteração como não criada; este encerramento não conferiu o quadro.
+
+### 7.2 Resultado frente ao objetivo
+
+Os seis itens selecionados estão fechados. **O resultado frente ao objetivo não foi aferido neste encerramento.** O que se comprova aqui são fechamentos de issue e referências documentais, não o atendimento dos critérios de cada uma, que permanece nos próprios issues e PRs. Fechamento e merge não comprovam atendimento de critério.
+
+### 7.3 Fechamentos e referências documentais comprovados
+
+| Issue | Critérios atendidos | Referência | Método desta conferência | Limites |
+|---|---|---|---|---|
+| [#69](https://github.com/dgnoleto/escala-do-reino/issues/69) | Não reconferidos neste encerramento | Fechada em 29/11/2026 | Leitura da issue pela API do GitHub em 27/12/2026 | Fechada no início efetivo, antes da data nominal de início |
+| [#91](https://github.com/dgnoleto/escala-do-reino/issues/91) | Não reconferidos neste encerramento | PR #118; fechada em 30/11/2026 | Idem | — |
+| [#85](https://github.com/dgnoleto/escala-do-reino/issues/85) | Não reconferidos neste encerramento | PR #120; fechada em 03/12/2026 no fuso da sprint (04/12 em UTC) | Idem | — |
+| [#58](https://github.com/dgnoleto/escala-do-reino/issues/58) | Não reconferidos neste encerramento | PRs #112, #114, #115, #116; fechada em 12/12/2026 | Idem | Incluída na sprint em 30/11, após a planning |
+| [#72](https://github.com/dgnoleto/escala-do-reino/issues/72) | Não reconferidos neste encerramento | PRs #126, #146; fechada em 12/12/2026 | Idem | — |
+| [#86](https://github.com/dgnoleto/escala-do-reino/issues/86) | Não reconferidos neste encerramento | Fechada em 12/12/2026 | Idem | — |
+
+No período, 26 PRs foram integradas em `main` e 11 issues foram fechadas, contadas em America/Sao_Paulo.
+
+### 7.4 Pendências e motivos
+
+| Item | Critério pendente | Motivo e grau de certeza | Impacto | Próximo passo proposto | Decisão do PO/PM |
+|---|---|---|---|---|---|
+| Iteração e campos no Project | Criação da iteração e atribuição de Sprint e Status | Confirmado pela seção 5: autorização de aplicação ausente à época | Correspondência do quadro com a sprint não conferida neste encerramento | Aplicar ou declarar que o quadro não será retroagido | Pendente |
+| Seção de encerramento no prazo | Registro ao fim do período | Não localizado nas fontes consultadas, que foram este documento e `main` até 27/12/2026 | Lacuna de rastreabilidade, suprida com atraso por esta seção | Nenhum | Pendente |
+| Confirmação do IP `54.232.189.113` | Natureza do endereço | Confirmado: aparece atribuído ao adaptador "Topaz Loopback"; natureza pública, interna ou de VPN não confirmada | Possível exposição à internet, não demonstrada | Confirmar com operadora ou roteador | Pendente |
+
+Sobre o firewall do `EscalaReinoLab`, a pendência não permanece como estava na seção 3: o estado versionado registra que a regra "Bloqueio portas EscalaReinoLab (54321-54329)" foi aplicada em 30/11/2026 e removida pelo responsável em 01/12/2026, por ser redundante com a publicação do laboratório em `127.0.0.1`, feita no mesmo dia. O que segue pendente é a confirmação do IP, na linha acima.
+
+### 7.5 Qualidade, riscos e verificações
+
+| Verificação | Evidência e resultado | Classe | Tratamento |
+|---|---|---|---|
+| Fechamento dos seis itens selecionados | Conferido por leitura das issues em 27/12/2026 | Aprovado | — |
+| Critérios de aceite por issue | Não reconferidos neste encerramento | Não executado | Consultar cada issue e seus PRs |
+| Estado do quadro no Project | Não conferido | Não executado | Conferência pelo responsável |
+
+### 7.6 Passagem e aceite
+
+- Sprint seguinte: Sprint 5, com período de 14 a 27/12/2026 e encerramento na seção 6 do [acompanhamento dela](../2026-12-25-sprint-05/ACOMPANHAMENTO.md).
+- Conferência do registro: Claude (orquestrador), 27/12/2026, por leitura das issues e PRs pela API do GitHub.
+- Aceite do encerramento pelo responsável: **pendente**.
+
 Referência de processo: [guia de trabalho no GitHub](../../operacao/GUIA-TRABALHO-GITHUB.md). Esta planning não autoriza implicitamente commit, push, PR, merge, SQL, deploy ou descarte de recursos.
