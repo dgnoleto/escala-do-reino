@@ -83,7 +83,7 @@ begin
   end if;
 
   -- Bloco 1a (Opção A): presença, posição entre a trava de continuidade e a autoridade, e filtros essenciais
-  v_pos_1a := strpos(v_fn_def, '-- 1a. Replay de saída voluntária');
+  v_pos_1a := strpos(v_fn_def, E'-- 1a. Replay de sa\u00EDda volunt\u00E1ria');
   if v_pos_1a = 0 or strpos(v_fn_def, 'from app_private.member_permission_receipts sr') = 0 then
     raise exception 'VERIFY 032 FALHOU: bloco 1a (replay de saída voluntária) ausente.';
   end if;
