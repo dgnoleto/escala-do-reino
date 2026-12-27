@@ -76,6 +76,7 @@ Escopo aprovado pela product owner: deploy em janelas controladas, com transaç�
      ```
      - O script é somente leitura: abre transação, carrega o manifesto e o comparador em tabelas temporárias e termina em `ROLLBACK`.
      - Exigir código de saída `0` e o retorno de `COMPARACAO_030_POS_APLICACAO_APROVADA`. Qualquer divergência interrompe com exceção que lista cada chave e sai com código diferente de `0`.
+     - Se a reprovação apontar apenas chaves de ACL ou de configuração (`tabela.relacl`, `rpc.*.proacl`, `rpc.*.config`), conferir a equivalência dos conjuntos antes de atribuir a divergência à ordem de serialização: a comparação é textual e uma permutação equivalente também reprova. Essa parada ocorre com a `030` já aplicada.
      - Registrar data, responsável, o SHA-256 de `docs/sql/030_manifesto_teste.sql` usado e o resultado.
      - Se reprovar, **parar** e seguir a Seção 4(b): a `030` já está aplicada, então a correção é para frente.
   7. Registrar a checagem de catálogo pós-migração. **Não** fazer deploy de front-end nesta janela.
