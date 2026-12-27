@@ -9,5 +9,5 @@
 /docs/sql/run_[1-9][0-9][0-9].sql text eol=lf
 # O 032_rehearsal precisa da regra: o teste da #148 o compara com a 032. O 032_verify não precisa.
 /docs/sql/032_verify_manage_church_admin_replay_auth.sql !text !eol
-# Issue #199: com CRLF, o "#!/bin/sh" dos hooks não funciona.
+# Issue #199: o Git Bash tolera CRLF nos hooks, mas o sh do Linux não.
 /scripts/hooks/* text eol=lf
