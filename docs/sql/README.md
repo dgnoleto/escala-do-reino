@@ -107,3 +107,23 @@ Cobradas por `test/issue-195-guarda-codificacao.test.js`:
 - O procedimento de deploy de cada janela deve repetir a invocação e a exigência de sessão nova, e apontar para esta seção. A invocação não autoriza a execução.
 
 **Passar nas regras da seção 3.1 não cria nem exige um runner para uma migração futura.** O contrato acima vale só para as quatro migrações que têm runner; para outra, a forma de aplicação é decidida e revisada na própria frente.
+
+### 3.3 Procedimento de deploy: instrução e registro em arquivos separados (issue #199)
+
+Vale para todo procedimento de deploy novo, a começar pelo da `032`. Os da `030` e da `031` misturavam instrução e registro: preencher os campos exigidos mudava o arquivo aprovado.
+
+1. **A instrução fica em um arquivo sem campos a preencher.** Ela diz o que fazer, o que registrar e quando parar. Data da janela, responsável, leituras, SHA-256 do que foi executado e resultados não entram nela.
+2. **O registro fica em `docs/historico/`**, em um arquivo novo por execução. É aberto antes da janela, porque recebe também a conferência do item 4 e as pré-condições que a instrução mandar registrar.
+3. **O PO aprova a instrução em issue**, nomeando o caminho, o commit e o SHA-256. Qualquer edição posterior exige nova aprovação. Um hash guardado no repositório não prova aprovação, porque quem edita o arquivo pode trocá-lo na mesma PR; a prova é o registro na issue.
+4. **O operador da janela confere o SHA-256 antes de abri-la.** O operador é a pessoa nomeada na autorização da janela. Com a árvore limpa e no commit que será usado, ele compara o resultado com o valor aprovado na issue e anota no registro o próprio nome, o valor obtido e o resultado:
+
+   ```bash
+   git status --short
+   git show HEAD:<caminho da instrução> | sha256sum
+   ```
+
+   **Se o valor divergir, ou se não houver aprovação, a janela não começa.**
+
+**Se a conferência for pulada, nada a detecta.** Procedimento em uso não é coberto por teste: a proteção depende de o operador cumprir o item 4.
+
+[`PUBLICACAO-E-RETORNO-DO-FRONT.md`](../operacao/PUBLICACAO-E-RETORNO-DO-FRONT.md) já segue esta forma e serve de modelo de estrutura. O conteúdo dele só pode ser usado depois de resolvida a issue #202.
