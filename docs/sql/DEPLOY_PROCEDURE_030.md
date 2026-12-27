@@ -37,6 +37,7 @@ Escopo aprovado pela product owner: deploy em janelas controladas, com transaç�
    - `026` revalidada antes do ensaio: `[ ] sim` / `[ ] não (não avançar)`
    - Hashes das três RPCs capturados antes do ensaio: `[preencher]`
    - Resultado: `[ ] aprovado (marcador retornado e nada persistido)` / `[ ] reprovado (não avançar)`
+   - Se o ensaio for executado pelo SQL Editor do Supabase, o editor detecta `CREATE TABLE` sem RLS (as tabelas temporárias do próprio ensaio) e oferece "Run and enable RLS". Essa opção acrescenta comandos ao final da consulta, depois do `ROLLBACK`, e falha com `relation "_manifesto_030" does not exist`, substituindo o resultado real por um erro alheio ao arquivo. Usar "Run without RLS", que não altera a consulta: a RLS da tabela é habilitada pela própria migração e conferida pelo verify.
 
 ## 3. Sequência
 
