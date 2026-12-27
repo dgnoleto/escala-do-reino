@@ -7,3 +7,6 @@
 /docs/sql/run_03[2-9].sql text eol=lf
 /docs/sql/run_0[4-9][0-9].sql text eol=lf
 /docs/sql/run_[1-9][0-9][0-9].sql text eol=lf
+# Auxiliares da 032: declarados por hash, com CRLF normalizado pelo teste; não precisam da regra.
+/docs/sql/032_rehearsal_manage_church_admin_replay_auth.sql !text !eol
+/docs/sql/032_verify_manage_church_admin_replay_auth.sql !text !eol
