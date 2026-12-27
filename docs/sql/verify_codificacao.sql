@@ -40,6 +40,8 @@
 --     objeto criado por usuario no banco.
 --   - NAO cobre dados de tabelas, nomes de objetos, nem definicoes de outros
 --     schemas.
+--   - NAO cobre comentarios de objetos compartilhados do cluster (bancos,
+--     papeis e tablespaces), que ficam em pg_shdescription.
 --   - Aprovacao nao prova igualdade com o fonte; para isso, comparar manifesto.
 -- ============================================================================
 

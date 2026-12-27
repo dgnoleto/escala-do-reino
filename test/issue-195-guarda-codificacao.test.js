@@ -4,16 +4,18 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 
-// O QUE ESTE TESTE GARANTE: a integridade dos arquivos do repositório. Ele NÃO garante que a guarda
-// será executada: isso depende da invocação (contrato: psql -X "<conexao>" -f docs/sql/run_NNN.sql).
-//
-// Ele compara bytes e não interpreta SQL, de propósito: um segundo analisador nunca seria
-// equivalente ao do psql. Todo .sql em docs/sql e subpastas cai em exatamente um destes casos:
-//   1. migração com a guarda (regras de bytes em reprovaMigracao);
-//   2. runner, idêntico ao modelo;
-//   3. arquivo sem guarda, declarado com o SHA-256 do conteúdo em DECLARADOS. A declaração é uma
-//      decisão humana revisada, não prova de que o arquivo não escreve. Mudou o conteúdo, reprova.
-// Nome, número e pasta não isentam ninguém.
+// O QUE CADA CHECAGEM FAZ. Todo .sql em docs/sql e subpastas cai em exatamente um destes casos:
+//   1. runner: conteúdo inteiro idêntico ao modelo;
+//   2. arquivo sem guarda: conteúdo inteiro igual ao SHA-256 declarado em DECLARADOS. A declaração é
+//      uma decisão humana revisada, não prova de que o arquivo não escreve;
+//   3. migração com a guarda: bytes proibidos (barra invertida, CR, NUL), UTF-8 válido, prefixo
+//      (comentários -- e a guarda exata) e sufixo (commit;).
+// O MIOLO SQL DAS MIGRAÇÕES NÃO É CONFERIDO e depende de revisão humana: passam, por exemplo, um
+// commit intermediário, uma mudança de client_encoding, uma variável :nome do psql ou um commit;
+// final dentro de comentário de bloco não fechado. Também não garante que a guarda será executada:
+// isso depende da invocação. Não interpreta SQL de propósito: um segundo analisador nunca seria
+// equivalente ao do psql. Nome, número e pasta não isentam ninguém.
+// Regras para quem escreve migrações: docs/sql/README.md, seção 3.
 const SQL_DIR = path.resolve('docs/sql');
 const DECLARADOS = path.resolve('test/issue-195-sql-sem-guarda.txt');
 const MIGRACOES = [
@@ -39,9 +41,10 @@ $preflight$;
 function reprovaMigracao(bytes) {
   if (bytes.includes(0x5c)) return 'contém barra invertida: nenhum metacomando do psql é admitido';
   if (bytes.includes(0x0d)) return 'contém CR: só LF é admitido como fim de linha';
+  if (bytes.includes(0x00)) return 'contém NUL: o psql descarta o resto da linha e pode engolir o begin;';
   const texto = bytes.toString('utf8');
   if (!Buffer.from(texto, 'utf8').equals(bytes)) return 'não é UTF-8 válido';
-  // Sem CR e sem barra invertida, uma linha iniciada por -- é comentário até o LF.
+  // Sem CR e sem NUL, uma linha iniciada por -- é comentário até o LF.
   const cabecalho = texto.match(/^(?:--[^\n]*\n|\n)*/)[0];
   if (!texto.startsWith(GUARDA, cabecalho.length)) return 'depois do cabeçalho de comentários precisa vir a guarda, idêntica à aprovada';
   if (!texto.endsWith('\ncommit;\n')) return 'os últimos bytes precisam ser commit;';
@@ -116,7 +119,7 @@ const declarados = new Map(
     .map((l) => [l.slice(66), l.slice(0, 64)])
 );
 
-describe('Issue #195 — integridade da guarda de codificação no repositório', () => {
+describe('Issue #195 — guarda de codificação nos arquivos do repositório', () => {
   test('Todo .sql de docs/sql tem a guarda, é runner do modelo ou está declarado', () => {
     assert.deepEqual(auditar(arquivosReais, declarados), []);
   });
@@ -141,6 +144,8 @@ describe('Issue #195 — integridade da guarda de codificação no repositório'
         'barra em literal, depois da guarda': integra.replace(/commit;\n$/, "select '\\';\ncommit;\n"),
         'CR encerrando comentário do cabeçalho': `-- a\rcommit;\n${integra}`,
         'CRLF no arquivo inteiro': integra.replaceAll('\n', '\r\n'),
+        'NUL no comentário antes do begin: engole o begin e custa a atomicidade': integra.replace('\nbegin;\n', '\n-- a\0\nbegin;\n'),
+        'NUL depois da guarda': integra.replace(/commit;\n$/, '-- a\0\ncommit;\n'),
         'BOM': `\uFEFF${integra}`,
         'literal em caixa trocada': integra.replace("<> 'UTF8'", "<> 'utf8'"),
         'guarda removida': integra.replace(GUARDA, 'begin;\n'),
@@ -151,6 +156,10 @@ describe('Issue #195 — integridade da guarda de codificação no repositório'
       for (const [caso, texto] of Object.entries(casos)) {
         assert.notEqual(texto, integra, `Contraprova sem efeito: ${caso}`);
         assert.notEqual(reprovaMigracao(Buffer.from(texto)), null, `${migracao} deveria reprovar: ${caso}`);
+      }
+      // Cada byte proibido é acusado pela própria regra, não por outra que venha depois.
+      for (const [byte, motivo] of [['\\', /barra/], ['\r', /CR/], ['\0', /NUL/]]) {
+        assert.match(reprovaMigracao(Buffer.from(`-- a${byte}\n${integra}`)), motivo);
       }
       assert.notEqual(reprovaMigracao(Buffer.from(integra, 'latin1')), null, 'Arquivo salvo em LATIN1');
     }
