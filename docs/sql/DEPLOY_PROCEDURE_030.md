@@ -1,17 +1,23 @@
 # Procedimento de Deploy — Migração 030 (Issue #150)
 
+> **Registro histórico encerrado.** As Janelas A (`030` e `031`) e a Janela B foram executadas em **27/12/2026**. Resultados: [Janela A](../historico/2026-12-27-janela-a-030-031-piloto.md) e [Janela B](../historico/2026-12-27-janela-b-deploy-front-piloto.md). O registro da Janela B traz o horário do build, de 15:17:54 a 15:18:07 UTC. O da Janela A não traz horários, e nenhum dos dois traz os limites definidos para as janelas.
+>
+> **Não usar este arquivo como procedimento.** A publicação e o retorno do front-end estão em [`PUBLICACAO-E-RETORNO-DO-FRONT.md`](../operacao/PUBLICACAO-E-RETORNO-DO-FRONT.md), que informa se está liberado para uso.
+>
+> **Não editar este arquivo.** O teste da issue #150 confere o SHA-256 do arquivo inteiro; mudá-lo exige nova aprovação do PO na issue #199.
+
 Escopo aprovado pela product owner: deploy em janelas controladas, com transação única (`BEGIN`/`COMMIT`) e correção para frente após `COMMIT` como caminho de volta (sem restauração de banco). O dump manual via `pg_dump` (formato custom) é executado apenas como seguro extra, sem afirmar garantia de retorno ao estado anterior. Plano Free do Supabase: sem backup gerenciado nem recuperação pontual (PITR).
 
 ## 1. Janelas e regras fixas
 
-- **Janela A (equalização do banco, sem front):** `[DATA A DEFINIR PELO PO]`, sem deploy de front-end *(referência histórica da janela anterior não executada: sábado 26/12/2026, com a `030` às 10:30 e limite de conclusão da `031` às 11:00 — não constituem data nem horários vigentes)*:
-  - A `030` começa no horário definido em `[DATA A DEFINIR PELO PO]`.
-  - A `031` só começa após o `verify` da `030` aprovado e após o dump manual da `031`, respeitando o limite de encerramento definido em `[DATA A DEFINIR PELO PO]`.
-  - Se a `031` não puder ser concluída dentro desse limite, ela **não** é aplicada naquele dia e fica reagendada (`[reagendamento da 031 a registrar pelo operador]`).
-- **Janela B (deploy do front-end, banco já na versão nova):** `[DATA A DEFINIR PELO PO]`, deploy normal do front-end *(referência histórica: 28/12/2026 às 19:00 — não vigente)*.
+- **Janela A (equalização do banco, sem front):** executada em **27/12/2026**, sem deploy de front-end *(previsão original, não executada: sábado 26/12/2026, com a `030` às 10:30 e limite de conclusão da `031` às 11:00)*:
+  - A `030` começa no horário definido para a janela.
+  - A `031` só começa após o `verify` da `030` aprovado e após o dump manual da `031`, respeitando o limite de encerramento definido para a janela.
+  - Se a `031` não puder ser concluída dentro desse limite, ela **não** é aplicada naquele dia e fica reagendada *(não ocorreu: a `031` foi aplicada em 27/12/2026)*.
+- **Janela B (deploy do front-end, banco já na versão nova):** executada em **27/12/2026**, deploy normal do front-end *(previsão original: 28/12/2026 às 19:00)*.
 - **Regras fixas:**
   - A `030` e a `031` **nunca** entram na mesma janela. Se uma das duas falhar, a outra não entra.
-  - A Janela A da `030` acontece primeiro; a Janela A da `031` só começa depois que a da `030` estiver aprovada (com `verify` da `030` aprovado) e após o dump manual da `031`, respeitando o limite definido em `[DATA A DEFINIR PELO PO]`.
+  - A Janela A da `030` acontece primeiro; a Janela A da `031` só começa depois que a da `030` estiver aprovada (com `verify` da `030` aprovado) e após o dump manual da `031`, respeitando o limite definido para a janela.
   - As duas Janelas A ocorrem antes da Janela B.
   - Cada Janela A tem seu próprio dump manual (`pg_dump` em formato custom) executado antes de qualquer escrita, com SHA-256 registrado fora do repositório, apenas como seguro extra (sem garantia de retorno ao estado anterior).
   - A Janela B só começa com as duas Janelas A aprovadas.
@@ -54,12 +60,12 @@ Escopo aprovado pela product owner: deploy em janelas controladas, com transaç�
 ### Janela A — Equalização do banco (sem deploy de front)
 
 - **Pré-condições da Janela A:**
-  - Início no horário definido em `[DATA A DEFINIR PELO PO]` (com a `031` condicionada ao `verify` aprovado da `030`, ao dump manual da `031` e à conclusão dentro do limite definido em `[DATA A DEFINIR PELO PO]`; caso contrário, não aplicar a `031` nesse dia e registrar reagendamento).
+  - Início no horário definido para a janela (com a `031` condicionada ao `verify` aprovado da `030`, ao dump manual da `031` e à conclusão dentro do limite definido para a janela; caso contrário, não aplicar a `031` nesse dia e registrar reagendamento).
   - Product owner confirma, imediatamente antes de iniciar, que nenhum usuário além do operador e das personas de teste está com sessão ativa na base piloto (se não confirmar, a janela não começa).
   - Checagem de atividade recente no banco executada pelo operador (com autorização explícita por ação) imediatamente antes de iniciar; se houver atividade, adiar.
   - DDL congelado durante toda a janela.
   - Dump manual (`pg_dump` em formato custom) executado pelo operador com autorização explícita por ação antes de qualquer escrita, com SHA-256 registrado e arquivo guardado fora do repositório, apenas como seguro extra.
-  - Janela B agendada (`[DATA A DEFINIR PELO PO]`).
+  - Janela B agendada *(executada em 27/12/2026)*.
   - Execução dedicada pelo runner `docs/sql/run_030.sql` a partir da raiz do checkout revisado, exclusivamente pela **conexão direta ao banco** (`db.<ref>.supabase.co`, porta `5432`; pooler em qualquer modo e porta `6543` proibidos, porque checagem e aplicação precisam estar na mesma sessão PostgreSQL; sem `SET ROLE` nem `SET search_path` fora do runner, conforme a pré-condição 5 da Seção 2).
 - **Sequência da Janela A:**
   1. Confirmar pré-condições (confirmação da product owner sobre ausência de outras sessões ativas na base piloto, checagem de atividade recente sem atividade, DDL congelado e dump manual da `030` concluído com SHA-256 registrado fora do repositório).
@@ -100,13 +106,7 @@ Escopo aprovado pela product owner: deploy em janelas controladas, com transaç�
   - As duas Janelas A aprovadas (`030` e `031`).
   - Ponto de retorno publicável criado: uma branch fixada no último build de produção conhecido. Em 27/12/2026 foi criada a branch `prod/rollback-7101b9a`, apontando para o commit `7101b9a2a4f794b4fda6bbd8af299b18fb932406` (merge do PR #136). No fluxo de publicação por reconstrução a partir do Git, que é o usado neste projeto, a publicação parte de uma branch e não de um commit avulso: sem uma branch assim, republicar esse estado exigiria reverter `main`. A branch fixa a referência do fonte; reproduzir o artefato publicado depende também da configuração de build usada.
 - **Sequência da Janela B:**
-  1. Publicar o front-end novo. O site `plataformadoreino.com` é hospedado na Hostinger e construído por ela a partir do repositório, com as variáveis `VITE_*` guardadas no painel e fixadas no build. O deploy automático por push permanece **desativado** por decisão de governança: cada publicação é disparada sob autorização expressa. **Partir do princípio de que disparar a publicação reativa o deploy automático.** Em 27/12/2026 isso ocorreu com a operação `hosting_nodejs_start-build` da API da Hostinger; a operação `hosting_deploy` declara na própria descrição que passa a construir a cada push quando a origem é uma branch Git de um site Node.js. Entre as operações expostas pelo conector consultado para esse fluxo não foi identificada nenhuma que publique sem esse efeito. A sequência abaixo é obrigatória e **a ordem importa**: cada item existe para que uma falha seja detectada antes de poder causar dano, e nenhum deles pode ser adiado para depois do item seguinte.
-     - a) **Antes de disparar**, registrar três coisas: a branch de origem e o SHA que se espera publicar; o build atualmente publicado e o commit que a API atribui a ele; e o bundle atualmente servido. Sem esses registros não há, depois, como distinguir o que mudou do que já estava no ar.
-     - b) Disparar a publicação.
-     - c) **Assim que o disparo retornar, antes de esperar o build terminar**, ler o estado do deploy automático e removê-lo se estiver ativo. Fazer isso independentemente de o build vir a concluir, falhar ou divergir: a ativação ocorre no disparo, e enquanto ela existir qualquer push publica sem autorização.
-     - d) Acompanhar o build até concluir ou falhar e conferir o commit que a API atribui a ele contra o SHA registrado em (a). Se o build falhar, ou se o commit divergir, **não** prosseguir para a verificação funcional; ainda assim completar o item (e), porque o estado do deploy automático precisa ficar confirmado de todo modo.
-     - e) Confirmar, por leitura nova e numa mesma conferência, as três coisas: que o deploy automático está em nulo; que o conteúdo servido mudou em relação ao bundle registrado em (a); e que o alvo do conteúdo servido é o projeto do piloto.
-     - f) **Parar antes da verificação funcional** e registrar o resultado se a remoção do item (c) não tiver sido possível, se o item (d) tiver falhado ou divergido, ou se qualquer uma das três confirmações do item (e) não fechar.
+  1. Publicar o front-end novo. *(A sequência detalhada de publicação saiu daqui para [`PUBLICACAO-E-RETORNO-DO-FRONT.md`](../operacao/PUBLICACAO-E-RETORNO-DO-FRONT.md). Ela foi escrita em 27/12/2026 depois desta publicação e não descreve o que foi executado; para isso, ver o [registro da Janela B](../historico/2026-12-27-janela-b-deploy-front-piloto.md).)*
   2. Executar a verificação funcional imediatamente depois, pela product owner com a própria conta (`authenticated`), em ambiente autorizado. O agente **não** executa esse passo.
   3. Decisão registrada pela product owner:
      - **Aprovada:** encerra o deploy e libera a aplicação.
@@ -122,7 +122,7 @@ Escopo aprovado pela product owner: deploy em janelas controladas, com transaç�
   - **Depois do `COMMIT` confirmado:** a correção é para frente — nova migração revisada ou script de reversão, decidido caso a caso após revisão e autorização específica. **Não** há restauração de banco como caminho de volta. Reprovação do `verify` ou da comparação pós-aplicação com o manifesto do TESTE cai neste caso, porque a `030` já está aplicada.
   - O dump manual (`pg_dump`) realizado antes de cada janela, com SHA-256 registrado fora do repositório, permanece apenas como seguro extra; este procedimento não afirma que o dump garante o estado anterior.
   - Caso o front-end novo já esteja publicado e incompatível, reverter o front-end para o último build conhecido (`7101b9a`).
-- **(c) Falha ou reprovação na Janela B (deploy do front-end):** republicar o último build de produção conhecido a partir da branch `prod/rollback-7101b9a`, fixada no commit `7101b9a2a4f794b4fda6bbd8af299b18fb932406`. **Antes de disparar**, conferir que a branch ainda aponta para esse SHA e que a configuração de build a ser usada é a mesma do site (node 22, vite, script `build`, saída `dist`, npm). A partir daí, aplicar integralmente a mesma sequência (a) a (f) do passo 1 da Janela B, com o SHA esperado sendo o do commit acima: registrar antes o build e o bundle então publicados; disparar; ler e remover o deploy automático assim que o disparo retornar, qualquer que venha a ser o resultado do build; conferir o commit atribuído ao build concluído; e só dar o retorno por concluído depois da confirmação conjunta de que o deploy automático está em nulo, de que o bundle servido mudou em relação ao registrado antes e de que ele aponta para o projeto do piloto. Se o build do retorno falhar, se o commit divergir, ou se qualquer dessas confirmações não fechar, **parar** e registrar. **Não** há restauração de banco, porque a Janela B não altera o banco.
+- **(c) Falha ou reprovação na Janela B (deploy do front-end):** o retorno do front-end está na Seção 3 de [`PUBLICACAO-E-RETORNO-DO-FRONT.md`](../operacao/PUBLICACAO-E-RETORNO-DO-FRONT.md). **Não** há restauração de banco, porque a Janela B não altera o banco.
 
 ## 5. Risco residual
 
