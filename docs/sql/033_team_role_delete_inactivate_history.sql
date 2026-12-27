@@ -13,7 +13,22 @@
 
 begin;
 
--- Guarda de codificação (issue #195): aborta a transação antes de qualquer escrita.
+-- Guarda de codificação (issue #195). Manter idêntica em toda migração, logo após o begin;
+-- 1) Trava: em sessão fora de UTF8, deixa pendente uma restrição adiada já violada, e o
+--    commit falha. Sobrevive ao ON_ERROR_ROLLBACK do psql, que descartaria apenas o erro
+--    do passo 2 e deixaria a migração prosseguir. Em UTF8 não cria nada.
+do $trava$
+begin
+  if current_setting('server_encoding') <> 'UTF8' or pg_client_encoding() <> 'UTF8' then
+    create temp table trava_codificacao (
+      x integer constraint sessao_fora_de_utf8_nada_foi_gravado unique deferrable initially deferred
+    );
+    insert into pg_temp.trava_codificacao values (1), (1);
+  end if;
+end;
+$trava$;
+
+-- 2) Aborto com mensagem.
 do $preflight$
 begin
   if current_setting('server_encoding') <> 'UTF8' or pg_client_encoding() <> 'UTF8' then

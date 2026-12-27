@@ -4,7 +4,7 @@
 -- Somente leitura: consulta o catalogo e nao cria, altera nem remove nada.
 --
 -- Uso, depois de qualquer migracao:
---   psql "<conexao>" -v ON_ERROR_STOP=1 -f docs/sql/verify_codificacao.sql
+--   psql -X "<conexao>" -v ON_ERROR_STOP=1 -f docs/sql/verify_codificacao.sql
 -- Aprova com o NOTICE "VERIFY CODIFICACAO APROVADO". Reprova com excecao que
 -- lista cada objeto, o padrao encontrado e o trecho.
 --
@@ -14,22 +14,32 @@
 -- motor de expressao regular no servidor.
 --
 -- Padroes procurados:
---   dupla    dupla codificacao: byte inicial UTF-8 lido como caractere
---            (U+00C2, U+00C3, ou U+00E2 com dois seguintes) mais byte de
---            continuacao lido como LATIN1 ou WIN1252.
+--   dupla    dupla codificacao: byte inicial UTF-8 lido como caractere, seguido
+--            dos bytes de continuacao lidos como LATIN1 ou WIN1252. Iniciais:
+--            C2 C3 (acentos), C4 C5 (latim estendido), CC (acento combinante),
+--            CE CF (grego), E2 (travessao, aspas), EF (BOM e o proprio U+FFFD
+--            recodificado: U+00EF U+00BF U+00BD) e F0 (emoji).
 --   perda    U+FFFD, o caractere de substituicao.
---   interrog "?" entre letras: acento trocado por "?" ANTES de chegar ao banco,
---            como faz o pipe do Windows PowerShell 5.1. A guarda das migracoes
---            nao enxerga este caso.
+--   interrog acento trocado por "?" ANTES de chegar ao banco, como faz o pipe do
+--            Windows PowerShell 5.1: "?" entre letras, "??" junto de letra, ou
+--            "?" iniciando palavra. URLs sao descartadas antes da busca. A guarda
+--            das migracoes nao enxerga este caso.
 --
 -- Limites:
 --   - Heuristico. Pode acusar texto legitimo: U+00C3 maiusculo seguido de aspas
---     curvas ou de espaco nao separavel; "?" entre letras em URL ou expressao
---     regular. Conferir o trecho antes de concluir.
---   - "?" no fim da palavra ou isolado nao e detectado.
---   - Cobre funcoes, comentarios, constraints, defaults, policies, views,
---     triggers e indices de public e app_private, e as policies de storage.
---     Nao le dados de tabelas.
+--     curvas ou de espaco nao separavel; "?" junto de letra em expressao regular.
+--     Conferir o trecho antes de concluir.
+--   - Um unico "?" no fim da palavra ou isolado NAO e detectado: nao se distingue
+--     de uma pergunta.
+--   - Iniciais que sao letras maiusculas ou minusculas do portugues (C0, C1, C7,
+--     C9, CA, CD, D3, D4, D5, DA, E0, E1, E3, E7, E9, EA, ED) ficam fora de
+--     proposito: acusariam texto correto seguido de aspas ou reticencias.
+--   - Cobre, em public e app_private: funcoes (corpo, SQL padrao e defaults),
+--     constraints, defaults, enums, policies, views, views materializadas,
+--     triggers e indices; as policies de storage; e os comentarios de todo
+--     objeto criado por usuario no banco.
+--   - NAO cobre dados de tabelas, nomes de objetos, nem definicoes de outros
+--     schemas.
 --   - Aprovacao nao prova igualdade com o fonte; para isso, comparar manifesto.
 -- ============================================================================
 
@@ -40,9 +50,11 @@ declare
     '[\u0080-\u00BF\u0152\u0153\u0160\u0161\u0178\u017D\u017E\u0192\u02C6\u02DC'
     || '\u2013\u2014\u2018-\u201A\u201C-\u201E\u2020-\u2022\u2026\u2030\u2039'
     || '\u203A\u20AC\u2122]';
-  c_dupla constant text := '(?:[\u00C2\u00C3]' || c_cont || '|\u00E2' || c_cont || c_cont || ')';
+  c_dupla constant text := '(?:[\u00C2-\u00C5\u00CC\u00CE\u00CF]' || c_cont
+    || '|[\u00E2\u00EF]' || c_cont || '{2}|\u00F0' || c_cont || '{3})';
   c_perda constant text := '\uFFFD';
-  c_interrog constant text := '[A-Za-z]\?+[A-Za-z]';
+  c_interrog constant text := '(?:[A-Za-z]\?+[A-Za-z]|[A-Za-z]\?{2,}|\?{2,}[A-Za-z]|(?:^|[[:space:]''"])\?[A-Za-z])';
+  c_url constant text := '[A-Za-z][A-Za-z0-9+.-]*://[^[:space:]''"<>]*';
   v_schemas constant oid[] := array(
     select n.oid from pg_catalog.pg_namespace n where n.nspname in ('public', 'app_private'));
   v_funcoes integer;
@@ -57,28 +69,15 @@ begin
 
   with objetos(tipo, nome, txt) as (
     select 'funcao', p.oid::regprocedure::text,
-           p.prosrc || ' ' || coalesce(pg_catalog.pg_get_expr(p.proargdefaults, 0), '')
+           p.prosrc || ' ' || coalesce(pg_catalog.pg_get_function_sqlbody(p.oid), '')
+             || ' ' || coalesce(pg_catalog.pg_get_expr(p.proargdefaults, 0), '')
       from pg_catalog.pg_proc p where p.pronamespace = any(v_schemas)
     union all
     select 'comentario', pg_catalog.pg_describe_object(d.classoid, d.objoid, d.objsubid), d.description
       from pg_catalog.pg_description d
-     where (d.classoid = 'pg_catalog.pg_namespace'::regclass and d.objoid = any(v_schemas))
-        or (d.classoid = 'pg_catalog.pg_class'::regclass
-            and d.objoid in (select c.oid from pg_catalog.pg_class c where c.relnamespace = any(v_schemas)))
-        or (d.classoid = 'pg_catalog.pg_proc'::regclass
-            and d.objoid in (select p.oid from pg_catalog.pg_proc p where p.pronamespace = any(v_schemas)))
-        or (d.classoid = 'pg_catalog.pg_type'::regclass
-            and d.objoid in (select t.oid from pg_catalog.pg_type t where t.typnamespace = any(v_schemas)))
-        or (d.classoid = 'pg_catalog.pg_constraint'::regclass
-            and d.objoid in (select k.oid from pg_catalog.pg_constraint k where k.connamespace = any(v_schemas)))
-        or (d.classoid = 'pg_catalog.pg_trigger'::regclass
-            and d.objoid in (select t.oid from pg_catalog.pg_trigger t
-                               join pg_catalog.pg_class c on c.oid = t.tgrelid
-                              where c.relnamespace = any(v_schemas)))
-        or (d.classoid = 'pg_catalog.pg_policy'::regclass
-            and d.objoid in (select o.oid from pg_catalog.pg_policy o
-                               join pg_catalog.pg_class c on c.oid = o.polrelid
-                              where c.relnamespace = any(v_schemas)))
+     -- 16384 e o primeiro oid de objeto de usuario; abaixo dele, so os schemas do projeto.
+     where d.objoid >= 16384
+        or (d.classoid = 'pg_catalog.pg_namespace'::regclass and d.objoid = any(v_schemas))
     union all
     select 'constraint', k.conname::text, pg_catalog.pg_get_constraintdef(k.oid)
       from pg_catalog.pg_constraint k where k.connamespace = any(v_schemas)
@@ -86,6 +85,11 @@ begin
     select 'default', a.adrelid::regclass::text, pg_catalog.pg_get_expr(a.adbin, a.adrelid)
       from pg_catalog.pg_attrdef a join pg_catalog.pg_class c on c.oid = a.adrelid
      where c.relnamespace = any(v_schemas)
+    union all
+    select 'enum', e.enumtypid::regtype::text, string_agg(e.enumlabel::text, ' | ' order by e.enumsortorder)
+      from pg_catalog.pg_enum e join pg_catalog.pg_type t on t.oid = e.enumtypid
+     where t.typnamespace = any(v_schemas)
+     group by e.enumtypid
     union all
     select 'policy', o.polname::text,
            coalesce(pg_catalog.pg_get_expr(o.polqual, o.polrelid), '') || ' '
@@ -107,11 +111,14 @@ begin
   ),
   achados as (
     select o.tipo, o.nome, r.padrao,
-           (select count(*) from regexp_matches(o.txt, r.re, 'g')) as ocorrencias,
-           substring(o.txt from '(.{0,20}' || r.re || '.{0,20})') as trecho
+           (select count(*) from regexp_matches(b.txt, r.re, 'g')) as ocorrencias,
+           substring(b.txt from '(.{0,20}' || r.re || '.{0,20})') as trecho
       from objetos o
       cross join (values ('dupla', c_dupla), ('perda', c_perda), ('interrog', c_interrog)) as r(padrao, re)
-     where o.txt ~ r.re
+      cross join lateral (
+        select case when r.padrao = 'interrog' then regexp_replace(o.txt, c_url, ' ', 'g') else o.txt end
+      ) as b(txt)
+     where b.txt ~ r.re
   )
   select (select count(*) from objetos where tipo = 'funcao'),
          (select count(*) from objetos),
