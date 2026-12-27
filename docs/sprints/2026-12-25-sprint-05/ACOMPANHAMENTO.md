@@ -2,6 +2,8 @@
 
 Estado do registro: **documento criado em 25/12/2026 para registrar o andamento da #148 e uma pendência de ambiente. Sem planning aprovada e sem datas definidas. Não é aceite de entrega.**
 
+*As seções 1 a 5 são a fotografia de 25/12/2026 e permanecem como foram escritas naquela data. O período da sprint foi decidido em 27/12/2026 e consta na seção 6.1; a situação da migração `032`, inclusive o caráter de proposta do destino, consta na seção 6.4.*
+
 ## 1. Calendário e fonte
 
 | Informação | Referência |
@@ -66,12 +68,12 @@ Sem planning aprovada, não há compromisso contra o qual medir o resultado. O q
 
 Cada linha registra quem produziu a evidência de origem, o que foi relido na consolidação e por quem. Nenhuma linha afirma reconferência das execuções originais.
 
-| Resultado | Evidência de origem e quem a produziu | O que foi relido em 27/12/2026, e por quem | Limites |
+| Resultado | Evidência de origem e quem a produziu | O que a consolidação de 27/12/2026 releu | Limites |
 |---|---|---|---|
-| Aplicação da `030` no piloto | Saídas de `verify` aprovado e de comparação com 59/59 chaves, produzidas pela execução do operador por `psql` na conexão direta; registradas no [registro da Janela A](../../historico/2026-12-27-janela-a-030-031-piloto.md) | Claude releu o estado do catálogo do piloto no instante da consolidação | A releitura constata estado naquele instante; não reproduz o resultado das execuções anteriores |
+| Aplicação da `030` no piloto | Saídas de `verify` aprovado e de comparação com 59/59 chaves, produzidas pela execução do operador por `psql` na conexão direta; registradas no [registro da Janela A](../../historico/2026-12-27-janela-a-030-031-piloto.md) | O registro citado. As leituras diretas do catálogo do piloto ali descritas foram feitas por Claude durante a execução da janela, no mesmo dia, e não foram repetidas na consolidação | A consolidação não repetiu leitura de ambiente; as leituras da janela constatam estado no instante em que foram feitas e não reproduzem o resultado das execuções |
 | Aplicação da `031` no piloto | Idem, com 91/91 chaves | Idem | Idem |
-| Publicação do front-end (Janela B) | Build concluído e commit de origem vêm dos metadados da Hostinger; registrados no [registro da Janela B](../../historico/2026-12-27-janela-b-deploy-front-piloto.md) | Claude leu o bundle servido em produção e constatou a presença dos nomes pesquisados e a referência ao projeto do piloto | A leitura do bundle não demonstra a origem em `main` nem o SHA do build, que vêm dos metadados |
-| Verificação funcional após a publicação | Cinco dos seis itens do roteiro aprovados, executados pela product owner na interface, com a própria conta | Claude leu o banco do piloto e constatou estado compatível com os resultados relatados | Leituras de banco e de bundle **não** reconferem resultados obtidos na interface |
+| Publicação do front-end (Janela B) | Build concluído e commit de origem vêm dos metadados da Hostinger; registrados no [registro da Janela B](../../historico/2026-12-27-janela-b-deploy-front-piloto.md) | O registro citado. A leitura do bundle servido em produção ali descrita, que constatou a presença dos nomes pesquisados e a referência ao projeto do piloto, foi feita por Claude durante a execução da janela, no mesmo dia | A leitura do bundle não demonstra a origem em `main` nem o SHA do build, que vêm dos metadados |
+| Verificação funcional após a publicação | Cinco dos seis itens do roteiro aprovados, executados pela product owner na interface, com a própria conta | O registro citado. A leitura do banco do piloto ali descrita, que constatou estado compatível com os resultados relatados, foi feita por Claude durante a execução da janela, no mesmo dia | Leituras de banco e de bundle **não** reconferem resultados obtidos na interface |
 
 As demais issues e PRs do período não tiveram critérios reconferidos neste encerramento.
 

@@ -131,7 +131,7 @@ No período, 26 PRs foram integradas em `main` e 11 issues foram fechadas, conta
 
 | Item | Critério pendente | Motivo e grau de certeza | Impacto | Próximo passo proposto | Decisão do PO/PM |
 |---|---|---|---|---|---|
-| Iteração e campos no Project | Criação da iteração e atribuição de Sprint e Status | Confirmado pela seção 5: autorização de aplicação ausente à época | Quadro não reflete a sprint | Aplicar ou declarar que o quadro não será retroagido | Pendente |
+| Iteração e campos no Project | Criação da iteração e atribuição de Sprint e Status | Confirmado pela seção 5: autorização de aplicação ausente à época | Correspondência do quadro com a sprint não conferida neste encerramento | Aplicar ou declarar que o quadro não será retroagido | Pendente |
 | Seção de encerramento no prazo | Registro ao fim do período | Não localizado nas fontes consultadas, que foram este documento e `main` até 27/12/2026 | Lacuna de rastreabilidade, suprida com atraso por esta seção | Nenhum | Pendente |
 | Confirmação do IP `54.232.189.113` | Natureza do endereço | Confirmado: aparece atribuído ao adaptador "Topaz Loopback"; natureza pública, interna ou de VPN não confirmada | Possível exposição à internet, não demonstrada | Confirmar com operadora ou roteador | Pendente |
 
