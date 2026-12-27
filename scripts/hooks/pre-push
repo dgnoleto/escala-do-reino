@@ -1,0 +1,7 @@
+#!/bin/sh
+# Roda a suíte antes do push e bloqueia se falhar (#199). Instalação e limites: README.md.
+echo "pre-push: rodando npm test..."
+if ! npm test </dev/null; then
+  echo "pre-push: npm test falhou; push bloqueado." >&2
+  exit 1
+fi
