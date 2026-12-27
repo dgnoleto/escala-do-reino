@@ -1,17 +1,23 @@
 # Procedimento de Deploy — Migração 030 (Issue #150)
 
+> **Registro histórico encerrado.** As Janelas A (`030` e `031`) e a Janela B foram executadas em **27/12/2026**. Resultados: [Janela A](../historico/2026-12-27-janela-a-030-031-piloto.md) e [Janela B](../historico/2026-12-27-janela-b-deploy-front-piloto.md). Os horários e limites efetivos das janelas não constam desses registros.
+>
+> **Não usar este arquivo para aplicar migrações de novo.** Só a Seção 4(c), de retorno do front-end, continua utilizável, junto com a sequência (a) a (f) da Janela B que ela manda aplicar.
+>
+> **Não editar este arquivo.** Toda execução futura da Seção 4(c) se registra em `docs/historico/`, inclusive onde o texto abaixo manda registrar. O teste da issue #150 confere o SHA-256 do arquivo inteiro; mudá-lo exige nova aprovação do PO na issue #199.
+
 Escopo aprovado pela product owner: deploy em janelas controladas, com transação única (`BEGIN`/`COMMIT`) e correção para frente após `COMMIT` como caminho de volta (sem restauração de banco). O dump manual via `pg_dump` (formato custom) é executado apenas como seguro extra, sem afirmar garantia de retorno ao estado anterior. Plano Free do Supabase: sem backup gerenciado nem recuperação pontual (PITR).
 
 ## 1. Janelas e regras fixas
 
-- **Janela A (equalização do banco, sem front):** `[DATA A DEFINIR PELO PO]`, sem deploy de front-end *(referência histórica da janela anterior não executada: sábado 26/12/2026, com a `030` às 10:30 e limite de conclusão da `031` às 11:00 — não constituem data nem horários vigentes)*:
-  - A `030` começa no horário definido em `[DATA A DEFINIR PELO PO]`.
-  - A `031` só começa após o `verify` da `030` aprovado e após o dump manual da `031`, respeitando o limite de encerramento definido em `[DATA A DEFINIR PELO PO]`.
-  - Se a `031` não puder ser concluída dentro desse limite, ela **não** é aplicada naquele dia e fica reagendada (`[reagendamento da 031 a registrar pelo operador]`).
-- **Janela B (deploy do front-end, banco já na versão nova):** `[DATA A DEFINIR PELO PO]`, deploy normal do front-end *(referência histórica: 28/12/2026 às 19:00 — não vigente)*.
+- **Janela A (equalização do banco, sem front):** executada em **27/12/2026**, sem deploy de front-end *(previsão original, não executada: sábado 26/12/2026, com a `030` às 10:30 e limite de conclusão da `031` às 11:00)*:
+  - A `030` começa no horário definido para a janela.
+  - A `031` só começa após o `verify` da `030` aprovado e após o dump manual da `031`, respeitando o limite de encerramento definido para a janela.
+  - Se a `031` não puder ser concluída dentro desse limite, ela **não** é aplicada naquele dia e fica reagendada *(não ocorreu: a `031` foi aplicada em 27/12/2026)*.
+- **Janela B (deploy do front-end, banco já na versão nova):** executada em **27/12/2026**, deploy normal do front-end *(previsão original: 28/12/2026 às 19:00)*.
 - **Regras fixas:**
   - A `030` e a `031` **nunca** entram na mesma janela. Se uma das duas falhar, a outra não entra.
-  - A Janela A da `030` acontece primeiro; a Janela A da `031` só começa depois que a da `030` estiver aprovada (com `verify` da `030` aprovado) e após o dump manual da `031`, respeitando o limite definido em `[DATA A DEFINIR PELO PO]`.
+  - A Janela A da `030` acontece primeiro; a Janela A da `031` só começa depois que a da `030` estiver aprovada (com `verify` da `030` aprovado) e após o dump manual da `031`, respeitando o limite definido para a janela.
   - As duas Janelas A ocorrem antes da Janela B.
   - Cada Janela A tem seu próprio dump manual (`pg_dump` em formato custom) executado antes de qualquer escrita, com SHA-256 registrado fora do repositório, apenas como seguro extra (sem garantia de retorno ao estado anterior).
   - A Janela B só começa com as duas Janelas A aprovadas.
@@ -54,12 +60,12 @@ Escopo aprovado pela product owner: deploy em janelas controladas, com transaç�
 ### Janela A — Equalização do banco (sem deploy de front)
 
 - **Pré-condições da Janela A:**
-  - Início no horário definido em `[DATA A DEFINIR PELO PO]` (com a `031` condicionada ao `verify` aprovado da `030`, ao dump manual da `031` e à conclusão dentro do limite definido em `[DATA A DEFINIR PELO PO]`; caso contrário, não aplicar a `031` nesse dia e registrar reagendamento).
+  - Início no horário definido para a janela (com a `031` condicionada ao `verify` aprovado da `030`, ao dump manual da `031` e à conclusão dentro do limite definido para a janela; caso contrário, não aplicar a `031` nesse dia e registrar reagendamento).
   - Product owner confirma, imediatamente antes de iniciar, que nenhum usuário além do operador e das personas de teste está com sessão ativa na base piloto (se não confirmar, a janela não começa).
   - Checagem de atividade recente no banco executada pelo operador (com autorização explícita por ação) imediatamente antes de iniciar; se houver atividade, adiar.
   - DDL congelado durante toda a janela.
   - Dump manual (`pg_dump` em formato custom) executado pelo operador com autorização explícita por ação antes de qualquer escrita, com SHA-256 registrado e arquivo guardado fora do repositório, apenas como seguro extra.
-  - Janela B agendada (`[DATA A DEFINIR PELO PO]`).
+  - Janela B agendada *(executada em 27/12/2026)*.
   - Execução dedicada pelo runner `docs/sql/run_030.sql` a partir da raiz do checkout revisado, exclusivamente pela **conexão direta ao banco** (`db.<ref>.supabase.co`, porta `5432`; pooler em qualquer modo e porta `6543` proibidos, porque checagem e aplicação precisam estar na mesma sessão PostgreSQL; sem `SET ROLE` nem `SET search_path` fora do runner, conforme a pré-condição 5 da Seção 2).
 - **Sequência da Janela A:**
   1. Confirmar pré-condições (confirmação da product owner sobre ausência de outras sessões ativas na base piloto, checagem de atividade recente sem atividade, DDL congelado e dump manual da `030` concluído com SHA-256 registrado fora do repositório).

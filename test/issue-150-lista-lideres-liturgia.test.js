@@ -455,7 +455,7 @@ describe('Issue #150 — Lista simples de líderes de liturgia da igreja e filtr
     assert.match(verifySql, /MAINTAIN/);
   });
 
-  // Reprova se o procedimento perder uma cláusula de segurança ou trocar a ordem das etapas.
+  // Reprova se a ordem das etapas ou os comandos executáveis mudarem.
   test('Contrato de ordem e condições de DEPLOY_PROCEDURE_030.md (#150)', () => {
     const proc = fs.readFileSync(path.resolve('docs/sql/DEPLOY_PROCEDURE_030.md'), 'utf8').replace(/\r\n/g, '\n');
     const sec1Start = proc.indexOf('## 1. Janelas e regras fixas\n');
@@ -467,33 +467,7 @@ describe('Issue #150 — Lista simples de líderes de liturgia da igreja e filtr
       sec1Start > -1 && sec2Start > sec1Start && sec3Start > sec2Start && sec4Start > sec3Start && sec5Start > sec4Start,
       'Seções 1 a 5 devem existir em ordem'
     );
-    const sec1 = proc.slice(sec1Start, sec2Start);
-    const sec2 = proc.slice(sec2Start, sec3Start);
     const sec3 = proc.slice(sec3Start, sec4Start);
-    const sec4 = proc.slice(sec4Start, sec5Start);
-
-    // Cláusulas que o procedimento não pode perder (#199). São trechos curtos: datas, numeração, campos
-    // de registro da execução e redação ao redor podem mudar sem reprovar. Isto não prova aprovação do PO.
-    const clausulas = [
-      [sec1, '030 e 031 em janelas separadas', 'A `030` e a `031` **nunca** entram na mesma janela.'],
-      [sec1, 'Janelas A antes da Janela B', 'As duas Janelas A ocorrem antes da Janela B.'],
-      [sec1, 'dump antes de qualquer escrita', 'executado antes de qualquer escrita, com SHA-256 registrado fora do repositório'],
-      [sec2, 'conferência manual de schemas expostos', '**Conferência manual de schemas expostos na API (fora do verify)'],
-      [sec3, 'parar se a 026 não resolver', 'Se qualquer uma for nula, parar sem alterar nada.'],
-      [sec3, 'só conexão direta, sem pooler', 'Pooler, em qualquer modo (sessão ou transação, nem porta `6543`), é **proibido**'],
-      [sec3, 'editor SQL proibido', 'o editor SQL do Supabase fica **proibido** para aplicar a migração'],
-      [sec3, 'uma migração não libera a outra', 'não executar a `026` nem a `031`, e o sucesso da `030` **não** libera a `031` na mesma janela'],
-      [sec3, 'transação da própria migração', 'A migração mantém seus próprios `BEGIN` e `COMMIT` (sem `--single-transaction`)'],
-      [sec3, 'parar se o psql falhar', '**não** rodar o `verify`, **não** rodar nenhum outro SQL e seguir a Seção 4.'],
-      [sec4, 'desfazimento antes do COMMIT', 'se a falha ocorrer antes do `COMMIT`, a transação é desfeita automaticamente'],
-      [sec4, 'COMMIT inconclusivo', 'o operador **não executa nenhum SQL** — nem de correção, nem de conferência — até obter **autorização explícita da product owner**'],
-      [sec4, 'correção para frente após COMMIT', 'a correção é para frente'],
-      [sec4, 'sem restauração de banco', '**Não** há restauração de banco como caminho de volta.'],
-      [sec4, 'retorno do front por branch e commit fixos', '`prod/rollback-7101b9a`, fixada no commit `7101b9a2a4f794b4fda6bbd8af299b18fb932406`'],
-    ];
-    for (const [secao, nome, trecho] of clausulas) {
-      assert.ok(secao.includes(trecho), `DEPLOY_PROCEDURE_030.md perdeu a cláusula: ${nome}`);
-    }
 
     // c) Ordem das etapas da Seção 3 por índice: Janela A -> confirmar pré-condições -> 026 -> 030 -> verify -> Janela B -> deploy front -> verificação funcional
     const posJanelaA = sec3.indexOf('### Janela A — Equalização do banco (sem deploy de front)');
@@ -554,11 +528,28 @@ describe('Issue #150 — Lista simples de líderes de liturgia da igreja e filtr
       false,
       'Teste negativo: desativar guarda de search_path com if false then deve reprovar'
     );
-    assert.equal(
-      sec3.includes('psql "<conexão>" --single-transaction'),
-      false,
-      'Comando psql da Seção 3 não pode usar --single-transaction'
-    );
+    // Comandos executáveis (blocos cercados que não são SQL) comparados por igualdade, sem procurar flags:
+    // assim -1, --single-transaction em qualquer posição, abreviações e comandos a mais reprovam. Prosa não conta.
+    const comandosExecutaveis = (text) => [...text.matchAll(/^[ \t]*```(\w*)\n([\s\S]*?)^[ \t]*```/gm)]
+      .filter(([, linguagem]) => linguagem !== 'sql')
+      .flatMap(([, , corpo]) => corpo.split('\n').map((linha) => linha.trim()).filter(Boolean));
+    const comandosAprovados = [
+      'psql "<conexão>" -c "show client_encoding;"',
+      'psql "<conexão>" -v ON_ERROR_STOP=1 -f docs/sql/run_030.sql',
+      'psql "<conexão>" -v ON_ERROR_STOP=1 -f docs/sql/030_comparacao_posaplicacao.sql',
+    ];
+    const comandoRunner = 'psql "<conexão>" -v ON_ERROR_STOP=1 -f docs/sql/run_030.sql';
+    assert.deepEqual(comandosExecutaveis(proc), comandosAprovados, 'Comandos executáveis de DEPLOY_PROCEDURE_030.md diferem dos aprovados');
+    for (const [de, para] of [
+      [comandoRunner, `${comandoRunner} -1`],
+      [comandoRunner, `${comandoRunner} --single-transaction`],
+      [comandoRunner, comandoRunner.replace('psql ', 'psql -1 ')],
+      [`\`\`\`bash\n       ${comandoRunner}\n       \`\`\``, `Exemplo: ${comandoRunner}`],
+    ]) {
+      const alterado = proc.replace(de, para);
+      assert.notEqual(alterado, proc, 'Teste negativo sem efeito');
+      assert.notDeepEqual(comandosExecutaveis(alterado), comandosAprovados, `Deve reprovar: ${para}`);
+    }
 
     // f) Estado autorizado entre as janelas registra os dois códigos por RPC (P0020 para create_church_event e 23503 para create_church_event_edition)
     assert.ok(
@@ -605,12 +596,19 @@ describe('Issue #150 — Lista simples de líderes de liturgia da igreja e filtr
     );
   });
 
-  // Hash só do que não deve mudar. O procedimento saiu daqui na #199: ele recebe registros da execução,
-  // então segui-lo mudava o hash. A aprovação do PO fica registrada na issue, com o SHA-256 do texto.
-  test('Integridade SHA-256 do arquivo run_030.sql (#150)', () => {
+  // O procedimento é registro histórico encerrado (#199) e não recebe mais registros de execução: qualquer
+  // mudança reprova. Só atualizar o hash dele com aprovação do PO na issue #199, nomeando o novo SHA-256.
+  test('Integridade SHA-256 dos arquivos DEPLOY_PROCEDURE_030.md e run_030.sql (#150)', () => {
+    const APPROVED_PROCEDURE_SHA256 = '023f3d8896939f866dd92381559c377a17836f37f4d9de7f677dcef3d1cc2bb2';
     const APPROVED_RUNNER_SHA256 = 'bf44a11817b27291ec3af30ba25188d4d412cd99b2a8f8e7aa7cd2c43d72610c';
     const sha256 = (text) => crypto.createHash('sha256').update(text.replace(/\r\n/g, '\n'), 'utf8').digest('hex');
 
+    const proc = fs.readFileSync(path.resolve('docs/sql/DEPLOY_PROCEDURE_030.md'), 'utf8');
+    assert.equal(
+      sha256(proc),
+      APPROVED_PROCEDURE_SHA256,
+      'DEPLOY_PROCEDURE_030.md é registro histórico encerrado e mudou; exige nova aprovação do PO na issue #199'
+    );
     const runner = fs.readFileSync(path.resolve('docs/sql/run_030.sql'), 'utf8');
     assert.equal(
       sha256(runner),

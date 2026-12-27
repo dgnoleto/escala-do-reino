@@ -1,22 +1,28 @@
 # Procedimento de Deploy — Migração 031 (Issue #147 / #164)
 
+> **Registro histórico encerrado.** As Janelas A (`030` e `031`) e a Janela B foram executadas em **27/12/2026**. Resultados: [Janela A](../historico/2026-12-27-janela-a-030-031-piloto.md) e [Janela B](../historico/2026-12-27-janela-b-deploy-front-piloto.md). Os horários e limites efetivos das janelas não constam desses registros.
+>
+> **Não usar este arquivo para aplicar migrações de novo.** Só a Seção 4(c), de retorno do front-end, continua utilizável, junto com a sequência (a) a (f) da Janela B que ela manda aplicar.
+>
+> **Não editar este arquivo.** Toda execução futura da Seção 4(c) se registra em `docs/historico/`, inclusive onde o texto abaixo manda registrar. O teste da issue #147 confere o SHA-256 do arquivo inteiro; mudá-lo exige nova aprovação do PO na issue #199.
+
 Escopo funcional da migração `docs/sql/031_update_church_member_admin.sql` (SHA-256: `f2ed8d9d5906b0976e19587a79aaa5ac0c36c76201e2846158407e53d8786cab`): edição exclusiva do **nome** de membro por administrador ativo da igreja (`public.update_church_member_admin(uuid, uuid, uuid, text, text)`, 5 argumentos — mudança de assinatura registrada com retirada da edição de e-mail e de qualquer alteração em convites, conforme Issue #164). Não cria coluna adicional em `app_private.members` e não altera `public.list_church_members_admin`.
 
 Escopo operacional aprovado pela product owner: deploy em janelas controladas, com transação única (`BEGIN`/`COMMIT`) e correção para frente após `COMMIT` como caminho de volta (sem restauração de banco). O dump manual via `pg_dump` (formato custom) é executado apenas como seguro extra, sem afirmar garantia de retorno ao estado anterior. Plano Free do Supabase: sem backup gerenciado nem recuperação pontual (PITR).
 
 ## 1. Janelas e regras fixas
 
-- **Nova data da Janela A (equalização do banco, sem front):** `[DATA A DEFINIR PELO PO]`
-- **Nova data da Janela B (deploy do front-end, banco já na versão nova):** `[DATA A DEFINIR PELO PO]`
+- **Data da Janela A (equalização do banco, sem front):** 27/12/2026
+- **Data da Janela B (deploy do front-end, banco já na versão nova):** 27/12/2026
 - **Data do registro desta alteração:** 26/12/2026 (data em que o procedimento foi revisado; não é data de execução da janela).
-- **Janela A (equalização do banco, sem front):** `[DATA A DEFINIR PELO PO]` *(referência histórica da janela anterior não executada: sábado 26/12/2026, com `030` às 10:30 e limite de conclusão da `031` às 11:00 — não constituem data nem horários vigentes)*:
-  - A `030` é executada primeiro, no horário definido em `[DATA A DEFINIR PELO PO]`.
-  - A `031` só começa após o `verify` da `030` aprovado e após o dump manual da `031`, respeitando o limite de encerramento definido em `[DATA A DEFINIR PELO PO]`.
-  - Se a `031` não puder ser concluída dentro do limite definido em `[DATA A DEFINIR PELO PO]`, ela **não** é aplicada naquele dia e fica reagendada (`[reagendamento da 031 a registrar pelo operador]`).
-- **Janela B (deploy do front-end, banco já na versão nova):** `[DATA A DEFINIR PELO PO]` *(referência histórica da janela anterior não executada: segunda-feira 28/12/2026 às 19:00 — não vigente)*, deploy normal do front-end.
+- **Janela A (equalização do banco, sem front):** executada em **27/12/2026** *(previsão original, não executada: sábado 26/12/2026, com `030` às 10:30 e limite de conclusão da `031` às 11:00)*:
+  - A `030` é executada primeiro, no horário definido para a janela.
+  - A `031` só começa após o `verify` da `030` aprovado e após o dump manual da `031`, respeitando o limite de encerramento definido para a janela.
+  - Se a `031` não puder ser concluída dentro do limite definido para a janela, ela **não** é aplicada naquele dia e fica reagendada *(não ocorreu: a `031` foi aplicada em 27/12/2026)*.
+- **Janela B (deploy do front-end, banco já na versão nova):** executada em **27/12/2026** *(previsão original: segunda-feira 28/12/2026 às 19:00)*, deploy normal do front-end.
 - **Regras fixas (ordem preservada: `030` → `031` → front):**
   - A `030` e a `031` **nunca** entram na mesma janela. Se uma das duas falhar, a outra não entra.
-  - A Janela A da `030` acontece primeiro; a Janela A da `031` só começa depois que a da `030` estiver aprovada (com `verify` da `030` aprovado) e após o dump manual da `031`, respeitando o limite definido em `[DATA A DEFINIR PELO PO]`.
+  - A Janela A da `030` acontece primeiro; a Janela A da `031` só começa depois que a da `030` estiver aprovada (com `verify` da `030` aprovado) e após o dump manual da `031`, respeitando o limite definido para a janela.
   - As duas Janelas A ocorrem antes da Janela B.
   - Cada Janela A tem seu próprio dump manual (`pg_dump` em formato custom) executado antes de qualquer escrita, com SHA-256 registrado fora do repositório, apenas como seguro extra (sem garantia de retorno ao estado anterior).
   - A Janela B só começa com as duas Janelas A aprovadas.
@@ -74,7 +80,7 @@ Os totais do manifesto de catálogo (`docs/sql/preflight/manifest-catalogo.json`
 ### Janela A — Equalização do banco (sem deploy de front)
 
 - **Pré-condições da Janela A:**
-  - **Nova data e horários da Janela A:** `[DATA A DEFINIR PELO PO]` *(referência histórica da janela anterior não executada: sábado 26/12/2026, `030` às 10:30 e limite da `031` às 11:00 — não vigentes)*. A `031` só começa após o `verify` da `030` aprovado e após o dump manual da `031`, respeitando o limite definido em `[DATA A DEFINIR PELO PO]`. Se não puder concluir nesse limite, a `031` não é aplicada nesse dia e registra-se o reagendamento (`[reagendamento da 031 a registrar pelo operador]`).
+  - **Data da Janela A:** executada em 27/12/2026 *(previsão original, não executada: sábado 26/12/2026, `030` às 10:30 e limite da `031` às 11:00)*. A `031` só começa após o `verify` da `030` aprovado e após o dump manual da `031`, respeitando o limite definido para a janela. Se não puder concluir nesse limite, a `031` não é aplicada nesse dia e registra-se o reagendamento *(não ocorreu)*.
   - Autorização expressa do responsável registrada antes do início da execução.
   - Product owner confirma, imediatamente antes de iniciar, que nenhum usuário além do operador e das personas de teste está com sessão ativa na base piloto (se não confirmar, a janela não começa).
   - Checagem de atividade recente no banco executada pelo operador (com autorização explícita por ação) imediatamente antes de iniciar; se houver atividade, adiar.
@@ -82,10 +88,10 @@ Os totais do manifesto de catálogo (`docs/sql/preflight/manifest-catalogo.json`
   - Dump manual (`pg_dump` em formato custom) executado pelo operador com autorização explícita por ação antes de qualquer escrita, com SHA-256 registrado e arquivo guardado fora do repositório, apenas como seguro extra.
   - Preflight 031 (`docs/sql/031_preflight_update_church_member_admin.sql`) aprovado com `has_monotonic_trigger_fn = true`, `has_active_monotonic_trigger = true`, `has_list_members_admin_rpc = true` e `legacy_6arg_receipts_count = 0`.
   - Ensaio transacional da 031 no PILOTO aprovado antes do `run_031.sql` (item 8 das pré-condições), com o `verify` editado e o SQL do ensaio revisado pelo Codex.
-  - Janela B agendada (`[DATA A DEFINIR PELO PO]`; referência histórica não vigente: `28/12/2026 às 19:00`).
+  - Janela B agendada *(executada em 27/12/2026; previsão original: 28/12/2026 às 19:00)*.
   - Execução dedicada pelo runner `docs/sql/run_031.sql` a partir da raiz do checkout revisado, exclusivamente pela **conexão direta ao banco** (`db.<ref>.supabase.co`, porta `5432`; pooler em qualquer modo e porta `6543` proibidos, porque checagem e aplicação precisam estar na mesma sessão PostgreSQL; sem `SET ROLE` nem `SET search_path` fora do runner, conforme a pré-condição 6 da Seção 2).
 - **Sequência da Janela A:**
-  1. Confirmar pré-condições (autorização expressa do responsável, `verify` da `030` aprovado, horário compatível com o limite definido em `[DATA A DEFINIR PELO PO]`, confirmação da product owner sobre ausência de outras sessões ativas na base piloto, checagem de atividade recente sem atividade, DDL congelado e dump manual da `031` concluído com SHA-256 registrado fora do repositório).
+  1. Confirmar pré-condições (autorização expressa do responsável, `verify` da `030` aprovado, horário compatível com o limite definido para a janela, confirmação da product owner sobre ausência de outras sessões ativas na base piloto, checagem de atividade recente sem atividade, DDL congelado e dump manual da `031` concluído com SHA-256 registrado fora do repositório).
   2. **Preflight 031 (somente leitura, antes de qualquer escrita):** executar `docs/sql/031_preflight_update_church_member_admin.sql` e exigir os três indicadores esperados (`has_monotonic_trigger_fn = true`, `has_active_monotonic_trigger = true`, `has_list_members_admin_rpc = true`) e `legacy_6arg_receipts_count = 0` (`OK`). Sem esse resultado integral, a janela **não** começa.
      ```bash
      psql "<conexão>" -v ON_ERROR_STOP=1 -f docs/sql/031_preflight_update_church_member_admin.sql
@@ -120,8 +126,8 @@ Os totais do manifesto de catálogo (`docs/sql/preflight/manifest-catalogo.json`
      - Se a reprovação apontar apenas chaves de ACL ou de configuração (`tabela.*.relacl_efetiva`, `func.*.proacl`, `func.*.config`), conferir a equivalência dos conjuntos antes de atribuir a divergência à ordem de serialização: a comparação é textual e uma permutação equivalente também reprova. Essa parada ocorre com a `031` já aplicada.
      - Registrar data, responsável, o SHA-256 de `docs/sql/031_manifesto_teste.sql` usado e o resultado.
      - Se reprovar, **parar** e seguir a Seção 4(b): a `031` já está aplicada, então a correção é para frente.
-  8. Registrar a checagem de catálogo pós-migração dentro do limite definido em `[DATA A DEFINIR PELO PO]`. **Não** fazer deploy de front-end nesta janela.
-- **Critério de encerramento da Janela A:** `verify` aprovado (`APROVADO`) **e** comparação pós-aplicação aprovada (`COMPARACAO_031_POS_APLICACAO_APROVADA`), dentro do limite definido em `[DATA A DEFINIR PELO PO]`. Se qualquer um dos dois não aprovar, seguir a Seção 4.
+  8. Registrar a checagem de catálogo pós-migração dentro do limite definido para a janela. **Não** fazer deploy de front-end nesta janela.
+- **Critério de encerramento da Janela A:** `verify` aprovado (`APROVADO`) **e** comparação pós-aplicação aprovada (`COMPARACAO_031_POS_APLICACAO_APROVADA`), dentro do limite definido para a janela. Se qualquer um dos dois não aprovar, seguir a Seção 4.
 - **Estado autorizado entre as janelas:** banco na versão nova e front antigo no ar, com compatibilidade verificada por leitura estática do front (`list_church_members_admin` mantém assinatura e retorno, e as chamadas em `MembersPage.jsx` e `TeamsPage.jsx` seguem válidas), ficando a verificação funcional com o front antigo marcada como pendente. A `030` permanece instalada durante a Janela A da `031`, mantendo-se vigente a restrição de eventos definida em `docs/sql/DEPLOY_PROCEDURE_030.md`.
 
 ### Janela B — Deploy do front-end (banco já na versão nova)
@@ -145,7 +151,7 @@ Os totais do manifesto de catálogo (`docs/sql/preflight/manifest-catalogo.json`
 
 ## 4. Caminho de volta
 
-- **(a) Parada por pré-condição antes de qualquer alteração no banco** (por exemplo, falta de autorização expressa do responsável, falta de confirmação da product owner sobre sessões ativas, atividade recente no banco, horário incompatível com o limite definido em `[DATA A DEFINIR PELO PO]`, falha no preflight `031`, falha no ensaio transacional da 031 (item 8), ausência ou divergência do registro do item 9, `026` ausente ou divergente, ou `search_path` incompatível): encerra a tentativa sem alteração no banco e **sem** restauração (e registra o reagendamento da `031` quando aplicável).
+- **(a) Parada por pré-condição antes de qualquer alteração no banco** (por exemplo, falta de autorização expressa do responsável, falta de confirmação da product owner sobre sessões ativas, atividade recente no banco, horário incompatível com o limite definido para a janela, falha no preflight `031`, falha no ensaio transacional da 031 (item 8), ausência ou divergência do registro do item 9, `026` ausente ou divergente, ou `search_path` incompatível): encerra a tentativa sem alteração no banco e **sem** restauração (e registra o reagendamento da `031` quando aplicável).
 - **(b) Falha ou problema descoberto no banco após o início da execução nas Janelas A:**
   - **Antes do `COMMIT`:** a migração executa em transação única (`BEGIN`/`COMMIT`); se a falha ocorrer antes do `COMMIT`, a transação é desfeita automaticamente, sem nenhuma ação adicional de restauração.
   - **Perda de conexão ou resultado indefinido no `COMMIT` (inconclusivo):** o operador **não executa nenhum SQL** — nem de correção, nem de conferência — até obter **autorização explícita da product owner**. A leitura do estado, quando autorizada, é **somente leitura** e feita por ação autorizada. A decisão entre nova migração e reversão vem **depois** da identificação do estado, da revisão da mudança proposta e de autorização específica para executá-la.
