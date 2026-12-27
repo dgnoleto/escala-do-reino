@@ -25,18 +25,19 @@ Escopo aprovado pela product owner: deploy em janelas controladas, com transaç�
 4. **DDL congelado durante a janela:** garantir operacionalmente que nenhuma outra alteração estrutural (`CREATE`, `ALTER`, `DROP`, `GRANT`, `REVOKE`, `supabase db push` ou SQL Editor) ocorra durante a janela.
 5. **`search_path` e papel (`current_user`) verificados na mesma conexão direta e dedicada via runner (`docs/sql/run_030.sql`):** o comando só pode ser executado com a **conexão direta ao banco** (host `db.<ref>.supabase.co`, porta `5432`); pooler, em qualquer modo (sessão ou transação, nem porta `6543`), é **proibido** para este procedimento, porque checagem e aplicação precisam estar na mesma sessão PostgreSQL. A conferência de `search_path` e `current_user` ocorre dentro do próprio arquivo de execução (`docs/sql/run_030.sql`) na mesma conexão dedicada que aplica a migração, sem `SET ROLE` nem `SET search_path` fora do runner. Atribuir eventual falha de preflight a `search_path` somente depois de identificar a constraint divergente e a diferença de representação (`REFERENCES users(id)` vs `REFERENCES auth.users(id)`), registrada em `docs/sql/concurrency/2026-12-13-diagnostico-preflight-026.txt`. Não alterar o `026` nem o baseline.
 6. **Conferência manual de schemas expostos na API (fora do verify):** no painel do Supabase do alvo, em Exposed schemas, confirmar que a lista é exatamente `public` e `graphql_public`, com `app_private` fora. Registrar:
-   - Data da leitura: `[preencher]`
-   - Responsável pela leitura: `[preencher]`
-   - Lista exibida no painel: `[preencher]`
-   - Resultado: `[ ] conforme (public, graphql_public; app_private fora)` / `[ ] divergente (não avançar)`
+   - Data da leitura: 2026-12-27
+   - Responsável pela leitura: Danilo G. Noleto
+   - Lista exibida no painel: 2 de 3 schemas expostos — `public` e `graphql_public` marcados, `app_private` não marcado. No mesmo painel: "Automatically expose new tables" desligado.
+   - Resultado: `[x] conforme (public, graphql_public; app_private fora)` / `[ ] divergente (não avançar)`
    - Antes do runner, o registro desta leitura (data, responsável e lista) deve estar preenchido e conforme; se faltar ou divergir, parar.
 7. **Ensaio transacional da 030 no alvo (gate obrigatório):** antes de executar, revalidar a `026` no alvo (as duas assinaturas resolvendo por `to_regprocedure`) e capturar por leitura os hashes normalizados atuais das três RPCs alteradas (`assign_event_liturgy_leader`, `create_church_event`, `create_church_event_edition`), que servem de referência depois do `ROLLBACK`. O ensaio executa a migração dentro da transação, então essas duas conferências não podem ficar para depois dele. Em seguida, executar `docs/sql/ensaio/ensaio_030_transacional.sql` no alvo, em `BEGIN` ... `ROLLBACK`, com autorização expressa do responsável e em uma única execução, exigindo o retorno do marcador `ENSAIO_030_VERIFY_E_HASHES_APROVADOS_ANTES_DO_ROLLBACK`. Depois, confirmar por leitura que nada persistiu: `app_private.church_liturgy_leaders` ausente e as três RPCs com os hashes capturados antes. Se o ensaio falhar, ou se o registro abaixo faltar ou divergir, parar antes do runner. O marcador sozinho não identifica a versão executada: o SHA-256 do arquivo submetido é obrigatório.
-   - Data do ensaio: `[preencher]`
-   - Responsável: `[preencher]`
-   - SHA-256 do arquivo executado: `[preencher]`
-   - `026` revalidada antes do ensaio: `[ ] sim` / `[ ] não (não avançar)`
-   - Hashes das três RPCs capturados antes do ensaio: `[preencher]`
-   - Resultado: `[ ] aprovado (marcador retornado e nada persistido)` / `[ ] reprovado (não avançar)`
+   - Data do ensaio: 2026-12-27
+   - Responsável: Danilo G. Noleto
+   - SHA-256 do arquivo executado: `72DBED79661F3FC57205AAE5D600F5D86EC0CE5B33416E026033C71E3E78C3BC`
+   - `026` revalidada antes do ensaio: `[x] sim` / `[ ] não (não avançar)`
+   - Hashes das três RPCs capturados antes do ensaio: `assign_event_liturgy_leader` `3a40e5d585e1a4829c7f46bf551ad3f2`, `create_church_event` `4b25b42660eb98c86f913a4d3a71f518`, `create_church_event_edition` `45b05554e9616643759900b454f106e3`
+   - Resultado: `[x] aprovado (marcador retornado e nada persistido)` / `[ ] reprovado (não avançar)`
+   - Registro completo: `docs/sql/ensaio/registro_ensaio_030.md`
    - Se o ensaio for executado pelo SQL Editor do Supabase, o editor detecta `CREATE TABLE` sem RLS (as tabelas temporárias do próprio ensaio) e oferece "Run and enable RLS". Essa opção acrescenta comandos ao final da consulta, depois do `ROLLBACK`, e falha com `relation "_manifesto_030" does not exist`, substituindo o resultado real por um erro alheio ao arquivo. Usar "Run without RLS", que não altera a consulta: a RLS da tabela é habilitada pela própria migração e conferida pelo verify.
 
 ## 3. Sequência

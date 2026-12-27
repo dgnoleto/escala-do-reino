@@ -32,18 +32,19 @@ Escopo operacional aprovado pela product owner: deploy em janelas controladas, c
 6. **`search_path` e papel (`current_user`) verificados na mesma conexão direta e dedicada via runner (`docs/sql/run_031.sql`):** o comando só pode ser executado com a **conexão direta ao banco** (host `db.<ref>.supabase.co`, porta `5432`); pooler, em qualquer modo (sessão ou transação, nem porta `6543`), é **proibido** para este procedimento, porque checagem e aplicação precisam estar na mesma sessão PostgreSQL. A conferência de `search_path` e `current_user` ocorre dentro do próprio arquivo de execução (`docs/sql/run_031.sql`) na mesma conexão dedicada que aplica a migração, sem `SET ROLE` nem `SET search_path` fora do runner. Atribuir eventual falha de preflight a `search_path` somente depois de identificar a constraint divergente e a diferença de representação (`REFERENCES users(id)` vs `REFERENCES auth.users(id)`), conforme evidência de laboratório local em base descartável (não é leitura do piloto). Não alterar o `026` nem o baseline.
 7. **Preflight 031 obrigatório (`docs/sql/031_preflight_update_church_member_admin.sql`):** antes de iniciar a janela, executar o preflight somente leitura e confirmar obrigatoriamente os três indicadores esperados (`has_monotonic_trigger_fn = true`, `has_active_monotonic_trigger = true` e `has_list_members_admin_rpc = true`) e `legacy_6arg_receipts_count = 0` (`OK`, confirmando a condição de instalação inicial sem recibos pré-existentes da assinatura antiga de 6 argumentos em `app_private.command_receipts`). Sem esses quatro resultados, a janela **não** começa; se qualquer indicador divergir ou `legacy_6arg_receipts_count > 0`, parar sem alterar nada e avaliar previamente antes de prosseguir.
 8. **Ensaio transacional da 031 no PILOTO (gate obrigatório; substitui o baseline de catálogo).** Antes de executar, revalidar a `026` no alvo (as duas assinaturas resolvendo por `to_regprocedure`) e capturar por leitura os hashes normalizados atuais de `app_private.touch_member_updated_at()` e `public.list_church_members_admin`, que servem de referência depois do `ROLLBACK`. O ensaio executa a migração dentro da transação, então essas duas conferências não podem ficar para depois dele. Em seguida, o responsável autoriza expressamente um ensaio único, executado numa transação que termina em `ROLLBACK`, aplicando a `031`, o `verify` e a comparação com o manifesto do TESTE (`docs/sql/031_manifesto_teste.sql` e `docs/sql/031_comparacao_manifesto.sql`). O ensaio só avança se retornar `ENSAIO_031_VERIFY_E_MANIFESTO_APROVADOS_ANTES_DO_ROLLBACK` e se a leitura posterior confirmar 0 overloads de `public.update_church_member_admin`, os hashes capturados antes inalterados e o trigger `members_touch_updated_at` ativo. O SQL executado deve ser o arquivo de ensaio revisado pelo Codex, e o SHA-256 do arquivo submetido é obrigatório no registro: o marcador sozinho não identifica a versão executada. Qualquer falha interrompe a janela.
-   - Data do ensaio: `[preencher]`
-   - Responsável: `[preencher]`
-   - SHA-256 do arquivo executado: `[preencher]`
-   - `026` revalidada antes do ensaio: `[ ] sim` / `[ ] não (não avançar)`
-   - Hashes capturados antes do ensaio: `[preencher]`
-   - Resultado: `[ ] aprovado (marcador retornado e nada persistido)` / `[ ] reprovado (não avançar)`
+   - Data do ensaio: 2026-12-27
+   - Responsável: Danilo G. Noleto
+   - SHA-256 do arquivo executado: `3829068615D0EFDE5214E86B3B251680FB8784B448334CD1AFE67125E99EA222`
+   - `026` revalidada antes do ensaio: `[x] sim` / `[ ] não (não avançar)`
+   - Hashes capturados antes do ensaio: `app_private.touch_member_updated_at()` `ce35bcc53e5842fff32bf07f2d7215c8`, `public.list_church_members_admin` `170b64dec27d70d63d9431513cee1e17`
+   - Resultado: `[x] aprovado (marcador retornado e nada persistido)` / `[ ] reprovado (não avançar)`
+   - Registro completo: `docs/sql/ensaio/registro_ensaio_031.md`, seção "Segunda execução — 2026-12-27"
    - Se o ensaio for executado pelo SQL Editor do Supabase, o editor detecta `CREATE TABLE` sem RLS (as tabelas temporárias do próprio ensaio) e oferece "Run and enable RLS". Essa opção acrescenta comandos ao final da consulta, depois do `ROLLBACK`, e falha com `relation "_manifesto_031" does not exist`, substituindo o resultado real por um erro alheio ao arquivo. Usar "Run without RLS", que não altera a consulta.
 9. **Conferência manual de schemas expostos na API (fora do verify).** O verify não confere mais a configuração do PostgREST, porque ela não fica no banco. Antes do runner, o responsável deve abrir no painel do Supabase do projeto PILOTO (`jvpctgqudvjealzileib`) a lista **Exposed schemas** da API e registrar o resultado abaixo. A janela não avança se a lista divergir de `public` e `graphql_public`, ou se `app_private` aparecer como exposto.
-   - Data da leitura: `[preencher]`
-   - Responsável pela leitura: `[preencher]`
-   - Lista exibida no painel: `[preencher]`
-   - Resultado: `[ ] conforme (public, graphql_public; app_private fora)` / `[ ] divergente (não avançar)`
+   - Data da leitura: 2026-12-27
+   - Responsável pela leitura: Danilo G. Noleto
+   - Lista exibida no painel: 2 de 3 schemas expostos — `public` e `graphql_public` marcados, `app_private` não marcado. No mesmo painel: "Automatically expose new tables" desligado.
+   - Resultado: `[x] conforme (public, graphql_public; app_private fora)` / `[ ] divergente (não avançar)`
    - Antes do runner, o registro desta leitura (data, responsável e lista) deve estar preenchido e conforme; se faltar ou divergir, parar.
 
 ### Nota sobre hashes canônicos de baseline e checagem de schemas expostos (PostgREST)
