@@ -46,7 +46,7 @@ Leituras somente leitura, imediatamente após a execução.
 
 O marcador só é retornado se o verify aprovar e se a comparação de `docs/sql/030_comparacao_manifesto.sql` não encontrar divergência, porque qualquer uma das duas interrompe a execução com exceção. Portanto, dentro da transação e com a 030 aplicada, as 59 chaves do manifesto do TESTE conferiram no PILOTO e o verify da 030 aprovou.
 
-Em outras palavras: aplicada no PILOTO, a migração do repositório produz um estado idêntico, chave por chave, ao estado homologado do TESTE, com os dois ambientes em PostgreSQL 17.12. É o critério de aceite da issue #167 para a parcela da 030.
+Em outras palavras: no ensaio, com a 030 do repositório aplicada dentro da transação, o PILOTO ficou idêntico ao estado homologado do TESTE nas 59 chaves cobertas pelo manifesto. Isso é evidência para o critério de aceite da issue #167 na parcela da 030, obtida antes da janela. A paridade do estado efetivamente persistido continua sujeita ao verify e à comparação pós-aplicação do passo 6 da Janela A. A comparação confere a versão maior `17`; a versão exata `17.12` dos dois ambientes vem das leituras registradas acima, não do comparador.
 
 Fica fora deste ensaio o que o manifesto não cobre, listado em `docs/sql/ensaio/registro_coleta_manifesto_030.md`, e os objetos da 031, que exigem manifesto e janela próprios.
 
