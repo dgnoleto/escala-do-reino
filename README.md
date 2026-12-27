@@ -70,6 +70,28 @@ cp .env.example .env.local
 
 > `.env.local` está no `.gitignore` e nunca deve ser versionado. Não use chaves `service_role`, credenciais ou segredos em variáveis `VITE_*`. Apenas a chave publicável é utilizada pelo cliente web.
 
+### Hook pre-push: suíte de testes antes de cada push
+
+Instale uma vez em cada clone, a partir da raiz:
+
+```bash
+git config core.hooksPath scripts/hooks
+```
+
+A partir daí, **nas branches e worktrees que contêm `scripts/hooks/pre-push`**, o `git push` roda `npm test` (cerca de 15 segundos) e é **bloqueado se algum teste falhar**. Onde o script não existe, o push segue sem teste e sem aviso.
+
+Mantenha o caminho relativo, como acima. Um caminho absoluto faria todos os worktrees dependerem de um único checkout.
+
+**Clone com `core.autocrlf=true`:** até a issue #198 ser corrigida, 25 testes falham por causa do fim de linha e o hook bloqueia o push. Não há exceção no script.
+
+**Nenhum agente usa `git push --no-verify`**, que pula o hook. Se a suíte estiver vermelha, corrija-a ou leve o caso ao responsável pelo produto.
+
+O hook substitui a CI provisoriamente, enquanto ela estiver bloqueada (issue #199), mas não equivale a ela:
+
+- não barra merge no GitHub;
+- testa os arquivos que estão na pasta, e não o commit enviado. Antes do push, deixe a árvore limpa e a branch enviada em checkout;
+- não roda em ambiente limpo, e o resultado depende da máquina.
+
 ### Ambiente de Desenvolvimento Local (Laboratório Supabase)
 
 Para testar contra o Supabase local (`http://127.0.0.1:54321`) e o aplicativo web (`http://127.0.0.1:3000`):
