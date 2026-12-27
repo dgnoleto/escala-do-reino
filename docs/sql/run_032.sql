@@ -1,8 +1,7 @@
--- Runner de procedimento para aplicacao da migracao 032 (Issue #148; guarda da Issue #195)
--- Uso: psql -X "<conexao>" -f docs/sql/run_032.sql
+-- Runner da migracao 032: contrato de invocacao (Issue #195).
+-- Uso, em sessao nova: psql -X "<conexao>" -f docs/sql/run_032.sql
 -- Arquivo de procedimento (nao e migracao). Sem credenciais e sem dados. Nao autoriza execucao.
--- Os \set abaixo valem sobre o psqlrc e sobre as opcoes -v: a protecao nao depende de quem digita.
--- O -X e reforco: evita que o psqlrc execute algo antes deste arquivo.
+-- Os runners sao iguais, exceto pelo numero e pelo arquivo incluido.
 
 \set ON_ERROR_STOP on
 \set ON_ERROR_ROLLBACK off
