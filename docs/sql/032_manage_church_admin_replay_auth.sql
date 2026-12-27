@@ -9,6 +9,15 @@
 
 begin;
 
+-- Guarda de codificação (issue #195): aborta a transação antes de qualquer escrita.
+do $preflight$
+begin
+  if current_setting('server_encoding') <> 'UTF8' or pg_client_encoding() <> 'UTF8' then
+    raise exception 'Banco e conexao precisam usar UTF8 (client_encoding=%).', pg_client_encoding();
+  end if;
+end;
+$preflight$;
+
 -- Endpoint RPC: public.manage_church_admin
 create or replace function public.manage_church_admin(
   p_church_id uuid,

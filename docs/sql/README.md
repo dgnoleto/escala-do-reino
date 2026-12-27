@@ -72,3 +72,38 @@ Os pontos abaixo estão fora do escopo do script `029` e permanecem registrados 
 
 - **`authenticated` e `service_role`:** fora do `029`; dependem de item próprio.
 - **`supabase_admin`:** fora do `029`; ACLs padrão possuem configuração própria da plataforma.
+
+---
+
+## 3. Migrações a partir da `032`: convenção de autoria e aplicação (issue #195)
+
+### 3.1 Regras para escrever uma migração
+
+Cobradas por `test/issue-195-guarda-codificacao.test.js`:
+
+- **Três bytes proibidos no arquivo inteiro, inclusive em comentários e literais:**
+  - **barra invertida (`\`):** impede qualquer metacomando do `psql`. Também impede usos legítimos, como escapes em expressão regular; preferir classes como `[0-9]` ou `[[:space:]]`;
+  - **CR:** o `psql` encerra comentário em CR ou em LF. Usar só LF; o `.gitattributes` da raiz mantém isso no checkout do Windows;
+  - **NUL:** o `psql` descarta o resto da linha, o que pode engolir o `begin;` e deixar a migração sem transação.
+- **UTF-8 válido, sem BOM.**
+- **Início:** só comentários `--` e linhas vazias e, em seguida, `begin;` e a guarda de codificação, copiados sem nenhuma alteração da migração mais recente.
+- **Fim:** `commit;` como última linha.
+- **Nome:** `NNN_descricao.sql`, com três dígitos, na raiz de `docs/sql/`. O nome não isenta das regras, mas é por ele que o `.gitattributes` reconhece o arquivo.
+
+**O miolo SQL não é conferido por teste e depende de revisão humana.** Conferir que não há `commit` intermediário, mudança de `client_encoding`, variável `:nome` do `psql` nem comentário de bloco aberto.
+
+**Arquivo `.sql` sem a guarda** (verificação, ensaio, reversão, runner fora do modelo): declarar o caminho e o SHA-256 em `test/issue-195-sql-sem-guarda.txt`. É uma decisão de revisão, não prova de que o arquivo não escreve. Alterar um arquivo declarado exige atualizar o hash no mesmo commit.
+
+### 3.2 Aplicação da `032`, `033`, `034` e `035`
+
+- **Invocação exata**, a partir da raiz do checkout revisado e com `PGCLIENTENCODING=UTF8` no ambiente:
+
+  ```
+  psql -X "<conexão>" -f docs/sql/run_NNN.sql
+  ```
+
+- **Sessão nova**, sem transação aberta: um `psql` por migração.
+- Fora dessa invocação não há garantia de que uma sessão em outra codificação pare antes de gravar.
+- O procedimento de deploy de cada janela deve repetir a invocação e a exigência de sessão nova, e apontar para esta seção. A invocação não autoriza a execução.
+
+**Passar nas regras da seção 3.1 não cria nem exige um runner para uma migração futura.** O contrato acima vale só para as quatro migrações que têm runner; para outra, a forma de aplicação é decidida e revisada na própria frente.

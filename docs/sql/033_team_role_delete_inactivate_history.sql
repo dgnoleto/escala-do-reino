@@ -13,6 +13,15 @@
 
 begin;
 
+-- Guarda de codificação (issue #195): aborta a transação antes de qualquer escrita.
+do $preflight$
+begin
+  if current_setting('server_encoding') <> 'UTF8' or pg_client_encoding() <> 'UTF8' then
+    raise exception 'Banco e conexao precisam usar UTF8 (client_encoding=%).', pg_client_encoding();
+  end if;
+end;
+$preflight$;
+
 -- ----------------------------------------------------------------------------
 -- 1. public.delete_team_role
 -- Exclui a função somente se nenhuma escala estiver em evento concluído,

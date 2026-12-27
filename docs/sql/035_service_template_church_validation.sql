@@ -12,11 +12,24 @@
 --    ("não encontrado nesta igreja"), sem revelar existência em outra igreja.
 -- 4. Referências inativas (active = false) são aceitas, desde que pertençam à igreja.
 --
--- Controle transacional externo (sem BEGIN/COMMIT internos), permitindo ensaio
--- reversível com ROLLBACK ou aplicação definitiva após revisão do Codex e
--- autorização expressa.
+-- Controle transacional próprio (BEGIN/COMMIT internos) desde a issue #195: a
+-- migração é aplicada por inteiro ou não é aplicada.
+-- ATENÇÃO: não envolver este arquivo em BEGIN ... ROLLBACK para ensaiar. O COMMIT
+-- interno encerraria a transação externa e a aplicação seria definitiva. Ensaiar
+-- em banco descartável.
 -- NÃO executar em TESTE ou PILOTO sem revisão do Codex e autorização expressa.
 -- ==============================================================================
+
+begin;
+
+-- Guarda de codificação (issue #195): aborta a transação antes de qualquer escrita.
+do $preflight$
+begin
+  if current_setting('server_encoding') <> 'UTF8' or pg_client_encoding() <> 'UTF8' then
+    raise exception 'Banco e conexao precisam usar UTF8 (client_encoding=%).', pg_client_encoding();
+  end if;
+end;
+$preflight$;
 
 set local lock_timeout = '5s';
 
@@ -686,3 +699,5 @@ grant execute on function public.instantiate_service_template(uuid, uuid, uuid) 
 alter function public.instantiate_service_template(uuid, uuid, uuid) owner to postgres;
 
 notify pgrst, 'reload schema';
+
+commit;
