@@ -116,7 +116,7 @@ As duas tabelas do escopo da 031 são anteriores a ela e são tocadas por outras
 
 `relacl` nulo é a ACL padrão: o dono tem tudo e ninguém mais tem nada. O valor explícito é a mesma ACL materializada por algum `REVOKE` ou `GRANT`. Leitura dirigida nos dois ambientes confirmou que a **ACL efetiva**, `coalesce(relacl, acldefault('r', relowner))`, é `postgres=arwdDxtm/postgres` nos dois, e que não há nenhum grant fora de `postgres` em nenhum dos dois.
 
-Por isso o manifesto registra a chave `relacl_efetiva`, e não o `relacl` cru. É o mesmo critério que o verify da 031 já aplica, em `coalesce(v_relacl, pg_catalog.acldefault('r', v_relowner_oid))`. A comparação continua cobrindo quem tem privilégio; o que deixa de ser comparado é a representação. A escolha também evita um efeito perverso, pelo motivo explicado a seguir: comparar a representação crua reprovaria o ambiente que está de acordo com as migrações contra um que não está.
+Por isso o manifesto registra a chave `relacl_efetiva`, e não o `relacl` cru. É o mesmo critério que o verify da 031 já aplica, em `coalesce(v_relacl, pg_catalog.acldefault('r', v_relowner_oid))`. A comparação continua cobrindo quem tem privilégio; o que deixa de ser comparado é a representação. A escolha também evita um efeito perverso, pelo motivo explicado a seguir: comparar a representação crua reprovaria o PILOTO, cuja ACL é compatível com o que a `001` produz, contra um TESTE em que essa materialização está ausente.
 
 ### Origem da divergência
 
@@ -135,7 +135,7 @@ depois do revoke em schema | {postgres=arwdDxt/postgres}
 
 O resultado é `arwdDxt` em PostgreSQL 16; em 17 a mesma operação produz `arwdDxtm`, por causa do privilégio `MAINTAIN`.
 
-Logo, a ACL materializada do PILOTO é exatamente o que a `001` produz, e o PILOTO está de acordo com as migrações do repositório. A `relacl` nula do TESTE indica que esse `REVOKE` não teve efeito sobre essas duas tabelas lá: ou a `001` não foi executada como está escrita, ou as tabelas foram recriadas depois sem repetir o comando. A evidência disponível não permite dizer qual das duas.
+Logo, a ACL materializada do PILOTO nessas duas tabelas é compatível com o efeito desse `REVOKE`, e a `relacl` nula do TESTE indica que essa materialização está ausente no estado observado lá. A evidência são duas ACLs lidas num instante, e não sustenta afirmação mais ampla: não diz como a ACL do PILOTO foi parar lá, nem qual foi o histórico do TESTE. Entre as trajetórias possíveis estão a `001` não ter sido executada como está escrita no TESTE e as tabelas terem sido recriadas depois sem repetir o comando, mas existem outras, e nada aqui escolhe entre elas.
 
 Fica registrada uma pendência, independente da 031: aplicar esse `REVOKE` no TESTE faria os dois ambientes convergirem também na representação.
 
