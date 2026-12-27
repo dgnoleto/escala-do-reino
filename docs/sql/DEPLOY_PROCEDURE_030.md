@@ -30,10 +30,12 @@ Escopo aprovado pela product owner: deploy em janelas controladas, com transaç�
    - Lista exibida no painel: `[preencher]`
    - Resultado: `[ ] conforme (public, graphql_public; app_private fora)` / `[ ] divergente (não avançar)`
    - Antes do runner, o registro desta leitura (data, responsável e lista) deve estar preenchido e conforme; se faltar ou divergir, parar.
-7. **Ensaio transacional da 030 no alvo (gate obrigatório):** executar `docs/sql/ensaio/ensaio_030_transacional.sql` no alvo, em `BEGIN` ... `ROLLBACK`, com autorização expressa do responsável e em uma única execução, exigindo o retorno do marcador `ENSAIO_030_VERIFY_E_HASHES_APROVADOS_ANTES_DO_ROLLBACK`. Após o ensaio, confirmar por leitura que nada persistiu (`app_private.church_liturgy_leaders` ausente e as três RPCs alteradas com os hashes anteriores). Se o ensaio falhar, ou se o registro abaixo faltar ou divergir, parar antes do runner. O marcador sozinho não identifica a versão executada: o SHA-256 do arquivo submetido é obrigatório.
+7. **Ensaio transacional da 030 no alvo (gate obrigatório):** antes de executar, revalidar a `026` no alvo (as duas assinaturas resolvendo por `to_regprocedure`) e capturar por leitura os hashes normalizados atuais das três RPCs alteradas (`assign_event_liturgy_leader`, `create_church_event`, `create_church_event_edition`), que servem de referência depois do `ROLLBACK`. O ensaio executa a migração dentro da transação, então essas duas conferências não podem ficar para depois dele. Em seguida, executar `docs/sql/ensaio/ensaio_030_transacional.sql` no alvo, em `BEGIN` ... `ROLLBACK`, com autorização expressa do responsável e em uma única execução, exigindo o retorno do marcador `ENSAIO_030_VERIFY_E_HASHES_APROVADOS_ANTES_DO_ROLLBACK`. Depois, confirmar por leitura que nada persistiu: `app_private.church_liturgy_leaders` ausente e as três RPCs com os hashes capturados antes. Se o ensaio falhar, ou se o registro abaixo faltar ou divergir, parar antes do runner. O marcador sozinho não identifica a versão executada: o SHA-256 do arquivo submetido é obrigatório.
    - Data do ensaio: `[preencher]`
    - Responsável: `[preencher]`
    - SHA-256 do arquivo executado: `[preencher]`
+   - `026` revalidada antes do ensaio: `[ ] sim` / `[ ] não (não avançar)`
+   - Hashes das três RPCs capturados antes do ensaio: `[preencher]`
    - Resultado: `[ ] aprovado (marcador retornado e nada persistido)` / `[ ] reprovado (não avançar)`
 
 ## 3. Sequência
@@ -68,8 +70,16 @@ Escopo aprovado pela product owner: deploy em janelas controladas, com transaç�
        - A migração mantém seus próprios `BEGIN` e `COMMIT` (sem `--single-transaction`): uma falha antes do `COMMIT` interrompe o arquivo e o encerramento da conexão descarta a transação não confirmada; nenhum SQL é executado depois do `COMMIT` na mesma invocação.
      - c) **Conferir o código de saída do `psql` antes de rodar o `verify`:** no PowerShell (Windows), executar `echo $LASTEXITCODE` imediatamente após o `psql` e confirmar `0`; no Bash/sh (Linux/macOS), executar `echo $?` e confirmar `0`. Se o código de saída for diferente de `0` (erro), **não** rodar o `verify`, **não** rodar nenhum outro SQL e seguir a Seção 4.
   5. Somente após confirmar código de saída `0` do `psql`, rodar `docs/sql/030_verify_church_liturgy_leaders.sql` e exigir `exit 0` com `APROVADO` (`VERIFY 030 (#150) APROVADO`). Se falhar, **parar** e seguir a Seção 4.
-  6. Registrar a checagem de catálogo pós-migração. **Não** fazer deploy de front-end nesta janela.
-- **Critério de encerramento da Janela A:** `verify` aprovado (`APROVADO`). Se não aprovado, seguir a Seção 4.
+  6. **Comparação pós-aplicação com o manifesto do TESTE:** somente após o `verify` aprovado, executar pelo `psql`, a partir da raiz do checkout revisado:
+     ```bash
+     psql "<conexão>" -v ON_ERROR_STOP=1 -f docs/sql/030_comparacao_posaplicacao.sql
+     ```
+     - O script é somente leitura: abre transação, carrega o manifesto e o comparador em tabelas temporárias e termina em `ROLLBACK`.
+     - Exigir código de saída `0` e o retorno de `COMPARACAO_030_POS_APLICACAO_APROVADA`. Qualquer divergência interrompe com exceção que lista cada chave e sai com código diferente de `0`.
+     - Registrar data, responsável, o SHA-256 de `docs/sql/030_manifesto_teste.sql` usado e o resultado.
+     - Se reprovar, **parar** e seguir a Seção 4(b): a `030` já está aplicada, então a correção é para frente.
+  7. Registrar a checagem de catálogo pós-migração. **Não** fazer deploy de front-end nesta janela.
+- **Critério de encerramento da Janela A:** `verify` aprovado (`APROVADO`) **e** comparação pós-aplicação aprovada (`COMPARACAO_030_POS_APLICACAO_APROVADA`). Se qualquer um dos dois não aprovar, seguir a Seção 4.
 - **Estado autorizado entre as janelas:** banco na versão nova e front antigo no ar. Enquanto a lista de líderes da `030` estiver vazia, criar evento com líder falha no front antigo: `create_church_event` (legada) retorna `P0020` e `create_church_event_edition` retorna `23503` quando o membro indicado está ativo e fora da lista. Nesse intervalo, o operador deve comunicar a equipe e **não** cadastrar nem alterar evento com líder até a Janela B (ou seguir o texto que o responsável definir).
 
 ### Janela B — Deploy do front-end (banco já na versão nova)
@@ -90,7 +100,7 @@ Escopo aprovado pela product owner: deploy em janelas controladas, com transaç�
 - **(b) Falha ou problema descoberto no banco após o início da execução nas Janelas A:**
   - **Antes do `COMMIT`:** a migração executa em transação única (`BEGIN`/`COMMIT`); se a falha ocorrer antes do `COMMIT`, a transação é desfeita automaticamente, sem nenhuma ação adicional de restauração.
   - **Perda de conexão ou resultado indefinido no `COMMIT` (inconclusivo):** o operador **não executa nenhum SQL** — nem de correção, nem de conferência — até obter **autorização explícita da product owner**. A leitura do estado, quando autorizada, é **somente leitura** e feita por ação autorizada. A decisão entre nova migração e reversão vem **depois** da identificação do estado, da revisão da mudança proposta e de autorização específica para executá-la.
-  - **Depois do `COMMIT` confirmado:** a correção é para frente — nova migração revisada ou script de reversão, decidido caso a caso após revisão e autorização específica. **Não** há restauração de banco como caminho de volta.
+  - **Depois do `COMMIT` confirmado:** a correção é para frente — nova migração revisada ou script de reversão, decidido caso a caso após revisão e autorização específica. **Não** há restauração de banco como caminho de volta. Reprovação do `verify` ou da comparação pós-aplicação com o manifesto do TESTE cai neste caso, porque a `030` já está aplicada.
   - O dump manual (`pg_dump`) realizado antes de cada janela, com SHA-256 registrado fora do repositório, permanece apenas como seguro extra; este procedimento não afirma que o dump garante o estado anterior.
   - Caso o front-end novo já esteja publicado e incompatível, reverter o front-end para o último build conhecido (`7101b9a`).
 - **(c) Falha ou reprovação na Janela B (deploy do front-end):** reimplantar o último build de produção conhecido (commit `7101b9a`) e confirmar. **Não** há restauração de banco, porque a Janela B não altera o banco.

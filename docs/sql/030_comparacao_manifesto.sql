@@ -4,8 +4,9 @@
 -- (docs/sql/030_manifesto_teste.sql), que precisa ter sido carregado antes na
 -- mesma transação.
 --
--- Uso exclusivo dentro do ensaio transacional. Não altera nenhum objeto
--- permanente: cria apenas a tabela temporária _observado_030.
+-- Usado em dois momentos: dentro do ensaio transacional, antes do ROLLBACK, e
+-- depois da aplicação, por docs/sql/030_comparacao_posaplicacao.sql. Não altera
+-- nenhum objeto permanente: cria apenas a tabela temporária _observado_030.
 --
 -- O search_path é fixado em `public` porque o manifesto foi lido com esse
 -- mesmo valor e pg_get_constraintdef depende dele.
@@ -99,7 +100,15 @@ declare
 begin
   select count(*) into v_total from _manifesto_030;
   if v_total <> 59 then
-    raise exception 'ENSAIO 030 FALHOU: manifesto do TESTE com % chaves (esperado=59).', v_total;
+    raise exception 'COMPARACAO 030 FALHOU: manifesto do TESTE com % chaves (esperado=59).', v_total;
+  end if;
+
+  if exists (select 1 from _observado_030 where valor is null) then
+    raise exception 'COMPARACAO 030 FALHOU: estado observado com chave de valor nulo.';
+  end if;
+
+  if (select count(*) from _observado_030) <> (select count(distinct chave) from _observado_030) then
+    raise exception 'COMPARACAO 030 FALHOU: chaves duplicadas no estado observado.';
   end if;
 
   select string_agg(
@@ -112,10 +121,10 @@ begin
   into v_diffs
   from _manifesto_030 m
   full join _observado_030 o on o.chave = m.chave
-  where m.valor is distinct from o.valor;
+  where m.chave is null or o.chave is null or m.valor is distinct from o.valor;
 
   if v_diffs is not null then
-    raise exception E'ENSAIO 030 FALHOU: divergencias entre o alvo e o manifesto do TESTE:\n  %', v_diffs;
+    raise exception E'COMPARACAO 030 FALHOU: divergencias entre o alvo e o manifesto do TESTE:\n  %', v_diffs;
   end if;
 end
 $$;
