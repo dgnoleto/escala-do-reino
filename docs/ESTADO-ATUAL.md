@@ -284,8 +284,8 @@ Escopo desta rodada: arquivos documentais locais. Sem commit, push, PR, merge, e
 - Evidências em `scratch/backups-lab/20261030-issue27-rehearsal-024` (`baseline_query.sql`, `baseline_before.txt`, `rehearsal_payload.sql`, `rehearsal_transcript.txt`, `rehearsal_024_consolidated_transcript.txt` e `post_rollback_after.txt`).
 - Instalação permanente, HTTP/PostgREST e aceite final da #27 não comprovados ou concedidos por esta etapa. Preservados o histórico do Gate 2 e suas ressalvas, os aceites da #55, #25, #26 e #54, e a fronteira de persistência da #29.
 
-**Situação consolidada das entregas e governança:**
-- **Branch atual de trabalho:** `fix/homologacao-issues-51-25-27` (três commits locais consolidados: `a267a4f`, `e265631`, `5ba5b57`).
+**Situação consolidada das entregas e governança (fotografia de outubro/novembro de 2026; para o estado vigente, ver a atualização de 27/12/2026 no topo):**
+- **Branch de trabalho à época:** `fix/homologacao-issues-51-25-27` (três commits locais consolidados: `a267a4f`, `e265631`, `5ba5b57`).
 - **Governança Multiagente:** estabelecida e documentada em [`AGENTS.md`](../AGENTS.md) e [`docs/operacao/FLUXO-MULTIAGENTE.md`](operacao/FLUXO-MULTIAGENTE.md).
 - **Marcos Concluídos (Gates 0 a 2, Subetapa R7 e Ensaio Corretivo 022/024 da #27):**
   - **Gate 0:** Inspeção inicial do laboratório e preflight de conectividade.
