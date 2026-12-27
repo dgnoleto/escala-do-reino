@@ -98,13 +98,14 @@ Escopo aprovado pela product owner: deploy em janelas controladas, com transaç�
 
 - **Pré-condições da Janela B:**
   - As duas Janelas A aprovadas (`030` e `031`).
+  - Ponto de retorno publicável criado: uma branch fixada no último build de produção conhecido. Em 27/12/2026 foi criada a branch `prod/rollback-7101b9a`, apontando para o commit `7101b9a2a4f794b4fda6bbd8af299b18fb932406` (merge do PR #136). Sem uma branch assim não há como republicar esse estado sem reverter `main`, porque a publicação parte de uma branch e não de um commit avulso.
 - **Sequência da Janela B:**
-  1. Fazer o deploy normal do front-end novo correspondente.
+  1. Publicar o front-end novo. O site `plataformadoreino.com` é hospedado na Hostinger e construído por ela a partir do repositório, com as variáveis `VITE_*` guardadas no painel e fixadas no build. O deploy automático por push permanece **desativado** por decisão de governança: cada publicação é disparada sob autorização expressa, e a operação usada para disparar não pode ser uma que reative o deploy automático — conferir esse ajuste depois de publicar. Conferir também que a publicação trocou o conteúdo e que o bundle publicado aponta para o projeto do piloto.
   2. Executar a verificação funcional imediatamente depois, pela product owner com a própria conta (`authenticated`), em ambiente autorizado. O agente **não** executa esse passo.
   3. Decisão registrada pela product owner:
      - **Aprovada:** encerra o deploy e libera a aplicação.
-     - **Reprovada:** reimplantar o último build de produção conhecido (commit `7101b9a`) e confirmar que funciona (conforme a Seção 4(c)). Não há restauração de banco nesta janela.
-- **Critério de encerramento da Janela B:** verificação funcional aprovada pela product owner. Se reprovada, reimplantar o último build de produção conhecido (commit `7101b9a`) e confirmar (conforme a Seção 4(c), sem alteração nem volta de banco).
+     - **Reprovada:** republicar o último build de produção conhecido a partir da branch `prod/rollback-7101b9a` (commit `7101b9a`) e confirmar que funciona (conforme a Seção 4(c)). Não há restauração de banco nesta janela.
+- **Critério de encerramento da Janela B:** verificação funcional aprovada pela product owner. Se reprovada, republicar a partir da branch `prod/rollback-7101b9a` e confirmar (conforme a Seção 4(c), sem alteração nem volta de banco).
 
 ## 4. Caminho de volta
 

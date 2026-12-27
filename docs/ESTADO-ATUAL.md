@@ -6,8 +6,9 @@ Atualização do checkpoint local: 27/12/2026 (checkpoint atual, no topo). As ve
 
 - **Janela A executada no piloto (`jvpctgqudvjealzileib`), com autorização expressa do PO por ação:** `030` e `031` aplicadas, cada uma com `verify` aprovado e comparação pós-aplicação contra o manifesto do TESTE aprovada (59/59 e 91/91 chaves). Registro, com o incidente de codificação da primeira aplicação da `030` e os limites da conferência, em [`docs/historico/2026-12-27-janela-a-030-031-piloto.md`](historico/2026-12-27-janela-a-030-031-piloto.md).
 - **Quanto à `030` e à `031` no piloto, isto supera o que a seção de 21/12/2026 registra.** A `029` **não** fez parte desta janela e sua situação não foi reconferida; para ela vale o que está registrado naquela seção.
-- **Janela B (deploy do front-end): pendente.** Segue vinculada ao lançamento do v1 (a partir de 16/01/2027). Enquanto a lista de líderes da `030` estiver vazia, continua vigente a restrição de eventos com líder descrita em `docs/sql/DEPLOY_PROCEDURE_030.md`.
+- **Janela B executada em 27/12/2026, com autorização expressa do PO por ação:** front-end novo publicado em `plataformadoreino.com` a partir de `main` (commit `429393f`), substituindo o build de 07/12/2026 (commit `7101b9a`). Verificação funcional aprovada pela product owner, com cobertura parcial de um item. Registro em [`docs/historico/2026-12-27-janela-b-deploy-front-piloto.md`](historico/2026-12-27-janela-b-deploy-front-piloto.md). Com isso o piloto deixa de estar com banco novo e front antigo, e a restrição de eventos com líder que valia entre as janelas deixa de se aplicar.
 - **Procedimentos de deploy:** a `030` e a `031` passaram a exigir `PGCLIENTENCODING=UTF8`, confirmado por leitura, antes de qualquer execução que escreva (pré-condição 8 e item 10, respectivamente).
+- **Publicação do piloto:** a Hostinger constrói o site a partir do repositório, mas o deploy automático por push está **desativado**; cada publicação é disparada sob autorização expressa. A branch `prod/rollback-7101b9a` existe como ponto de retorno publicável.
 
 ---
 
@@ -62,7 +63,7 @@ Detalhes completos e índice de scripts `000` a `029` em [`docs/sql/README.md`](
 
 Esta seção resume o que mudou entre 30/11 e 05/12/2026. As seções abaixo permanecem como histórico datado, e este checkpoint prevalece onde houver conflito.
 
-**Publicação do piloto (04/12/2026).** O piloto passou a ser servido em `plataformadoreino.com` pela Hostinger, por build automático a partir da branch `main`. Na publicação, o login com Google falhava por duas causas: a chave pública do Supabase não estava no build e a Site URL do Supabase apontava para `localhost`. Ambas foram corrigidas. A variável `VITE_*` é fixada no build, então alterá-la exige novo build.
+**Publicação do piloto (04/12/2026).** O piloto passou a ser servido em `plataformadoreino.com` pela Hostinger, por build automático a partir da branch `main`. Na publicação, o login com Google falhava por duas causas: a chave pública do Supabase não estava no build e a Site URL do Supabase apontava para `localhost`. Ambas foram corrigidas. A variável `VITE_*` é fixada no build, então alterá-la exige novo build. *(Situação em 27/12/2026: o deploy automático por push está desativado e a publicação é disparada à mão sob autorização; ver a atualização de 27/12/2026 no topo.)*
 
 **Cadastro público do piloto.** Foi desativada a opção "Allow new users to sign up" no projeto `jvpctgqudvjealzileib`. A confirmação de e-mail permanece ligada. Nessa mesma linha, o login por convite e a recuperação de senha seguem os limites já registrados.
 
