@@ -5,7 +5,7 @@
 --
 -- DELIMITAÇÃO EXPLÍCITA DE ESCOPO COBERTO POR ESTE VERIFY:
 --   Cobre 100% dos objetos criados, alterados ou diretamente dependentes da 030:
---     1. Tabela `app_private.church_liturgy_leaders`: dono `postgres`, RLS +
+--     1. Tabela `app_private.church_liturgy_leaders`: dono `postgres`, zero policies, RLS +
 --        FORCE RLS habilitados e `relacl` sob allowlist ESTRITA `('postgres')`
 --        — confirmada no catálogo do laboratório (`escala_rehearsal_086c`), onde
 --        `supabase_admin` é superuser (`rolsuper = t`) e NÃO possui grant direto
@@ -28,16 +28,13 @@
 --        `app_private`: falha se existir qualquer função SECURITY DEFINER
 --        com `proacl` NULL ou com `EXECUTE` concedido a `PUBLIC`
 --        (`grantee = 0`).
+--     5. Privilégios de tabela em `app_private` para `authenticated`, `anon`,
+--        `public` e `service_role` (incluindo `MAINTAIN`). Os schemas expostos
+--        na API são conferidos manualmente no painel, fora deste verify
+--        (ver `docs/sql/DEPLOY_PROCEDURE_030.md`).
 --   Fora do escopo deste verify: tabelas e RPCs de outros módulos (cobertos pelos
 --   respectivos scripts de verify do baseline e pelo preflight de catálogo #58).
 -- ============================================================================
-
-\if :{?pgrst_db_schemas}
-\else
-\set pgrst_db_schemas 'public'
-\endif
-
-select set_config('audit.pgrst_db_schemas', :'pgrst_db_schemas', false);
 
 do $$
 declare
@@ -48,6 +45,7 @@ declare
   v_proacl aclitem[];
   v_relrowsec boolean;
   v_relforcerowsec boolean;
+  v_policy_count integer;
   v_relowner_oid oid;
   v_relacl aclitem[];
   v_effective_relacl aclitem[];
@@ -99,6 +97,17 @@ begin
 
   if not coalesce(v_relrowsec, false) or not coalesce(v_relforcerowsec, false) then
     raise exception 'VERIFY 030 FALHOU: RLS e FORCE RLS são obrigatórios em app_private.church_liturgy_leaders.';
+  end if;
+
+  -- Zero policies: a 030 não cria policy alguma. Com FORCE RLS, uma policy presente
+  -- mudaria o comportamento de acesso sem que nenhuma outra checagem acusasse.
+  select count(*)
+  into v_policy_count
+  from pg_policy pol
+  where pol.polrelid = 'app_private.church_liturgy_leaders'::regclass;
+
+  if v_policy_count <> 0 then
+    raise exception 'VERIFY 030 FALHOU: app_private.church_liturgy_leaders deve ter zero policies, obtido %.', v_policy_count;
   end if;
 
   -- Verifica pg_class.relacl por allowlist estrita (somente postgres; sem exceção não confirmada para supabase_admin)
@@ -294,51 +303,21 @@ begin
     raise exception 'VERIFY 030 FALHOU: universo SECURITY DEFINER retornou 0 funções.';
   end if;
 
-  -- 7. Bloco 4.1 & 4.2: MAINTAIN em relações, padrão escapado '\_audit\_%' e schemas expostos vs PostgREST
-  if not (('a_b_c' not like '\_audit\_%' escape '\') and not ('_audit_tmp' not like '\_audit\_%' escape '\')) then
-    raise exception 'VERIFY 030 FALHOU: filtro escapado \_audit\_%% falhou no autoteste com underscore.';
-  end if;
-
+  -- 7. Bloco 4.1 & 4.2: MAINTAIN e privilégios de tabela em app_private (incluindo service_role). Schemas expostos são conferidos manualmente no painel (DEPLOY_PROCEDURE_030.md).
   declare
-    v_pgrst_raw text;
-    v_pgrst_arr text[];
-    v_scope_exposed text[] := array['public'];
     v_rel_priv_leaks text;
   begin
-    select coalesce(
-      (
-        select split_part(cfg, '=', 2)
-        from pg_db_role_setting s
-        join pg_roles r on r.oid = s.setrole,
-             unnest(s.setconfig) as cfg
-        where r.rolname = 'authenticator'
-          and cfg like 'pgrst.db\_schemas=%' escape '\'
-        limit 1
-      ),
-      nullif(btrim(coalesce(current_setting('audit.pgrst_db_schemas', true), '')), '')
-    ) into v_pgrst_raw;
-
-    select array_agg(distinct btrim(x) order by btrim(x))
-      into v_pgrst_arr
-    from unnest(string_to_array(coalesce(v_pgrst_raw, ''), ',')) as x
-    where btrim(x) <> '';
-
-    if v_pgrst_arr is distinct from v_scope_exposed then
-      raise exception 'VERIFY 030 FALHOU: schemas expostos divergem do PostgREST (esperado=%, obtido=%).',
-        v_scope_exposed, v_pgrst_arr;
-    end if;
-
     select string_agg(n.nspname || '.' || c.relname, ', ' order by 1)
       into v_rel_priv_leaks
     from pg_class c
     join pg_namespace n on n.oid = c.relnamespace
     where n.nspname = 'app_private'
       and c.relkind in ('r', 'p', 'v', 'm', 'f')
-      and c.relname not like '\_audit\_%' escape '\'
       and (
         has_table_privilege('authenticated', c.oid, 'SELECT, INSERT, UPDATE, DELETE, TRUNCATE, REFERENCES, TRIGGER, MAINTAIN')
         or has_table_privilege('anon', c.oid, 'SELECT, INSERT, UPDATE, DELETE, TRUNCATE, REFERENCES, TRIGGER, MAINTAIN')
         or has_table_privilege('public', c.oid, 'SELECT, INSERT, UPDATE, DELETE, TRUNCATE, REFERENCES, TRIGGER, MAINTAIN')
+        or has_table_privilege('service_role', c.oid, 'SELECT, INSERT, UPDATE, DELETE, TRUNCATE, REFERENCES, TRIGGER, MAINTAIN')
       );
 
     if v_rel_priv_leaks is not null then
@@ -346,6 +325,6 @@ begin
     end if;
   end;
 
-  raise notice 'VERIFY 030 (#150) APROVADO: 17/17 constraints conferidas por definição, RLS/FORCE RLS, sobrecargas=1, dono, allowlist ACL estrita (postgres / authenticated), MAINTAIN/escape/PostgREST e universo SECURITY DEFINER (% funções, 0 com PUBLIC/NULL) conferidos.', v_inventory_count;
+  raise notice 'VERIFY 030 (#150) APROVADO: 17/17 constraints conferidas por definição, RLS/FORCE RLS, zero policies, sobrecargas=1, dono, allowlist ACL estrita (postgres / authenticated), MAINTAIN e privilégios de tabela (incluindo service_role) e universo SECURITY DEFINER (% funções, 0 com PUBLIC/NULL) conferidos.', v_inventory_count;
 end;
 $$;
