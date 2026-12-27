@@ -61,3 +61,13 @@ A tela de membros do Ministério Shallom exibiu 5 membros enquanto o banco tem 7
 - O item de criar edição de culto com membro fora da lista teve **cobertura parcial**. No piloto foi verificado o filtro do front: com a lista vazia, o seletor de líder não oferece nenhum membro, de modo que a situação não é alcançável pela navegação normal. A **recusa do servidor não foi exercitada no piloto.** Os códigos `P0020` na função legada e `23503` na edição conferem por leitura da `030`. No ambiente de teste, em 23/12/2026, o comentário de fechamento da issue #147 registra o erro de líder fora da lista com a mensagem esperada; esse registro não discrimina a execução dos dois caminhos nem comprova separadamente os dois SQLSTATEs. Um cenário possível para exercitar a recusa pela interface é abrir o formulário com o líder ainda na lista e salvá-lo depois da remoção; a leitura feita não demonstra que seja o único.
 - A conferência da publicação cobre o bundle servido e o projeto Supabase que ele referencia. Não cobre o conteúdo das variáveis de ambiente guardadas no painel, que a API devolve mascaradas.
 - Este registro não afirma nada sobre a `029`, que segue fora de escopo e tratada na issue #166.
+
+## 6. Pendência de revisão do runbook da Janela B
+
+A sequência da Janela B nos dois procedimentos de deploy passou por três rodadas de revisão independente do Codex no PR #190. As duas ressalvas de severidade Média atravessaram as três, fechando parcialmente a cada rodada. Na terceira, conforme a AGENTS 1.4, o texto deixou de ser corrigido trecho a trecho e foi reescrito inteiro a partir dos modos de falha identificados: reativação do automatismo no disparo, falha do build, build concluído com commit divergente, bundle publicado apontando para o projeto errado, e impossibilidade de remover o automatismo.
+
+**Essa versão reescrita não foi submetida a revisão independente.** O PR #190 foi integrado com a reescrita, por decisão do PO, sem uma quarta rodada.
+
+Os pontos que a reescrita pretendeu fechar, e que um revisor futuro deve conferir primeiro, são: que a leitura e a remoção do deploy automático ocorram assim que o disparo retornar e não depois do build, porque a ativação acontece no disparo; que a remoção seja feita independentemente de o build concluir, falhar ou divergir; que o SHA esperado e o bundle então publicado sejam registrados antes de disparar, sem o que não há como distinguir depois o que mudou; e que a Seção 4(c) aplique a sequência inteira ao retorno, e não apenas a confirmação final.
+
+Se uma nova rodada for necessária, a recomendação registrada é revisar o runbook como documento inteiro, e não em fatias, porque foi a revisão em fatias que produziu três rodadas sem fechar.
