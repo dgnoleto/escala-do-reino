@@ -46,6 +46,15 @@ Escopo operacional aprovado pela product owner: deploy em janelas controladas, c
    - Lista exibida no painel: 2 de 3 schemas expostos — `public` e `graphql_public` marcados, `app_private` não marcado. No mesmo painel: "Automatically expose new tables" desligado.
    - Resultado: `[x] conforme (public, graphql_public; app_private fora)` / `[ ] divergente (não avançar)`
    - Antes do runner, o registro desta leitura (data, responsável e lista) deve estar preenchido e conforme; se faltar ou divergir, parar.
+10. **Codificação do cliente em UTF-8 (gate obrigatório imediatamente antes de executar):** os arquivos `.sql` do repositório estão em UTF-8, mas o `psql` no Windows herda a codificação do console (tipicamente `WIN1252`) e, nesse caso, o servidor transcodifica o conteúdo recebido, gravando texto acentuado corrompido dentro das funções. Antes de qualquer execução que escreva, definir `PGCLIENTENCODING=UTF8` na mesma sessão de terminal e confirmar por leitura:
+
+    ```bash
+    psql "<conexão>" -c "show client_encoding;"
+    ```
+
+    - Exigir o retorno exato `UTF8`. Sem essa confirmação, a janela **não** começa.
+    - A variável vale apenas para a sessão de terminal em que foi definida: ao abrir outro terminal, redefinir e reconfirmar.
+    - **As mensagens do `psql` no console não servem como indicador.** Com `client_encoding = UTF8`, acentos em `NOTICE` aparecem errados no console do Windows, porque o servidor envia UTF-8 e o console decodifica de outro modo; com `WIN1252` aparecem corretos no console enquanto os dados estão sendo corrompidos. O indicador é `show client_encoding;` e, depois da aplicação, a comparação pós-aplicação.
 
 ### Nota sobre hashes canônicos de baseline e checagem de schemas expostos (PostgREST)
 

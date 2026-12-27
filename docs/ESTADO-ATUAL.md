@@ -16,7 +16,8 @@ Atualização do checkpoint local: 21/12/2026 (checkpoint atual, no topo). As ve
 - **Pausa e novo cronograma (decisão do PO, 21/12/2026):**
   - Houve uma pausa de 4 dias no projeto, por decisão do PO.
   - O lançamento do v1 (antes previsto para antes da virada do ano, para uso real na igreja) foi adiado. Nova data-alvo: início da segunda quinzena de janeiro de 2027 (a partir de 16/01/2027).
-  - Janela A (26/12, migrations `030`/`031` no piloto) e Janela B (28/12, deploy do front): não executadas. Decisão final: opção B — nada no piloto em 26/12. Qualquer janela futura exige autorização escrita do PO e pré-condições verificadas.
+  - Janela A originalmente prevista para 26/12 (migrations `030`/`031` no piloto) e Janela B para 28/12 (deploy do front): **não executadas** nessas datas. Decisão registrada na época: opção B — nada no piloto em 26/12.
+  - **Janela A executada em 27/12/2026, com autorização expressa do PO por ação:** `030` e `031` aplicadas no piloto, ambas com `verify` aprovado e comparação pós-aplicação contra o manifesto do TESTE aprovada. Registro em [`docs/historico/2026-12-27-janela-a-030-031-piloto.md`](historico/2026-12-27-janela-a-030-031-piloto.md). A Janela B (deploy do front-end) permanece **pendente** e continua vinculada ao lançamento do v1.
 
 ---
 
