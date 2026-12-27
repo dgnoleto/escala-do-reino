@@ -60,7 +60,7 @@ Leituras somente leitura, imediatamente antes da execução.
 | `app_private.touch_member_updated_at()` | `ce35bcc53e5842fff32bf07f2d7215c8` |
 | `public.list_church_members_admin` | `170b64dec27d70d63d9431513cee1e17` |
 
-Os dois hashes coincidem com os registrados no manifesto coletado do TESTE, ou seja, essas duas funções já eram idênticas nos dois ambientes antes do ensaio.
+Os dois hashes coincidem com os registrados no manifesto coletado do TESTE, ou seja, as definições normalizadas dessas duas funções já coincidiam nos dois ambientes antes do ensaio. A medição é apenas do corpo normalizado; dono, `proacl`, `config` e demais atributos são comparados separadamente, dentro do ensaio.
 
 ### Conferências após o ensaio
 
