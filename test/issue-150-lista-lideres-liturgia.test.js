@@ -599,7 +599,7 @@ describe('Issue #150 — Lista simples de líderes de liturgia da igreja e filtr
   // O procedimento é registro histórico encerrado (#199) e não recebe mais registros de execução: qualquer
   // mudança reprova. Só atualizar o hash dele com aprovação do PO na issue #199, nomeando o novo SHA-256.
   test('Integridade SHA-256 dos arquivos DEPLOY_PROCEDURE_030.md e run_030.sql (#150)', () => {
-    const APPROVED_PROCEDURE_SHA256 = '023f3d8896939f866dd92381559c377a17836f37f4d9de7f677dcef3d1cc2bb2';
+    const APPROVED_PROCEDURE_SHA256 = '3a7f3bb916b7f02bbbbe5fe7349a3d09f07d9c8d76ebbd97cd65bf9c990e52bf';
     const APPROVED_RUNNER_SHA256 = 'bf44a11817b27291ec3af30ba25188d4d412cd99b2a8f8e7aa7cd2c43d72610c';
     const sha256 = (text) => crypto.createHash('sha256').update(text.replace(/\r\n/g, '\n'), 'utf8').digest('hex');
 

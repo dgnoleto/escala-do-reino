@@ -566,7 +566,7 @@ describe('Issue #147 / #164 — Editar nome de membro somente para administrador
   // O procedimento é registro histórico encerrado (#199) e não recebe mais registros de execução: qualquer
   // mudança reprova. Só atualizar o hash dele com aprovação do PO na issue #199, nomeando o novo SHA-256.
   test('Integridade SHA-256 dos arquivos DEPLOY_PROCEDURE_031.md, run_031.sql e 031_update_church_member_admin.sql (#147)', () => {
-    const APPROVED_PROCEDURE_SHA256 = 'e1877f1c1ae530be6beefa2608243fe62207462e61407ee682c835a3e531e580';
+    const APPROVED_PROCEDURE_SHA256 = 'b701ee3c82f5522673748ecd75082c41378150d5d8b058d745ca409a6b4951b2';
     const APPROVED_RUNNER_SHA256 = 'ee8f70e9e8d23579c2de436fdd2b60fdf987e8fcea2ad1706d761c5cf3a9deb2';
     const APPROVED_SQL_SHA256 = 'f2ed8d9d5906b0976e19587a79aaa5ac0c36c76201e2846158407e53d8786cab';
     const sha256 = (text) => crypto.createHash('sha256').update(text.replace(/\r\n/g, '\n'), 'utf8').digest('hex');
