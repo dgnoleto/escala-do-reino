@@ -17,6 +17,15 @@
 
 begin;
 
+-- Guarda de codificação (issue #195): aborta a transação antes de qualquer escrita.
+do $preflight$
+begin
+  if current_setting('server_encoding') <> 'UTF8' or pg_client_encoding() <> 'UTF8' then
+    raise exception 'Banco e conexao precisam usar UTF8 (client_encoding=%).', pg_client_encoding();
+  end if;
+end;
+$preflight$;
+
 create or replace function public.assign_event_participant(
   p_church_id uuid,
   p_command_id uuid,
