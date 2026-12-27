@@ -30,3 +30,7 @@ Os hashes foram calculados com a normalização de `docs/sql/031_baseline_readon
 - A migração 031 não foi aplicada no PILOTO.
 - A janela continua com `[DATA A DEFINIR PELO PO]`.
 - A PR #185 segue aberta e não mesclada.
+
+## Nota sobre a versão do arquivo
+
+Este registro descreve a execução de 2026-12-26, com o arquivo cujo SHA-256 era `7D2B0A58F7B80864A14FF7576EBB91E973D32A4D2CE708A7B60313DE29B8BA26`. Em 2026-12-27 o `docs/sql/ensaio/ensaio_031_transacional.sql` foi regerado para embutir o manifesto do TESTE e a comparação por objeto, e passou a retornar o marcador `ENSAIO_031_VERIFY_E_MANIFESTO_APROVADOS_ANTES_DO_ROLLBACK`. O SHA-256 e o marcador acima referem-se, portanto, à versão anterior do arquivo, e não à que está hoje nesse caminho. A execução da nova versão fica registrada em seção própria, quando ocorrer.
