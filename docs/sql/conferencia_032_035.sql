@@ -8,19 +8,29 @@
 --   psql -X "<conexao>" -v ON_ERROR_STOP=1 -v momento=depois -f docs/sql/conferencia_032_035.sql
 --
 -- Compara objetos inteiros por igualdade, e nao trechos:
---   antes   sete funcoes com o corpo da versao anterior e as tres da 033 ausentes;
---           dependencias iguais as do TESTE.
---   depois  as dez funcoes com a definicao completa igual a do TESTE;
---           dependencias iguais as do TESTE.
--- Nos dois momentos: uma so assinatura por funcao, dono postgres e EXECUTE so
--- para postgres e authenticated.
--- Dependencias: colunas, constraints e triggers das 19 tabelas usadas pelas dez
--- funcoes, e a definicao das tres funcoes auxiliares.
+--   antes   sete funcoes com a definicao completa da versao anterior e as tres
+--           da 033 ausentes.
+--   depois  as dez funcoes com a definicao completa nova.
+-- A definicao completa inclui assinatura, defaults, retorno, SECURITY DEFINER,
+-- search_path e corpo.
+-- Nos dois momentos:
+--   funcoes       uma so assinatura, dono postgres, EXECUTE so para postgres e
+--                 authenticated, sem direito de repassar; e permissao efetiva,
+--                 que ja considera papeis herdados e PUBLIC.
+--   dependencias  colunas, constraints, triggers, dono e RLS das 19 tabelas;
+--                 definicao e dono das tres funcoes auxiliares.
+--   acesso        anon, authenticated, service_role e authenticator sem acesso
+--                 direto ao schema app_private nem as 19 tabelas.
 --
--- Os valores esperados sao md5, sem CR, e foram lidos no TESTE em 28/12/2026,
--- PostgreSQL 17. Os corpos anteriores conferem com 015, 018, 022 e 024.
+-- Os valores esperados sao md5, sem CR. Os novos e os das dependencias foram
+-- lidos no TESTE em 28/12/2026, PostgreSQL 17. Os anteriores vem de banco
+-- descartavel com as migracoes ate a 031.
 -- ESTE ARQUIVO E ASCII PURO: nao depende da codificacao da sessao.
--- Limite: nao compara indices, policies nem dados de tabelas.
+--
+-- FORA DA COBERTURA: indices, texto das policies, dados das tabelas, permissoes
+-- de outros papeis nas dependencias e a estrutura de auth.users, mantida pelo
+-- Supabase. As novas versoes usam em auth.users as mesmas colunas que 015, 017 e
+-- 018 ja usam: id, email_confirmed_at, banned_until, deleted_at e is_anonymous.
 -- ============================================================================
 
 begin transaction read only;
@@ -37,50 +47,55 @@ begin
     raise exception 'momento deve ser antes ou depois (recebido: %).', v_momento;
   end if;
 
-  with esperado(nome, corpo_antes, def_depois) as (values
-    ('assign_event_participant',       '263aa3655a089b105734f154b496c0f9', '5e41301a105e95442188a0caa95cd405'),
-    ('create_service_template',        '16f32ca556a4e77b68084248c6f1d3a2', 'd0a4c672c2d55bd197b629ec45237c72'),
+  with esperado(nome, def_antes, def_depois) as (values
+    ('assign_event_participant',       'ff838b1840bd937e4ca66f094f5f527c', '5e41301a105e95442188a0caa95cd405'),
+    ('create_service_template',        '3df98c9a0988bbec2bf70e0e7a2c5dc7', 'd0a4c672c2d55bd197b629ec45237c72'),
     ('delete_team_role',               null,                               'ed534609524250346255f4756e5e5228'),
-    ('get_service_template',           '90f472b5699e45f887e569c16b07a441', '57a1cee593a62e32325fd19f27f3d2cb'),
+    ('get_service_template',           '00383639370b5d5b4bbe380784a96d1a', '57a1cee593a62e32325fd19f27f3d2cb'),
     ('inactivate_team_role',           null,                               'ee0c76ef3745cde6b2d8138e69f03f9e'),
-    ('instantiate_service_template',   '8113f5dac0caf1a663207f5b9ee130d7', '6eea09a81b811ebbcfc4d801659990f0'),
+    ('instantiate_service_template',   '961eebf0d0763808b07ec9c9e09b0f71', '6eea09a81b811ebbcfc4d801659990f0'),
     ('list_church_team_roles_history', null,                               '45dc4f2b95e79c0c6fdb065bb7744415'),
-    ('list_service_templates',         'ba84a6b80576f72808f945fecea69f73', '62689b46378dbaa32cc4e2de8588db64'),
-    ('manage_church_admin',            '7a0d2fd368d8de5d5c52680ecd077515', 'ecec782286ebc37922363591879e5009'),
-    ('update_service_template',        'cec63134b5fd2cd442237c8945e7883f', 'c28069a28282f89a9827e096077dd672')
+    ('list_service_templates',         'fcea9e97ac3ab6b167dff2205ddb46bd', '62689b46378dbaa32cc4e2de8588db64'),
+    ('manage_church_admin',            'd3991e5799a337bd711b18ea6870e664', 'ecec782286ebc37922363591879e5009'),
+    ('update_service_template',        'fdf92ca539626e046def992bc77865cd', 'c28069a28282f89a9827e096077dd672')
   ),
   funcao as (
     select p.proname::text as nome,
-      pg_catalog.md5(pg_catalog.replace(p.prosrc, pg_catalog.chr(13), '')) as corpo,
       pg_catalog.md5(pg_catalog.replace(pg_catalog.pg_get_functiondef(p.oid), pg_catalog.chr(13), '')) as def,
       pg_catalog.pg_get_userbyid(p.proowner)::text as dono,
-      (select pg_catalog.string_agg(coalesce(g.rolname::text, 'PUBLIC') || ':' || a.privilege_type, ','
+      (select pg_catalog.string_agg(coalesce(g.rolname::text, 'PUBLIC') || ':' || a.privilege_type
+                || case when a.is_grantable then '*' else '' end, ','
                 order by coalesce(g.rolname::text, 'PUBLIC') collate "C")
          from pg_catalog.aclexplode(p.proacl) a
-         left join pg_catalog.pg_roles g on g.oid = a.grantee) as acl
+         left join pg_catalog.pg_roles g on g.oid = a.grantee) as acl,
+      (select pg_catalog.string_agg(r.rolname::text, ',' order by r.rolname::text collate "C")
+         from pg_catalog.pg_roles r
+         where r.rolname in ('anon', 'authenticated', 'service_role', 'authenticator')
+           and pg_catalog.has_function_privilege(r.oid, p.oid, 'EXECUTE')) as efetivo
     from pg_catalog.pg_proc p
     join pg_catalog.pg_namespace n on n.oid = p.pronamespace
     where n.nspname = 'public' and p.proname in (select e.nome from esperado e)
   ),
   resumo as (
-    select e.nome, e.corpo_antes, e.def_depois,
+    select e.nome, e.def_antes, e.def_depois,
       (select pg_catalog.count(*) from funcao f where f.nome = e.nome) as qtd,
-      (select pg_catalog.min(f.corpo) from funcao f where f.nome = e.nome) as corpo,
       (select pg_catalog.min(f.def) from funcao f where f.nome = e.nome) as def,
       (select pg_catalog.min(f.dono) from funcao f where f.nome = e.nome) as dono,
-      (select pg_catalog.min(f.acl) from funcao f where f.nome = e.nome) as acl
+      (select pg_catalog.min(f.acl) from funcao f where f.nome = e.nome) as acl,
+      (select pg_catalog.min(f.efetivo) from funcao f where f.nome = e.nome) as efetivo
     from esperado e
   ),
   avaliacao as (
     select r.nome,
       case
-        when v_momento = 'antes' and r.corpo_antes is null then
+        when v_momento = 'antes' and r.def_antes is null then
           case when r.qtd = 0 then null else 'deveria estar ausente' end
         when r.qtd <> 1 then 'quantidade de assinaturas: ' || r.qtd
-        when v_momento = 'antes' and r.corpo is distinct from r.corpo_antes then 'corpo diferente da versao anterior'
-        when v_momento = 'depois' and r.def is distinct from r.def_depois then 'definicao diferente da do TESTE'
+        when v_momento = 'antes' and r.def is distinct from r.def_antes then 'definicao diferente da versao anterior'
+        when v_momento = 'depois' and r.def is distinct from r.def_depois then 'definicao diferente da versao nova'
         when r.dono is distinct from 'postgres' then 'dono: ' || coalesce(r.dono, 'nulo')
         when r.acl is distinct from 'authenticated:EXECUTE,postgres:EXECUTE' then 'permissoes: ' || coalesce(r.acl, 'padrao')
+        when r.efetivo is distinct from 'authenticated' then 'quem consegue executar: ' || coalesce(r.efetivo, 'ninguem')
       end as erro
     from resumo r
   ),
@@ -118,12 +133,15 @@ begin
       || '|' || coalesce((select pg_catalog.string_agg(k.conname || ' ' || pg_catalog.pg_get_constraintdef(k.oid), ';' order by k.conname collate "C")
          from pg_catalog.pg_constraint k where k.conrelid = c.oid), '')
       || '|' || coalesce((select pg_catalog.string_agg(g.tgname || ' ' || g.tgenabled::text || ' ' || pg_catalog.pg_get_triggerdef(g.oid), ';' order by g.tgname collate "C")
-         from pg_catalog.pg_trigger g where g.tgrelid = c.oid and not g.tgisinternal), '')) as valor
+         from pg_catalog.pg_trigger g where g.tgrelid = c.oid and not g.tgisinternal), '')) as valor,
+      pg_catalog.pg_get_userbyid(c.relowner)::text as dono,
+      c.relrowsecurity and not c.relforcerowsecurity as rls_ok
     from pg_catalog.pg_class c
     join pg_catalog.pg_namespace n on n.oid = c.relnamespace
     where n.nspname = 'app_private' and c.relkind = 'r'
     union all
-    select p.proname::text, pg_catalog.md5(pg_catalog.replace(pg_catalog.pg_get_functiondef(p.oid), pg_catalog.chr(13), ''))
+    select p.proname::text, pg_catalog.md5(pg_catalog.replace(pg_catalog.pg_get_functiondef(p.oid), pg_catalog.chr(13), '')),
+      pg_catalog.pg_get_userbyid(p.proowner)::text, true
     from pg_catalog.pg_proc p
     join pg_catalog.pg_namespace n on n.oid = p.pronamespace
     where n.nspname = 'app_private'
@@ -134,8 +152,25 @@ begin
     union all
     select e.nome,
       case when (select pg_catalog.count(*) from dep_lida l where l.nome = e.nome) <> 1 then 'dependencia ausente ou repetida'
-           when (select l.valor from dep_lida l where l.nome = e.nome) is distinct from e.valor then 'dependencia diferente da do TESTE' end
+           when (select l.valor from dep_lida l where l.nome = e.nome) is distinct from e.valor then 'dependencia diferente da do TESTE'
+           when (select l.dono from dep_lida l where l.nome = e.nome) is distinct from 'postgres' then 'dono diferente de postgres'
+           when not (select l.rls_ok from dep_lida l where l.nome = e.nome) then 'RLS desligada ou forcada' end
     from dep_esperada e
+    union all
+    select 'acesso de ' || r.papel,
+      case when exists (
+          select 1
+          from pg_catalog.pg_roles g
+          join pg_catalog.pg_namespace n on n.nspname = 'app_private'
+          where g.rolname = r.papel
+            and (pg_catalog.has_schema_privilege(g.oid, n.oid, 'USAGE, CREATE')
+              or exists (
+                select 1 from pg_catalog.pg_class c
+                where c.relnamespace = n.oid and c.relname in (select e.nome from dep_esperada e)
+                  and (pg_catalog.has_table_privilege(g.oid, c.oid, 'SELECT, INSERT, UPDATE, DELETE, TRUNCATE, REFERENCES, TRIGGER')
+                    or pg_catalog.has_any_column_privilege(g.oid, c.oid, 'SELECT, INSERT, UPDATE, REFERENCES')))))
+        then 'tem acesso direto ao schema app_private ou a tabelas dele' end
+    from (values ('anon'), ('authenticated'), ('service_role'), ('authenticator')) r(papel)
   )
   select pg_catalog.string_agg(t.nome || ': ' || t.erro, E'\n' order by t.nome) filter (where t.erro is not null),
          pg_catalog.count(*)
@@ -145,7 +180,7 @@ begin
   if v_erros is not null then
     raise exception E'CONFERENCIA 032-035 (%) REPROVADA:\n%', v_momento, v_erros;
   end if;
-  raise notice 'CONFERENCIA 032-035 (%) APROVADA: % de 32 objetos.', v_momento, v_conferidos;
+  raise notice 'CONFERENCIA 032-035 (%) APROVADA: % de 36 itens.', v_momento, v_conferidos;
 end;
 $conferencia$;
 
