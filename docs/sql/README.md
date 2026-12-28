@@ -126,4 +126,4 @@ Vale para todo procedimento de deploy novo, a começar pelo da `032`. Os da `030
 
 **Se a conferência for pulada, nada a detecta.** Procedimento em uso não é coberto por teste: a proteção depende de o operador cumprir o item 4.
 
-[`PUBLICACAO-E-RETORNO-DO-FRONT.md`](../operacao/PUBLICACAO-E-RETORNO-DO-FRONT.md) já segue esta forma e serve de modelo de estrutura. O conteúdo dele só pode ser usado depois de resolvida a issue #202.
+[`PUBLICACAO-E-RETORNO-DO-FRONT.md`](../operacao/PUBLICACAO-E-RETORNO-DO-FRONT.md) já segue esta forma e serve de modelo de estrutura. Cada versão só vale com o SHA-256 aprovado pelo PO na issue #202.
