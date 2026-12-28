@@ -26,24 +26,31 @@ Procedimento vivo. Não contém campos a preencher nem commits fixos: os valores
 | Disparar | `hosting_nodejs_start-build`, com `source_type` igual a `git` |
 | Remover o deploy automático | `hosting_git_delete-auto-deployment-settings` |
 
-## 2. Antes de disparar
+## 2. Antes de abrir a janela
 
-Se qualquer item falhar, **não disparar**.
+Se qualquer item falhar, **não abrir**. Não há exceção dentro deste procedimento: publicar com um item em falta exige outro plano, decidido pelo PO fora daqui.
 
 1. **Autorização e revisão.** O PO autorizou esta publicação, e as mudanças que ela leva têm a revisão que a seção 3 do `AGENTS.md` exige.
 2. **Bloqueio das branches.** A regra do GitHub que impede alterar, forçar ou apagar qualquer branch `prod/*` está ativa e sem exceções.
-3. **Registro do que está no ar.** Anotar: identificador do build, commit, configuração do build, nome do arquivo principal (`index-….js`) que aparece no log e deploy automático, que deve estar nulo. Conferir que a página inicial do site usa esse mesmo arquivo.
-4. **Variáveis do site.** O PO confirma que as variáveis de ambiente do site não mudaram desde o build que está no ar, e ninguém as altera durante a janela. Se mudaram, o retorno não reproduz o que está no ar, e a publicação só segue se o PO aceitar isso por escrito.
-5. **Banco do piloto.** Cada migração de `docs/sql/` a partir da `030`, presente no commit a publicar, tem registro de aplicação e de verificação aprovada **no piloto** em `docs/historico/`. A base anterior à `030` é a comparação entre teste e piloto de 12/12/2026 (commit `9287f74`, issues #124 e #86); a `029` segue na #166. Se faltar alguma migração, a publicação só segue se a autorização do PO disser qual falta e o que não vai funcionar.
+3. **Registro do que está no ar.** Anotar: identificador do build, commit, configuração do build e nome do arquivo principal (`index-….js`) que aparece no log. Conferir que a página inicial do site usa esse mesmo arquivo.
+4. **Variáveis do site.** O PO confirma que as variáveis de ambiente do site não mudaram desde o build que está no ar, e ninguém as altera durante a janela. Se mudaram, o retorno não reproduziria o que está no ar.
+5. **Banco do piloto.** Cada migração de `docs/sql/` a partir da `030`, presente no commit a publicar, tem registro de aplicação e de verificação aprovada **no piloto** em `docs/historico/`. A base anterior à `030` é a comparação entre teste e piloto de 12/12/2026 (commit `9287f74`, issues #124 e #86); a `029` segue na #166.
 6. **Branch da publicação.** Criar no `origin` a branch `prod/<7 primeiros caracteres do commit>`, apontando para o commit autorizado, e conferir o apontamento.
 7. **Branch do retorno.** Conferir que existe uma branch `prod/…` apontando para o commit anotado no item 3. Se não existir, criá-la da mesma forma. O retorno é sempre para o build que estava no ar, e a regra do item 5 vale também para ele.
 
 ## 3. Publicação
 
-1. **Anotar o último build.** Imediatamente antes de disparar, ler e anotar o identificador do último build da API, qualquer que seja o estado dele.
+1. **Conferir a entrada**, imediatamente antes de disparar. Vale para a publicação e para o retorno:
+   - o último build da API está terminado, e o identificador dele fica anotado;
+   - o deploy automático está nulo;
+   - o bloqueio de `prod/*` está ativo;
+   - as variáveis do site continuam as mesmas, confirmado pelo PO;
+   - ninguém mais vai disparar build neste site durante a janela, nem pelo painel, confirmado pelo PO.
+
+   Se qualquer ponto falhar, ou se houver dúvida sobre outro build pendente, não disparar e chamar o PO.
 2. **Disparar uma única vez**, a partir da branch da publicação e com a configuração de build anotada na Seção 2. A resposta traz o identificador do build deste disparo.
 3. **Se o disparo der erro ou ficar dois minutos sem resposta, não disparar de novo.** Ler o último build. Se o identificador for diferente do anotado no item 1 e a branch for a da publicação, é o build deste disparo. Caso contrário, repetir a leitura depois de cinco minutos. Se ele ainda não aparecer, chamar o PO e manter a janela aberta: um build atrasado só pode publicar o commit autorizado, mas ainda religa o deploy automático.
-4. **Acompanhar o build até terminar.** Se falhar, ou se o commit não for o autorizado, fazer o item 5 e depois chamar o PO.
+4. **Acompanhar o build até terminar.** Se falhar, ou se o commit não for o autorizado, fazer o item 5, parar e chamar o PO.
 5. **Remover o deploy automático depois que o build terminar**, e não antes: ele é religado durante o build, e uma remoção antecipada seria desfeita. Ler de novo e confirmar que está nulo. Se não for possível confirmar, chamar o PO, que o desliga no painel da Hostinger.
 6. **Provar o que está no ar.** Numa mesma conferência:
    - o último build do site é o que foi acompanhado;
