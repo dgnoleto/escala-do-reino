@@ -141,10 +141,10 @@ psql -X "<conexão>" -v ON_ERROR_STOP=1 -c "set client_encoding to 'UTF8'" -f do
 
 - **O `-c` antes do `-f` é obrigatório.** Ele fixa UTF-8 na mesma sessão que lê o arquivo, qualquer que seja a configuração do terminal. Sem ele, uma sessão em `WIN1252` pode gravar texto corrompido e terminar com código `0`.
 - **`<arquivo>` é o ponto de entrada, nunca um componente:**
-  - `023a`, `023b` e `025`: `025_atomic_event_planning_installer.sql`, sem `-1`;
+  - para aplicação da cadeia `023a`, `023b` e `025`: `025_atomic_event_planning_installer.sql`, sem `-1`;
   - `027` e `028`: `027_028_instalacao_pacote.sql`;
   - `030` e `031`: `run_030.sql` e `run_031.sql`.
-- **Acrescentar `-1` depois de `ON_ERROR_STOP=1` só nestes três**, que não têm `begin;` próprio, para que uma falha desfaça tudo: `024_rollback.sql`, `024_service_template_instantiation_security.sql` e, quando a autorização for só para ele, `025_event_planning_security_hardening.sql`. Com `-1`, o sucesso grava em definitivo.
+- **Acrescentar `-1` depois de `ON_ERROR_STOP=1` só nestes três**, que não têm `begin;` próprio, para que uma falha desfaça tudo: `024_rollback.sql`, `024_service_template_instantiation_security.sql` e, somente com autorização expressa para aplicação isolada, `025_event_planning_security_hardening.sql`. Com `-1`, o sucesso grava em definitivo.
 - Na aplicação definitiva, esta invocação prevalece sobre os comandos escritos nos arquivos antigos e em `DEPLOY_PROCEDURE_030.md` e `DEPLOY_PROCEDURE_031.md`. As demais condições deles continuam valendo, inclusive a conexão direta e dedicada.
 - Depois de aplicar, rodar `verify_codificacao.sql`.
 - A invocação não autoriza a execução.
