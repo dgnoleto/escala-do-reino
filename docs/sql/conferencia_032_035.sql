@@ -15,8 +15,9 @@
 -- search_path e corpo.
 -- Nos dois momentos:
 --   funcoes       uma so assinatura, dono postgres, EXECUTE so para postgres e
---                 authenticated, sem direito de repassar; e permissao efetiva,
---                 que ja considera papeis herdados e PUBLIC.
+--                 authenticated, sem direito de repassar; e permissao efetiva
+--                 (USAGE em public e EXECUTE), que ja considera papeis herdados
+--                 e PUBLIC.
 --   dependencias  colunas, constraints, triggers, dono e RLS das 19 tabelas;
 --                 definicao e dono das tres funcoes auxiliares.
 --   acesso        anon, authenticated, service_role e authenticator sem acesso
@@ -71,6 +72,7 @@ begin
       (select pg_catalog.string_agg(r.rolname::text, ',' order by r.rolname::text collate "C")
          from pg_catalog.pg_roles r
          where r.rolname in ('anon', 'authenticated', 'service_role', 'authenticator')
+           and pg_catalog.has_schema_privilege(r.oid, n.oid, 'USAGE')
            and pg_catalog.has_function_privilege(r.oid, p.oid, 'EXECUTE')) as efetivo
     from pg_catalog.pg_proc p
     join pg_catalog.pg_namespace n on n.oid = p.pronamespace

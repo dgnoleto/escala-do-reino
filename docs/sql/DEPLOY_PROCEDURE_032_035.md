@@ -96,7 +96,7 @@ Feita pelo PO, com a própria conta de administrador, em `plataformadoreino.com`
 3. Criar um modelo de culto de teste com tipo de evento e atividade da própria igreja, editá-lo e abri-lo de novo.
 4. Escalar alguém em um evento de teste sem escolher atividade, se a tela oferecer essa opção.
 
-O registro diz quais itens foram feitos. Ficam como não verificados na tela, e provados só pela conferência de depois: o reenvio de comando da `032` e a recusa, pela `035`, de item de outra igreja, que a tela não oferece.
+O registro diz quais itens foram feitos. O reenvio de comando da `032` e a recusa, pela `035`, de item de outra igreja não são exercitados por este roteiro: a conferência de depois comprova que as funções foram instaladas, e o registro anota esses dois comportamentos como sem verificação funcional na janela.
 
 ## 5. Encerramento
 
