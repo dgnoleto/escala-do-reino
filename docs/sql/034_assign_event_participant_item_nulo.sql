@@ -11,8 +11,8 @@
 -- definido (campos nulos sem item), e o select do item carrega a linha inteira.
 -- Demais regras, locks, auditoria e recibo permanecem iguais à 015.
 --
--- Não aplicar no PILOTO nesta sprint. Aplicar no TESTE somente após autorização
--- expressa e ensaio em transação com ROLLBACK.
+-- Aplicada no TESTE (yshmtmjqwwsjrclhaqaf). No piloto, somente conforme
+-- docs/sql/DEPLOY_PROCEDURE_032_035.md, com autorização expressa do PO.
 -- ==============================================================================
 
 begin;

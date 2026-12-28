@@ -4,7 +4,8 @@
 -- Revalidação da autoridade do operador antes do replay idempotente em
 -- public.manage_church_admin(uuid, uuid, text, uuid).
 --
--- Aplicar somente no TESTE (yshmtmjqwwsjrclhaqaf) nesta sprint. Piloto fora de escopo.
+-- Aplicada no TESTE (yshmtmjqwwsjrclhaqaf). No piloto, somente conforme
+-- docs/sql/DEPLOY_PROCEDURE_032_035.md, com autorização expressa do PO.
 -- ============================================================================
 
 begin;

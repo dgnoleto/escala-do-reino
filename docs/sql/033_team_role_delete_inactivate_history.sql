@@ -5,8 +5,8 @@
 -- leitura de histórico com funções ativas e inativas.
 --
 -- Contrato: claude/2026-12-26-contrato-rpcs-issue-152.md (Projeto).
--- Aplicar somente no TESTE (yshmtmjqwwsjrclhaqaf) após ensaio com ROLLBACK.
--- Piloto fora de escopo nesta sprint.
+-- Aplicada no TESTE (yshmtmjqwwsjrclhaqaf). No piloto, somente conforme
+-- docs/sql/DEPLOY_PROCEDURE_032_035.md, com autorização expressa do PO.
 --
 -- Não altera: list_church_team_roles (015), chaves estrangeiras, tabelas.
 -- ============================================================================
