@@ -128,3 +128,17 @@ Vale para todo procedimento de deploy novo, a começar pelo da `032`. Os da `030
 **Se a conferência for pulada, nada a detecta.** Procedimento em uso não é coberto por teste: a proteção depende de o operador cumprir o item 4.
 
 [`PUBLICACAO-E-RETORNO-DO-FRONT.md`](../operacao/PUBLICACAO-E-RETORNO-DO-FRONT.md) já segue esta forma e serve de modelo de estrutura. Cada versão só vale com o SHA-256 aprovado pelo PO na issue #202.
+
+### 3.4 Reuso de migrações antigas e reversões (issue #197)
+
+Vale para todo arquivo `.sql` que grava no banco e não tem a guarda da seção 3.1: as migrações anteriores à `032` e os arquivos `*rollback*` e `*reversao*`. **Eles não são editados para receber a guarda.** A proteção é a invocação, em sessão nova e a partir da raiz do checkout:
+
+```
+psql -X "<conexão>" -v ON_ERROR_STOP=1 -c "set client_encoding to 'UTF8'" -f docs/sql/<arquivo>.sql
+```
+
+- **O `-c` antes do `-f` é obrigatório.** Ele fixa UTF-8 na mesma sessão que lê o arquivo, qualquer que seja a configuração do terminal. Sem ele, uma sessão em `WIN1252` pode gravar texto corrompido e terminar com código `0`.
+- **Três arquivos não têm `begin;` próprio:** `024_rollback.sql`, `024_service_template_instantiation_security.sql` e `025_event_planning_security_hardening.sql`. Só neles, acrescentar `-1` depois de `ON_ERROR_STOP=1`, para que uma falha desfaça tudo.
+- Depois de aplicar, rodar `verify_codificacao.sql`.
+- Prevalece sobre os exemplos de aplicação escritos dentro dos arquivos antigos, inclusive os que enviam o texto por pipe do PowerShell. Onde houver runner (`run_030.sql`, `run_031.sql`), `<arquivo>` é o runner.
+- A invocação não autoriza a execução nem dispensa as pré-condições de cada arquivo.
