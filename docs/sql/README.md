@@ -131,14 +131,20 @@ Vale para todo procedimento de deploy novo, a começar pelo da `032`. Os da `030
 
 ### 3.4 Reuso de migrações antigas e reversões (issue #197)
 
-Vale para todo arquivo `.sql` que grava no banco e não tem a guarda da seção 3.1: as migrações anteriores à `032` e os arquivos `*rollback*` e `*reversao*`. **Eles não são editados para receber a guarda.** A proteção é a invocação, em sessão nova e a partir da raiz do checkout:
+Vale para a **aplicação definitiva e autorizada**, em uma recuperação, de arquivo que grava no banco e não tem a guarda da seção 3.1: as migrações anteriores à `032` e os arquivos `*rollback*` e `*reversao*`. **Eles não são editados para receber a guarda.** A proteção é a invocação, em sessão nova e a partir da raiz do checkout:
 
 ```
 psql -X "<conexão>" -v ON_ERROR_STOP=1 -c "set client_encoding to 'UTF8'" -f docs/sql/<arquivo>.sql
 ```
 
+**Ensaio não usa esta invocação.** Ele segue a instrução do próprio arquivo e termina em `ROLLBACK`, mesmo quando dá certo.
+
 - **O `-c` antes do `-f` é obrigatório.** Ele fixa UTF-8 na mesma sessão que lê o arquivo, qualquer que seja a configuração do terminal. Sem ele, uma sessão em `WIN1252` pode gravar texto corrompido e terminar com código `0`.
-- **Três arquivos não têm `begin;` próprio:** `024_rollback.sql`, `024_service_template_instantiation_security.sql` e `025_event_planning_security_hardening.sql`. Só neles, acrescentar `-1` depois de `ON_ERROR_STOP=1`, para que uma falha desfaça tudo.
+- **`<arquivo>` é o ponto de entrada, nunca um componente:**
+  - `023a`, `023b` e `025`: `025_atomic_event_planning_installer.sql`, sem `-1`;
+  - `027` e `028`: `027_028_instalacao_pacote.sql`;
+  - `030` e `031`: `run_030.sql` e `run_031.sql`.
+- **Acrescentar `-1` depois de `ON_ERROR_STOP=1` só nestes três**, que não têm `begin;` próprio, para que uma falha desfaça tudo: `024_rollback.sql`, `024_service_template_instantiation_security.sql` e, quando a autorização for só para ele, `025_event_planning_security_hardening.sql`. Com `-1`, o sucesso grava em definitivo.
+- Na aplicação definitiva, esta invocação prevalece sobre os comandos escritos nos arquivos antigos e em `DEPLOY_PROCEDURE_030.md` e `DEPLOY_PROCEDURE_031.md`. As demais condições deles continuam valendo, inclusive a conexão direta e dedicada.
 - Depois de aplicar, rodar `verify_codificacao.sql`.
-- Prevalece sobre os exemplos de aplicação escritos dentro dos arquivos antigos, inclusive os que enviam o texto por pipe do PowerShell. Onde houver runner (`run_030.sql`, `run_031.sql`), `<arquivo>` é o runner.
-- A invocação não autoriza a execução nem dispensa as pré-condições de cada arquivo.
+- A invocação não autoriza a execução.
