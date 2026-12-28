@@ -15,8 +15,8 @@ describe('Issue #148 — Migração 032 (revalidação de autoridade no replay d
     assert.match(sql, /#148/);
     assert.match(sql, /25\/12\/2026/);
     assert.ok(
-      sql.includes('Aplicar somente no TESTE (yshmtmjqwwsjrclhaqaf) nesta sprint. Piloto fora de escopo.'),
-      'Cabeçalho da migração 032 deve declarar explicitamente escopo restrito ao TESTE e piloto fora de escopo'
+      sql.includes('docs/sql/DEPLOY_PROCEDURE_032_035.md, com autorização expressa do PO.'),
+      'Cabeçalho da migração 032 deve condicionar o piloto ao procedimento e à autorização do PO'
     );
 
     assert.match(sql, /create or replace function public\.manage_church_admin\(\s*p_church_id uuid,\s*p_target_member_id uuid,\s*p_action text,\s*p_command_id uuid\s*\)/i);

@@ -105,6 +105,7 @@ Cobradas por `test/issue-195-guarda-codificacao.test.js`:
 - **Sessão nova**, sem transação aberta: um `psql` por migração.
 - Fora dessa invocação não há garantia de que uma sessão em outra codificação pare antes de gravar.
 - O procedimento de deploy de cada janela deve repetir a invocação e a exigência de sessão nova, e apontar para esta seção. A invocação não autoriza a execução.
+- **No piloto:** seguir [`DEPLOY_PROCEDURE_032_035.md`](DEPLOY_PROCEDURE_032_035.md), com a conferência única [`conferencia_032_035.sql`](conferencia_032_035.sql) antes e depois.
 
 **Passar nas regras da seção 3.1 não cria nem exige um runner para uma migração futura.** O contrato acima vale só para as quatro migrações que têm runner; para outra, a forma de aplicação é decidida e revisada na própria frente.
 
