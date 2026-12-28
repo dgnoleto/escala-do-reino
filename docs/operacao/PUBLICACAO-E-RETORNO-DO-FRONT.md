@@ -42,6 +42,7 @@ Se qualquer item falhar, **não abrir**. Não há exceção dentro deste procedi
 
 1. **Conferir a entrada**, imediatamente antes de disparar. Vale para a publicação e para o retorno:
    - o último build da API está terminado, e o identificador dele fica anotado;
+   - nenhum outro build está pendente ou em execução. A API só mostra o último build, então o PO confere o histórico de implantações do site no painel da Hostinger, e o registro guarda o horário e o que o painel mostrou;
    - o deploy automático está nulo;
    - o bloqueio de `prod/*` está ativo;
    - as variáveis do site continuam as mesmas, confirmado pelo PO;
