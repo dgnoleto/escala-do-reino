@@ -1,44 +1,75 @@
 # Publicação do front-end no piloto e retorno ao build anterior
 
-> **NÃO USAR ainda.** Dois pontos estão abertos na [issue #202](https://github.com/dgnoleto/escala-do-reino/issues/202):
->
-> 1. **Passo 1(c) da Seção 2:** se o disparo, a leitura ou a remoção do deploy automático ficar inconclusiva, nada exige parar ali. Um push nesse intervalo publica sem autorização.
-> 2. **Seção 3:** as conferências também são satisfeitas por outro build do mesmo site. Falta provar que o site serve o build do retorno e falta uma checagem funcional com responsável.
->
-> Este aviso só sai com a correção dos dois, revisão independente do Codex e aprovação do PO.
+Procedimento vivo. Não contém campos a preencher nem commits fixos: os valores de cada publicação vão para o registro em `docs/historico/`.
 
-Procedimento vivo, e não registro histórico, extraído em 27/12/2026 dos procedimentos de deploy da [`030`](../sql/DEPLOY_PROCEDURE_030.md) e da [`031`](../sql/DEPLOY_PROCEDURE_031.md), que passaram a ser registro histórico (issue #199). O texto das Seções 2 e 3 foi movido sem mudança de conteúdo; só as referências entre seções foram ajustadas.
+**A ideia central:** cada publicação sai de uma branch `prod/…` própria, criada para um único commit e bloqueada contra alteração. Durante o build, a Hostinger religa o deploy automático **na branch publicada**. Como essa branch não pode mudar, um push ou merge em `main` não publica nada no piloto. O comportamento foi medido no TESTE em 28/12/2026: [registro do ensaio](../historico/2026-12-28-ensaio-publicacao-teste-202.md).
 
 ## 1. Aprovação, conferência e registro
 
-- **Aprovação:** o PO aprova este arquivo em issue, nomeando o commit e o SHA-256 do conteúdo. Qualquer edição posterior exige nova aprovação.
-- **Conferência:** antes de abrir a janela, o operador calcula o SHA-256 do arquivo no commit em uso e o compara com o aprovado. Se divergir, ou se não houver aprovação, a janela **não** começa. No Git Bash, a partir da raiz do repositório:
+- **Aprovação:** depois de revisão independente do Codex sem ressalva Média ou superior, o PO aprova este arquivo na issue #202, nomeando o commit e o SHA-256 do conteúdo. Qualquer edição posterior exige nova revisão e nova aprovação.
+- **Conferência:** antes de abrir a janela, o operador calcula o SHA-256 no commit em uso e o compara com o aprovado. Se divergir, ou se não houver aprovação, a janela **não** começa. No Git Bash, a partir da raiz do repositório:
 
   ```bash
   git show HEAD:docs/operacao/PUBLICACAO-E-RETORNO-DO-FRONT.md | sha256sum
   ```
 
-- **Registro:** o que for executado, inclusive o resultado dessa conferência, vai para um arquivo novo em `docs/historico/`. Nada se preenche aqui.
-- **Sem proteção automática:** nenhum teste da suíte confere este arquivo. Se a conferência for pulada, nada detecta uma mudança não aprovada.
+- **Registro:** o operador abre um arquivo novo em `docs/historico/` antes da janela e anota nele tudo o que este documento manda registrar.
+- **Papéis:** o operador é o Claude (Claude Code), conforme a seção 2.9 do `AGENTS.md`. O PO autoriza cada publicação e cada retorno, e faz a verificação funcional.
+- **O que a autorização cobre:** o PO nomeia o commit. A autorização inclui criar as branches `prod/…` da janela, disparar uma vez e remover o deploy automático, inclusive repetir a remoção. O retorno exige autorização própria, com o mesmo alcance.
+- **Sem proteção automática:** nenhum teste confere este arquivo. Se a conferência for pulada, nada detecta.
 
-## 2. Publicação do front-end
+**Site e operações.** Site: `plataformadoreino.com`, na Hostinger. Operações da API da Hostinger:
 
-- **Pré-condições:**
-  - Ponto de retorno publicável criado: uma branch fixada no último build de produção conhecido. Em 27/12/2026 foi criada a branch `prod/rollback-7101b9a`, apontando para o commit `7101b9a2a4f794b4fda6bbd8af299b18fb932406` (merge do PR #136). No fluxo de publicação por reconstrução a partir do Git, que é o usado neste projeto, a publicação parte de uma branch e não de um commit avulso: sem uma branch assim, republicar esse estado exigiria reverter `main`. A branch fixa a referência do fonte; reproduzir o artefato publicado depende também da configuração de build usada.
-- **Sequência:**
-  1. Publicar o front-end novo. O site `plataformadoreino.com` é hospedado na Hostinger e construído por ela a partir do repositório, com as variáveis `VITE_*` guardadas no painel e fixadas no build. O deploy automático por push permanece **desativado** por decisão de governança: cada publicação é disparada sob autorização expressa. **Partir do princípio de que disparar a publicação reativa o deploy automático.** Em 27/12/2026 isso ocorreu com a operação `hosting_nodejs_start-build` da API da Hostinger; a operação `hosting_deploy` declara na própria descrição que passa a construir a cada push quando a origem é uma branch Git de um site Node.js. Entre as operações expostas pelo conector consultado para esse fluxo não foi identificada nenhuma que publique sem esse efeito. A sequência abaixo é obrigatória e **a ordem importa**: cada item existe para que uma falha seja detectada antes de poder causar dano, e nenhum deles pode ser adiado para depois do item seguinte.
-     - a) **Antes de disparar**, registrar três coisas: a branch de origem e o SHA que se espera publicar; o build atualmente publicado e o commit que a API atribui a ele; e o bundle atualmente servido. Sem esses registros não há, depois, como distinguir o que mudou do que já estava no ar.
-     - b) Disparar a publicação.
-     - c) **Assim que o disparo retornar, antes de esperar o build terminar**, ler o estado do deploy automático e removê-lo se estiver ativo. Fazer isso independentemente de o build vir a concluir, falhar ou divergir: a ativação ocorre no disparo, e enquanto ela existir qualquer push publica sem autorização.
-     - d) Acompanhar o build até concluir ou falhar e conferir o commit que a API atribui a ele contra o SHA registrado em (a). Se o build falhar, ou se o commit divergir, **não** prosseguir para a verificação funcional; ainda assim completar o item (e), porque o estado do deploy automático precisa ficar confirmado de todo modo.
-     - e) Confirmar, por leitura nova e numa mesma conferência, as três coisas: que o deploy automático está em nulo; que o conteúdo servido mudou em relação ao bundle registrado em (a); e que o alvo do conteúdo servido é o projeto do piloto.
-     - f) **Parar antes da verificação funcional** e registrar o resultado se a remoção do item (c) não tiver sido possível, se o item (d) tiver falhado ou divergido, ou se qualquer uma das três confirmações do item (e) não fechar.
-  2. Executar a verificação funcional imediatamente depois, pela product owner com a própria conta (`authenticated`), em ambiente autorizado. O agente **não** executa esse passo.
-  3. Decisão registrada pela product owner:
-     - **Aprovada:** encerra o deploy e libera a aplicação.
-     - **Reprovada:** republicar o último build de produção conhecido a partir da branch `prod/rollback-7101b9a` (commit `7101b9a`) e confirmar que funciona (conforme a Seção 3). Não há restauração de banco nesta janela.
-- **Critério de encerramento:** verificação funcional aprovada pela product owner. Se reprovada, republicar a partir da branch `prod/rollback-7101b9a` e confirmar (conforme a Seção 3, sem alteração nem volta de banco).
+| Para | Operação |
+| --- | --- |
+| Ler, numa só resposta, o último build, o commit, a configuração, o log e o deploy automático | `hosting_get-deployment` |
+| Disparar | `hosting_nodejs_start-build`, com `source_type` igual a `git` |
+| Remover o deploy automático | `hosting_git_delete-auto-deployment-settings` |
 
-## 3. Retorno ao build anterior
+## 2. Antes de abrir a janela
 
-**Falha ou reprovação na publicação do front-end:** republicar o último build de produção conhecido a partir da branch `prod/rollback-7101b9a`, fixada no commit `7101b9a2a4f794b4fda6bbd8af299b18fb932406`. **Antes de disparar**, conferir que a branch ainda aponta para esse SHA e que a configuração de build a ser usada é a mesma do site (node 22, vite, script `build`, saída `dist`, npm). A partir daí, aplicar integralmente a mesma sequência (a) a (f) do passo 1 da Seção 2, com o SHA esperado sendo o do commit acima: registrar antes o build e o bundle então publicados; disparar; ler e remover o deploy automático assim que o disparo retornar, qualquer que venha a ser o resultado do build; conferir o commit atribuído ao build concluído; e só dar o retorno por concluído depois da confirmação conjunta de que o deploy automático está em nulo, de que o bundle servido mudou em relação ao registrado antes e de que ele aponta para o projeto do piloto. Se o build do retorno falhar, se o commit divergir, ou se qualquer dessas confirmações não fechar, **parar** e registrar. **Não** há restauração de banco, porque a publicação do front-end não altera o banco.
+Se qualquer item falhar, **não abrir**. Não há exceção dentro deste procedimento: publicar com um item em falta exige outro plano, decidido pelo PO fora daqui.
+
+1. **Autorização e revisão.** O PO autorizou esta publicação, e as mudanças que ela leva têm a revisão que a seção 3 do `AGENTS.md` exige.
+2. **Bloqueio das branches.** A regra do GitHub que impede alterar, forçar ou apagar qualquer branch `prod/*` está ativa e sem exceções.
+3. **Registro do que está no ar.** Anotar: identificador do build, commit, configuração do build e nome do arquivo principal (`index-….js`) que aparece no log. Conferir que a página inicial do site usa esse mesmo arquivo.
+4. **Variáveis do site.** O PO confirma que as variáveis de ambiente do site não mudaram desde o build que está no ar, e ninguém as altera durante a janela. Se mudaram, o retorno não reproduziria o que está no ar.
+5. **Banco do piloto.** Cada migração de `docs/sql/` a partir da `030`, presente no commit a publicar, tem registro de aplicação e de verificação aprovada **no piloto** em `docs/historico/`. A base anterior à `030` é a comparação entre teste e piloto de 12/12/2026 (commit `9287f74`, issues #124 e #86); a `029` segue na #166.
+6. **Branch da publicação.** Criar no `origin` a branch `prod/<7 primeiros caracteres do commit>`, apontando para o commit autorizado, e conferir o apontamento.
+7. **Branch do retorno.** Conferir que existe uma branch `prod/…` apontando para o commit anotado no item 3. Se não existir, criá-la da mesma forma. O retorno é sempre para o build que estava no ar, e a regra do item 5 vale também para ele.
+
+## 3. Publicação
+
+1. **Conferir a entrada**, imediatamente antes de disparar. Vale para a publicação e para o retorno:
+   - o último build da API está terminado, e o identificador dele fica anotado;
+   - nenhum outro build está pendente ou em execução. A API só mostra o último build, então o PO confere o histórico de implantações do site no painel da Hostinger, e o registro guarda o horário e o que o painel mostrou;
+   - o deploy automático está nulo;
+   - o bloqueio de `prod/*` está ativo;
+   - as variáveis do site continuam as mesmas, confirmado pelo PO;
+   - ninguém mais vai disparar build neste site durante a janela, nem pelo painel, confirmado pelo PO.
+
+   Se qualquer ponto falhar, ou se houver dúvida sobre outro build pendente, não disparar e chamar o PO.
+2. **Disparar uma única vez**, a partir da branch da publicação e com a configuração de build anotada na Seção 2. A resposta traz o identificador do build deste disparo.
+3. **Se o disparo der erro ou ficar dois minutos sem resposta, não disparar de novo.** Ler o último build. Se o identificador for diferente do anotado no item 1 e a branch for a da publicação, é o build deste disparo. Caso contrário, repetir a leitura depois de cinco minutos. Se ele ainda não aparecer, chamar o PO e manter a janela aberta: um build atrasado só pode publicar o commit autorizado, mas ainda religa o deploy automático.
+4. **Acompanhar o build até terminar.** Se falhar, ou se o commit não for o autorizado, fazer o item 5, parar e chamar o PO.
+5. **Remover o deploy automático depois que o build terminar**, e não antes: ele é religado durante o build, e uma remoção antecipada seria desfeita. Ler de novo e confirmar que está nulo. Se não for possível confirmar, chamar o PO, que o desliga no painel da Hostinger.
+6. **Provar o que está no ar.** Numa mesma conferência:
+   - o último build do site é o que foi acompanhado;
+   - o arquivo principal que a página inicial usa tem **exatamente o mesmo nome** que aparece no log desse build;
+   - o endereço do Supabase dentro desse arquivo é o do projeto do piloto;
+   - o deploy automático está nulo.
+
+   O nome do arquivo é derivado do conteúdo, então nome igual liga o que está no ar ao build acompanhado. Se qualquer ponto não fechar, parar e chamar o PO.
+7. **Verificação funcional pelo PO**, com a própria conta: entrar, abrir a lista de membros, abrir a programação e usar cada função nova desta publicação. O operador não executa este passo.
+8. **Decisão do PO, registrada:** aprovada, a janela encerra; reprovada, seguir a Seção 4.
+
+**A janela só encerra** com o build deste disparo terminado e o deploy automático lido como nulo depois disso.
+
+## 4. Retorno ao build anterior
+
+Usar quando a publicação for reprovada ou quando o PO decidir voltar. Não altera o banco.
+
+1. Conferir que a branch do retorno aponta para o commit anotado no item 3 da Seção 2.
+2. Seguir os itens 1 a 6 da Seção 3, com a branch e o commit do retorno.
+3. Conferir também que o arquivo principal tem **exatamente o mesmo nome** anotado no item 3 da Seção 2. Se for diferente, o site não voltou ao mesmo conteúdo: parar e chamar o PO.
+4. **Verificação funcional pelo PO**, com a própria conta: entrar, abrir a lista de membros, abrir a programação e confirmar que o problema que motivou o retorno sumiu. O retorno só está concluído com essa aprovação registrada.

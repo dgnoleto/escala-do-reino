@@ -1,6 +1,13 @@
 # Estado atual — Escala do Reino
 
-Atualização do checkpoint local: 27/12/2026 (checkpoint atual, no topo). As versões de main e provas históricas abaixo conservam a data de sua conferência original. Este documento resume o estado conhecido e deve ser atualizado a cada entrega relevante. Relatórios históricos preservam os fatos de sua própria data; consultar também as issues abertas.
+Atualização do checkpoint local: 28/12/2026 (checkpoint atual, no topo). As versões de main e provas históricas abaixo conservam a data de sua conferência original. Este documento resume o estado conhecido e deve ser atualizado a cada entrega relevante. Relatórios históricos preservam os fatos de sua própria data; consultar também as issues abertas.
+
+## Atualização de 28/12/2026
+
+- **Procedimento de publicação e retorno do front-end reescrito na issue #202:** [`docs/operacao/PUBLICACAO-E-RETORNO-DO-FRONT.md`](operacao/PUBLICACAO-E-RETORNO-DO-FRONT.md) foi reescrito para corrigir os pontos abertos da issue #202 e só vale com o SHA-256 aprovado pelo PO na própria issue #202.
+- **Leitura de catálogo do piloto (`jvpctgqudvjealzileib`) em 28/12/2026:** as migrações `032`, `033`, `034` e `035` não estão aplicadas no piloto; por isso, as ações "Excluir função" e "Inativar função" não funcionam no piloto.
+
+---
 
 ## Atualização de 27/12/2026
 

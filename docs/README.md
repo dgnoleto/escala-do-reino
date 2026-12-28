@@ -49,7 +49,7 @@ Este índice organiza regras, orientação operacional, arquitetura e histórico
 
 - [Fluxo Operacional Multiagente](operacao/FLUXO-MULTIAGENTE.md): ciclo em 7 etapas, critérios de revisão independente e protocolo de retomada.
 - [Guia de Trabalho no GitHub](operacao/GUIA-TRABALHO-GITHUB.md): fluxo de branches, issues, projetos Kanban e pull requests.
-- [Publicação e retorno do front-end](operacao/PUBLICACAO-E-RETORNO-DO-FRONT.md): sequência de publicação no piloto e volta ao build anterior. **Ainda não liberado para uso.**
+- [Publicação e retorno do front-end](operacao/PUBLICACAO-E-RETORNO-DO-FRONT.md): sequência de publicação no piloto e volta ao build anterior. Cada versão só vale com o SHA-256 aprovado pelo PO na issue #202.
 
 ---
 
