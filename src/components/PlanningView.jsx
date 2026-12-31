@@ -3,6 +3,7 @@ import { useApp } from '../context/AppContext';
 import {
   EVENT_ITEMS_PERSISTENCE_NOTICE,
   PARALLEL_SERVICES_PERSISTENCE_NOTICE,
+  getMusicsLockReason,
   normalizeYoutubeUrl,
 } from '../utils/eventItemService';
 import {
@@ -10,6 +11,7 @@ import {
   calculateParallelServiceWindow,
   generateCommandUuid,
 } from '../utils/eventPlanningService';
+import PlanningMusicList from './PlanningMusicList';
 import { filterSelectableLiturgyLeaders } from '../utils/liturgyLeaderService';
 import {
   Sliders,
@@ -1314,6 +1316,7 @@ export default function PlanningView({ onBack } = {}) {
       <div className="planning-activities-list">
         {event.activities.map((act, index) => {
           const responsibleName = members?.find(m => m.id === act.responsibleMemberId)?.name || 'Responsável não identificado';
+          const canEditMusics = (isLiturgyLeader || isAdmin) && !isProgramMutationsDisabled && !getMusicsLockReason(event, act);
           return (
           <div key={act.id} className="card planning-activity-card">
             <div className="planning-act-left">
@@ -1358,31 +1361,19 @@ export default function PlanningView({ onBack } = {}) {
                       setMusicError('');
                       setMusicModalOpen(true);
                     }}
-                    disabled={(!isLiturgyLeader && !isAdmin) || isProgramMutationsDisabled}
+                    disabled={!canEditMusics}
                   >
                     <Plus size={12} /> Adicionar Música
                   </button>
                 </div>
 
-                {act.musics && act.musics.length > 0 ? (
-                  <div className="mini-music-chips">
-                    {act.musics.map(m => (
-                      <div key={m.id} className="planning-music-chip">
-                        <div>
-                          <strong>{m.name}</strong>{m.key && ` • Tom ${m.key}`}{m.artist && ` (${m.artist})`}
-                          {m.notes && <div className="planning-music-notes">{m.notes}</div>}
-                        </div>
-                        {m.youtubeUrl && (
-                          <a href={m.youtubeUrl} target="_blank" rel="noreferrer" className="chip-link">
-                            YouTube ↗
-                          </a>
-                        )}
-                      </div>
-                    ))}
-                  </div>
-                ) : (
-                  <div className="no-music-hint">Nenhuma música vinculada.</div>
-                )}
+                {!act.musics?.length && <div className="no-music-hint">Nenhuma música vinculada.</div>}
+                {/* Fica montada com a lista vazia para mostrar o resultado da última exclusão */}
+                <PlanningMusicList
+                  musics={act.musics || []}
+                  canEdit={canEditMusics}
+                  onSave={next => saveActivityMusics(act.id, next)}
+                />
               </div>
 
               {/* Botões de Ação da Etapa */}
@@ -2765,13 +2756,95 @@ export default function PlanningView({ onBack } = {}) {
         }
 
         .planning-music-chip {
+          position: relative;
           display: flex;
+          flex-wrap: wrap;
           align-items: center;
-          justify-content: space-between;
+          gap: 6px;
           padding: 6px 10px;
           background: var(--bg-surface);
           border-radius: var(--radius-sm);
           font-size: 12px;
+        }
+
+        .planning-music-chip.dragging {
+          z-index: 2;
+          box-shadow: 0 6px 16px rgba(0, 0, 0, 0.25);
+        }
+
+        .planning-music-chip.drop-before {
+          box-shadow: 0 -3px 0 var(--primary);
+        }
+
+        .planning-music-chip.drop-after {
+          box-shadow: 0 3px 0 var(--primary);
+        }
+
+        .planning-music-info {
+          flex: 1;
+          min-width: 0;
+          overflow-wrap: anywhere;
+        }
+
+        .music-icon-btn {
+          display: inline-flex;
+          align-items: center;
+          justify-content: center;
+          min-width: 36px;
+          min-height: 36px;
+          padding: 0;
+          background: none;
+          border: none;
+          border-radius: var(--radius-sm);
+          color: var(--text-muted);
+          cursor: pointer;
+        }
+
+        .music-icon-btn:disabled,
+        .music-icon-btn[aria-disabled="true"] {
+          opacity: 0.5;
+          cursor: default;
+        }
+
+        /* Só a alça segura o dedo: no resto da música, a página rola normalmente */
+        .music-drag-handle {
+          touch-action: none;
+          cursor: grab;
+        }
+
+        .music-delete-btn,
+        .music-list-error {
+          color: #ef4444;
+        }
+
+        .music-list-error {
+          margin-top: 8px;
+          font-size: 12px;
+        }
+
+        .music-confirm {
+          flex-basis: 100%;
+          display: flex;
+          flex-wrap: wrap;
+          align-items: center;
+          justify-content: space-between;
+          gap: 8px;
+          padding-top: 6px;
+          border-top: 1px solid var(--border-subtle);
+          overflow-wrap: anywhere;
+        }
+
+        .music-confirm-actions {
+          display: flex;
+          gap: 6px;
+        }
+
+        .music-announcement {
+          position: absolute;
+          width: 1px;
+          height: 1px;
+          overflow: hidden;
+          clip-path: inset(50%);
         }
 
         .planning-music-notes {
