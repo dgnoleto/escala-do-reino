@@ -2,13 +2,28 @@
 
 **Organize os eventos e as equipes da sua igreja.**
 
-Projeto em definição, com piloto previsto no **Ministério Shalom**, focado em organizar e conduzir o culto: quem está agora, quem vem depois e quem entra quando alguém falta.
+Aplicação web para organizar e conduzir o culto: quem está agora, quem vem depois e quem entra quando alguém falta. Está em **piloto no Ministério Shalom**, em [plataformadoreino.com](https://plataformadoreino.com), com acesso restrito a pessoas autorizadas ou convidadas.
 
 ## Etapa atual
 
-Documentação de produto consolidada em **30/09/2026**, com regras atualizadas em **02/10/2026** e novas decisões de produto aprovadas pelo responsável em **03/10/2026**: criação de nova igreja ("Criar minha igreja") com concessão atômica do primeiro administrador, administração ativa em no máximo uma igreja por conta Auth, proteção de continuidade do último administrador, reutilização de conta entre igrejas com seleção explícita de contexto e exclusão lógica recuperável.
+Situação em **31/12/2026**. O uso real pela igreja ainda não começou, e o projeto segue em desenvolvimento e homologação.
 
-Estado de implementação registrado historicamente em **03/10/2026** e atualizado em **11/10/2026** (após integração dos PRs #8 e #9): a aplicação web contempla autenticação (Google e e-mail/senha com fluxo orientado de primeiro acesso por convite), consulta autorizada do próprio vínculo com tela inicial de dados reais, tela de gestão de membros (listagem paginada e cadastro com apenas o nome, com idempotência e auditoria), fluxo completo de **Criar minha igreja** (verificação de elegibilidade, modal de criação com sugestão editável de nome, fuso IANA, endereço, mapa e política warn/block, criação atômica no servidor, limite físico de 1 administração ativa por conta e salvaguarda do último administrador), e o fluxo completo de **convites de acesso à igreja** (emissão pelo admin com e-mail do destinatário, compartilhamento manual de link com validade de 72h, primeiro acesso com senha definida pela pessoa, orientação de confirmação de e-mail e retomada protegida, resgate com confirmação de nome ou proposta de outro nome, reemissão cancelando proposta pendente e rejeição administrativa encerrando a tentativa). O planejamento e a condução do culto permanecem como **protótipo preservado no código**, sem integração com o banco e sem exposição no fluxo atual. A aplicação ainda não está pronta para produção. A arquitetura, a segurança e a tecnologia do aplicativo Android/iOS permanecem em definição.
+**Já integrado ao banco:**
+
+- **Acesso:** login com Google ou e-mail e senha, convites, primeiro acesso e recuperação de senha.
+- **Igreja e membros:** criação da igreja, dados cadastrais, membros e permissões de administrador.
+- **Equipes:** ministérios, funções técnicas e aptidões.
+- **Planejamento:** tipos de evento, atividades, modelos de culto, edições de culto e programação.
+
+**Ainda em construção:**
+
+- **Condução ao vivo:** o console com cronômetros, os bastidores e a consulta da própria escala existem somente como protótipo no código, com dados fictícios e fora do fluxo de acesso.
+- **Escala nominal da equipe:** acompanhada na [issue #31](https://github.com/dgnoleto/escala-do-reino/issues/31).
+- **Aplicativo Android/iOS:** etapa posterior, sem tecnologia nem data definidas.
+
+O que está na branch `main` pode ainda não estar publicado no piloto. As entregas, as datas de verificação e os limites de cada uma estão no [estado atual](docs/ESTADO-ATUAL.md).
+
+## Documentação
 
 - [Índice da documentação — organização por regras, QA e histórico](docs/README.md).
 - [Estado atual — versão de referência e entregas conhecidas](docs/ESTADO-ATUAL.md).
