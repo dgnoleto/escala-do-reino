@@ -3338,6 +3338,8 @@ export function AppProvider({
 
         setEvents(prev => prev.map(ev => {
           if (ev.id !== eventId) return ev;
+          // Categoria, observação, playback e escala da etapa só existem na sessão: a releitura não os apaga
+          const known = new Map((ev.activities || []).map(a => [a.id, a]));
           return {
             ...ev,
             // Sem isto, um culto iniciado em outro aparelho continuaria "agendado" nesta tela (#217)
@@ -3350,7 +3352,16 @@ export function AppProvider({
             programVersion: serverEvent.program_version ?? ev.programVersion ?? 1,
             publishedAt: serverEvent.published_at || ev.publishedAt || null,
             publishedByMemberId: serverEvent.published_by_member_id || ev.publishedByMemberId || null,
-            activities: liturgicalItems,
+            activities: liturgicalItems.map(item => {
+              const prevAct = known.get(item.id);
+              return prevAct ? {
+                ...item,
+                category: prevAct.category || item.category,
+                notes: prevAct.notes || item.notes,
+                requiresPlayback: Boolean(prevAct.requiresPlayback),
+                roster: prevAct.roster || item.roster,
+              } : item;
+            }),
             parallelServices: parallelServices,
             activitiesKnownInSession: true,
             programLoadedFromServer: true,
@@ -3814,8 +3825,8 @@ export function AppProvider({
 
     const uncertain = res.status !== 'DEFINITIVE_ERROR';
     if (!uncertain && !res.concurrencyConflict) {
-      // A recusa costuma indicar que o culto mudou desde a última leitura: atualiza a tela
-      await loadEventProgram(targetEv.id, effectiveChurchId, { force: true });
+      // P0020: o culto, a programação ou a etapa mudou de estado desde a última leitura
+      if (res.code === 'P0020') await loadEventProgram(targetEv.id, effectiveChurchId, { force: true });
       return { success: false, error: res.message };
     }
 

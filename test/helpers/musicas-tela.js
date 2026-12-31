@@ -51,7 +51,7 @@ export function createServer() {
     id, title, item_nature: 'liturgical', planned_duration_seconds: 600, prep_required_minutes: 0,
     status: 'pending', musics: [], updated_at: tick(),
   });
-  const server = { items: [step(STEP_A, 'Louvor'), step(STEP_B, 'Palavra')], calls: [], fail: null, tick, event: { status: 'scheduled', program_status: 'draft' } };
+  const server = { items: [step(STEP_A, 'Louvor'), step(STEP_B, 'Palavra')], calls: [], reads: 0, fail: null, tick, event: { status: 'scheduled', program_status: 'draft' } };
   const receipt = (p, action, entity, payload) => ({
     data: [{
       command_id: p.p_command_id, action, church_id: p.p_church_id, result_entity_id: entity,
@@ -69,6 +69,7 @@ export function createServer() {
     from: () => query,
     rpc: async (fn, p) => {
       if (fn === 'get_event_program') {
+        server.reads++;
         if (server.fail === 'offline') return { data: null, error: { message: 'Failed to fetch' } };
         return {
           data: [{
@@ -82,6 +83,7 @@ export function createServer() {
       if (fn === 'set_event_item_musics') {
         server.calls.push(p);
         if (server.fail === 'recusa') return { data: null, error: { code: 'P0020', message: 'As músicas só podem ser alteradas antes de a etapa começar.' } };
+        if (server.fail === 'dados inválidos') return { data: null, error: { code: '22000', message: 'Cada etapa aceita no máximo 30 músicas.' } };
         if (server.fail === 'perdida') throw new Error('Failed to fetch');
         if (item.updated_at !== p.p_expected_updated_at) return conflict;
         item.musics = structuredClone(p.p_musics);

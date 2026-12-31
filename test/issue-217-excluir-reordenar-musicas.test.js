@@ -133,8 +133,30 @@ describe('Issue #217 — Excluir e reordenar músicas na etapa', () => {
     assert.match(alertText(s), /antes de a etapa começar/);
   });
 
-  test('culto iniciado em outro aparelho: a recusa atualiza a tela e a próxima tentativa nem sai', async () => {
+  // O servidor não guarda estes campos da etapa: eles só existem na sessão
+  const sessionOnly = { category: 'Louvor', notes: 'Começar baixo', requiresPlayback: true, roster: [{ memberId: 'ana', role: 'Voz' }] };
+  const setSessionOnly = (s) => act(() => {
+    s.ref.app.setEvents(prev => prev.map(ev => ({ ...ev, activities: ev.activities.map((a, i) => (i ? a : { ...a, ...sessionOnly })) })));
+  });
+  const assertSessionOnly = (s) => {
+    const { category, notes, requiresPlayback, roster } = s.ref.app.event.activities[0];
+    assert.deepEqual({ category, notes, requiresPlayback, roster }, sessionOnly);
+  };
+
+  test('dados recusados (22000): mostra a recusa sem reler o programa', async () => {
     const { server, s } = await withThree();
+    setSessionOnly(s);
+    const reads = server.reads;
+    server.fail = 'dados inválidos';
+    await drag(s, 'Música 1', 20, 110);
+    assert.match(alertText(s), /no máximo 30 músicas/);
+    assert.equal(server.reads, reads);
+    assertSessionOnly(s);
+  });
+
+  test('culto iniciado em outro aparelho: a recusa atualiza a tela sem apagar os dados da sessão', async () => {
+    const { server, s } = await withThree();
+    setSessionOnly(s);
     server.event.status = 'in_progress';
     server.fail = 'recusa';
     await drag(s, 'Música 1', 20, 110);
@@ -142,5 +164,6 @@ describe('Issue #217 — Excluir e reordenar músicas na etapa', () => {
     assert.match(textOf(s.root.findAll(n => n.props?.className === 'musics-lock-reason')[0]), /antes de o culto começar/);
     assert.equal(controls(s, 'Mudar a ordem').length + controls(s, 'Excluir Música').length, 0);
     assert.equal(server.calls.length, 1);
+    assertSessionOnly(s);
   });
 });
