@@ -1598,7 +1598,16 @@ export default function PlanningView({ onBack } = {}) {
               >
                 <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start' }}>
                   <h3 style={{ fontSize: '14px', fontWeight: 700, margin: 0 }}>{serv.name}</h3>
-                  <span className="badge badge-secondary" style={{ fontSize: '11px' }}>{serv.teamId}</span>
+                  {serv.teamId && (
+                    <span className="badge badge-secondary" style={{ fontSize: '11px' }}>
+                      {teams?.find(t => t.id === serv.teamId)?.name || 'Equipe não identificada'}
+                    </span>
+                  )}
+                </div>
+                <div className="parallel-service-leader" style={{ fontSize: '12px', color: 'var(--text-secondary)' }}>
+                  {serv.leaderId
+                    ? <>Responsável: <strong>{members?.find(m => m.id === serv.leaderId)?.name || 'não identificado'}</strong></>
+                    : 'Sem responsável'}
                 </div>
                 <div style={{ fontSize: '12px', color: 'var(--text-muted)' }}>
                   Tempo de preparação: <strong>{serv.prepRequiredMinutes || 0} min</strong> antes do culto
