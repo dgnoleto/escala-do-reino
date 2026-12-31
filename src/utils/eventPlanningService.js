@@ -1008,7 +1008,7 @@ export function extractChurchEventsFromRpc(data) {
   return row.events.filter(ev => ev && typeof ev === 'object' && ev.id);
 }
 
-const SERVER_EVENT_STATUS_TO_LOCAL = {
+export const SERVER_EVENT_STATUS_TO_LOCAL = {
   scheduled: 'pronto',
   in_progress: 'em_andamento',
   completed: 'encerrado',
@@ -1572,7 +1572,8 @@ export async function updateEventItemRemote(supabaseClient, params) {
       success: true,
       commandId: cmdId,
       receipt: res.receipt,
-      updatedAt: res.receipt?.result_payload?.updated_at,
+      // A update_event_item (026) devolve o novo updated_at dentro de "after".
+      updatedAt: res.receipt?.result_payload?.updated_at ?? res.receipt?.result_payload?.after?.updated_at,
       error: null,
     };
   }

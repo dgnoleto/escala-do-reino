@@ -81,6 +81,7 @@ export function validateLiturgicalReceipt(data, commandId, churchId, action) {
     case 'create_event_item':
     case 'update_event_item':
     case 'remove_event_item':
+    case 'set_event_item_musics':
       payloadEntityId = payload.item_id ?? payload.event_item_id ?? payload.id ?? receipt.result_entity_id;
       break;
     case 'reorder_event_items':
@@ -1051,6 +1052,42 @@ export async function updateEventItem({
       p_prep_required_minutes: prep,
       p_designated_team_id: designatedTeamId || null,
       p_nominal_leader_member_id: nominalLeaderMemberId || null,
+      p_expected_updated_at: expectedUpdatedAt,
+    },
+  });
+}
+
+/**
+ * Grava a lista completa e ordenada de músicas de uma etapa litúrgica (Issue #218, SQL 036).
+ */
+export async function setEventItemMusics({
+  supabase,
+  churchId,
+  commandId,
+  eventId,
+  itemId,
+  musics,
+  expectedUpdatedAt,
+}) {
+  if (!supabase || !churchId || !commandId || !eventId || !itemId || !Array.isArray(musics) || !expectedUpdatedAt) {
+    return {
+      status: 'DEFINITIVE_ERROR',
+      message: 'Parâmetros obrigatórios ausentes para gravar as músicas da etapa.',
+    };
+  }
+
+  return dispatchLiturgicalRpc({
+    supabase,
+    rpcName: 'set_event_item_musics',
+    action: 'set_event_item_musics',
+    churchId,
+    commandId,
+    params: {
+      p_church_id: churchId,
+      p_command_id: commandId,
+      p_event_id: eventId,
+      p_item_id: itemId,
+      p_musics: musics,
       p_expected_updated_at: expectedUpdatedAt,
     },
   });

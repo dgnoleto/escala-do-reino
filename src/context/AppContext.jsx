@@ -96,6 +96,7 @@ import {
   getEventAssignmentsRemote,
   calculateEditionScaleConflicts,
   DEFAULT_TIMEZONE,
+  SERVER_EVENT_STATUS_TO_LOCAL,
 } from '../utils/eventPlanningService';
 import {
   buildLiturgicalItemDrafts,
@@ -113,9 +114,13 @@ import {
   UNKNOWN_SERVER_ITEMS_BLOCK_REASON,
   canAppendEventItemsToEvent,
   getAppendEventItemsBlockReason,
+  fromServerMusics,
+  getMusicsLockReason,
+  toServerMusics,
 } from '../utils/eventItemService';
 import {
   assignEventLiturgyLeader,
+  setEventItemMusics,
 } from '../utils/liturgicalCommandService';
 
 export const AppContext = createContext(null);
@@ -3303,7 +3308,7 @@ export function AppProvider({
             itemNature: 'liturgical',
             notes: '',
             requiresPlayback: false,
-            musics: [],
+            musics: fromServerMusics(item.musics),
             roster: []
           }));
 
@@ -3333,14 +3338,30 @@ export function AppProvider({
 
         setEvents(prev => prev.map(ev => {
           if (ev.id !== eventId) return ev;
+          // Categoria, observação, playback e escala da etapa só existem na sessão: a releitura não os apaga
+          const known = new Map((ev.activities || []).map(a => [a.id, a]));
           return {
             ...ev,
+            // Sem isto, um culto iniciado em outro aparelho continuaria "agendado" nesta tela (#217)
+            ...(serverEvent.status && {
+              serverStatus: serverEvent.status,
+              status: SERVER_EVENT_STATUS_TO_LOCAL[serverEvent.status] || null,
+            }),
             programStatus: serverEvent.program_status || ev.programStatus || 'draft',
             durationPolicy: serverEvent.duration_policy || ev.durationPolicy || 'warn',
             programVersion: serverEvent.program_version ?? ev.programVersion ?? 1,
             publishedAt: serverEvent.published_at || ev.publishedAt || null,
             publishedByMemberId: serverEvent.published_by_member_id || ev.publishedByMemberId || null,
-            activities: liturgicalItems,
+            activities: liturgicalItems.map(item => {
+              const prevAct = known.get(item.id);
+              return prevAct ? {
+                ...item,
+                category: prevAct.category || item.category,
+                notes: prevAct.notes || item.notes,
+                requiresPlayback: Boolean(prevAct.requiresPlayback),
+                roster: prevAct.roster || item.roster,
+              } : item;
+            }),
             parallelServices: parallelServices,
             activitiesKnownInSession: true,
             programLoadedFromServer: true,
@@ -3748,6 +3769,88 @@ export function AppProvider({
     return { success: true, remote: false, activity: updatedActivity };
   };
 
+  // Grava a lista completa de músicas da etapa, na ordem recebida (Issue #218).
+  // Incluir, excluir e reordenar usam esta mesma função. Nada é exibido como gravado sem recibo.
+  const saveActivityMusics = async (activityId, nextMusics, targetEventId = null) => {
+    if (!isAdmin && !isLiturgyLeader) {
+      return { success: false, error: "Apenas administradores ou líderes da liturgia podem alterar as músicas." };
+    }
+    const targetId = targetEventId || currentEventId;
+    const targetEv = events.find(ev => ev.id === targetId) || event;
+    const blockReason = getProgramMutationBlockReason(targetEv);
+    if (blockReason) return { success: false, error: blockReason };
+
+    const authCheck = ensureAuthorizedContext();
+    if (!authCheck.allowed) return { success: false, error: authCheck.error };
+
+    const existingAct = targetEv.activities?.find(a => a.id === activityId);
+    if (!existingAct) return { success: false, error: "Etapa não encontrada no culto." };
+    const lockReason = getMusicsLockReason(targetEv, existingAct);
+    if (lockReason) return { success: false, error: lockReason };
+
+    // Mesma forma que o servidor grava, para a tela mostrar e comparar exatamente o que ficou gravado
+    const payload = toServerMusics(nextMusics);
+
+    const applyLocally = (updatedAt) => setEvents(prev => prev.map(ev => ev.id === targetEv.id ? {
+      ...ev,
+      activities: ev.activities.map(a => a.id === activityId ? { ...a, musics: fromServerMusics(payload), updatedAt } : a),
+    } : ev));
+
+    if (authCheck.inMemory) {
+      applyLocally(existingAct.updatedAt);
+      return { success: true, remote: false };
+    }
+
+    if (!existingAct.persisted) {
+      return { success: false, error: "Esta etapa ainda não foi gravada no servidor. Recarregue a página." };
+    }
+    if (pendingUpdateCommandsRef.current.has(activityId)) {
+      return { success: false, error: "Existe uma alteração pendente de confirmação para esta etapa. Conclua essa alteração antes de mudar as músicas." };
+    }
+
+    const res = await setEventItemMusics({
+      supabase: effectiveClient,
+      churchId: effectiveChurchId,
+      commandId: generateCommandUuid(),
+      eventId: targetEv.id,
+      itemId: activityId,
+      musics: payload,
+      expectedUpdatedAt: existingAct.updatedAt,
+    });
+
+    if (res.status === 'SUCCESS') {
+      applyLocally(res.receipt.result_payload.updated_at);
+      return { success: true, remote: true };
+    }
+
+    const uncertain = res.status !== 'DEFINITIVE_ERROR';
+    if (!uncertain && !res.concurrencyConflict) {
+      // P0020: o culto, a programação ou a etapa mudou de estado desde a última leitura
+      if (res.code === 'P0020') await loadEventProgram(targetEv.id, effectiveChurchId, { force: true });
+      return { success: false, error: res.message };
+    }
+
+    // Conflito ou resposta incerta: a verdade é a lista do servidor. Repetir depois é seguro, porque
+    // expected_updated_at impede que duas gravações partam da mesma versão da etapa.
+    const reload = await loadEventProgram(targetEv.id, effectiveChurchId, { force: true });
+    if (!reload.success) {
+      return { success: false, uncertain, error: "Não foi possível confirmar a gravação das músicas. Recarregue a página e confira a lista antes de tentar de novo." };
+    }
+    const reloadedAct = reload.activities.find(a => a.id === activityId);
+    if (!reloadedAct) {
+      return { success: false, uncertain, error: "Esta etapa não existe mais no culto. A programação foi atualizada." };
+    }
+    if (uncertain && JSON.stringify(toServerMusics(reloadedAct.musics)) === JSON.stringify(payload)) return { success: true, remote: true };
+    return {
+      success: false,
+      uncertain,
+      concurrencyConflict: Boolean(res.concurrencyConflict),
+      error: uncertain
+        ? "O servidor não confirmou a gravação. A lista foi atualizada: confira e tente de novo."
+        : "Outra pessoa alterou esta etapa. A lista foi atualizada: confira e tente de novo.",
+    };
+  };
+
   // Remoção de Atividade no Planejamento (Issue #29)
   const removeActivityFromEvent = async (activityId, targetEventId = null) => {
     if (!isAdmin && !isLiturgyLeader) {
@@ -4135,6 +4238,7 @@ export function AppProvider({
         calculateEditionScaleConflicts,
         addActivityToEvent,
         updateActivityInEvent,
+        saveActivityMusics,
         removeActivityFromEvent,
         reorderActivities,
         moveActivityUpInEvent,

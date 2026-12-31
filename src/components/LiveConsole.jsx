@@ -298,7 +298,7 @@ export default function LiveConsole() {
                       <div key={m.id} className="mini-music-card">
                         <div className="music-info-line">
                           <span className="song-title">{m.name}</span>
-                          <span className="song-key-badge">Tom: {m.key}</span>
+                          {m.key && <span className="song-key-badge">Tom: {m.key}</span>}
                         </div>
                         <div className="song-artist">{m.artist}</div>
                         {m.notes && <div className="song-notes">"{m.notes}"</div>}
