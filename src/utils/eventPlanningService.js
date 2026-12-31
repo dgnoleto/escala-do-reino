@@ -1572,7 +1572,8 @@ export async function updateEventItemRemote(supabaseClient, params) {
       success: true,
       commandId: cmdId,
       receipt: res.receipt,
-      updatedAt: res.receipt?.result_payload?.updated_at,
+      // A update_event_item (026) devolve o novo updated_at dentro de "after".
+      updatedAt: res.receipt?.result_payload?.updated_at ?? res.receipt?.result_payload?.after?.updated_at,
       error: null,
     };
   }

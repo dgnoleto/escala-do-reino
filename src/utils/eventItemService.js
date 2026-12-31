@@ -6,6 +6,7 @@
  * - public.update_event_item (via updateEventItem) para edição concorrente com expected_updated_at.
  * - public.remove_event_item (via removeEventItem) para remoção protegida contra concorrência e dependências.
  * - public.reorder_event_items (via reorderEventItems) para reordenação com lista completa de IDs da natureza litúrgica.
+ * - public.set_event_item_musics (via setEventItemMusics, SQL 036) para gravar a lista de músicas da etapa (#218).
  * - public.get_event_program para hidratação durável e leitura de etapas e apoios.
  *
  * Contrato vigente:
@@ -21,8 +22,8 @@ const UUID_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12
 
 /** Aviso permanente da tela sobre o que é e o que não é gravado no servidor. */
 export const EVENT_ITEMS_PERSISTENCE_NOTICE =
-  'Cada etapa litúrgica e apoio adicionado é gravado e lido diretamente do servidor (título, ordem, duração, preparação e responsável). ' +
-  'Campos como categoria, observações, playback e músicas são mantidos no cliente nesta sessão.';
+  'Cada etapa litúrgica e apoio adicionado é gravado e lido diretamente do servidor (título, ordem, duração, preparação, responsável e músicas). ' +
+  'Campos como categoria, observações e playback são mantidos no cliente nesta sessão.';
 
 /** Aviso permanente da tela sobre serviços paralelos. */
 export const PARALLEL_SERVICES_PERSISTENCE_NOTICE =
@@ -120,6 +121,30 @@ export function getAppendEventItemsBlockReason(event, pendingCommandIds = null, 
     return UNCERTAIN_EVENT_ITEMS_BLOCK_REASON;
   }
   return null;
+}
+
+/** Converte as músicas devolvidas por get_event_program para o formato da tela (#218). */
+export function fromServerMusics(musics) {
+  return (Array.isArray(musics) ? musics : []).map(m => ({
+    id: m.id,
+    name: m.name,
+    artist: m.artist || '',
+    key: m.key || '',
+    youtubeUrl: m.youtube_url || '',
+    notes: m.notes || '',
+  }));
+}
+
+/** Converte as músicas da tela para o formato gravado por set_event_item_musics (#218). */
+export function toServerMusics(musics) {
+  return (Array.isArray(musics) ? musics : []).map(m => ({
+    id: m.id,
+    name: m.name,
+    artist: m.artist || null,
+    key: m.key || null,
+    youtube_url: m.youtubeUrl || null,
+    notes: m.notes || null,
+  }));
 }
 
 export function isUuid(value) {

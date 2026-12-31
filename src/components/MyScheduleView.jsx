@@ -138,10 +138,10 @@ export default function MyScheduleView() {
                         <div key={m.id} className="detailed-music-card">
                           <div className="music-main-info">
                             <span className="music-name-text">{m.name}</span>
-                            <span className="music-key-pill">Tom de Execução: <strong>{m.key}</strong></span>
+                            {m.key && <span className="music-key-pill">Tom de Execução: <strong>{m.key}</strong></span>}
                           </div>
 
-                          <div className="music-artist-text">Intérprete de Referência: {m.artist}</div>
+                          {m.artist && <div className="music-artist-text">Intérprete de Referência: {m.artist}</div>}
 
                           {m.notes && (
                             <div className="music-arrangement-note">
