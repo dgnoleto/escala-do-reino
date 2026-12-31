@@ -1,13 +1,5 @@
-# Issue #195: arquivos comparados byte a byte por test/issue-195-guarda-codificacao.test.js.
-# Só migrações a partir da 032 e seus runners. Não ampliar para docs/sql/*.sql: isso mudaria o
-# fim de linha de arquivos antigos no diretório de trabalho.
-/docs/sql/03[2-9]_*.sql text eol=lf
-/docs/sql/0[4-9][0-9]_*.sql text eol=lf
-/docs/sql/[1-9][0-9][0-9]_*.sql text eol=lf
-/docs/sql/run_03[2-9].sql text eol=lf
-/docs/sql/run_0[4-9][0-9].sql text eol=lf
-/docs/sql/run_[1-9][0-9][0-9].sql text eol=lf
-# O 032_rehearsal precisa da regra: o teste da #148 o compara com a 032. O 032_verify não precisa.
-/docs/sql/032_verify_manage_church_admin_replay_auth.sql !text !eol
+# Issues #195 e #198: testes comparam os SQL com LF. Sem esta regra, um clone novo no Windows
+# (core.autocrlf=true) grava CRLF e a suíte falha. No repositório os arquivos já estão em LF.
+/docs/sql/*.sql text eol=lf
 # Issue #199: o Git Bash tolera CRLF nos hooks, mas o sh do Linux não.
 /scripts/hooks/* text eol=lf
