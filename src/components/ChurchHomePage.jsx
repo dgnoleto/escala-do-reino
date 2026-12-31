@@ -550,7 +550,7 @@ export default function ChurchHomePage() {
                 <span className="church-home-admin-title">Planejamento de Cultos</span>
                 <span className="church-home-admin-desc">
                   {isAdmin
-                    ? 'Crie e estruture edições de cultos, ordem litúrgica, durações e escalas das equipes.'
+                    ? 'Cadastre cultos e monte a ordem litúrgica, as durações e as escalas das equipes.'
                     : 'Consulte as programações de cultos, ordem litúrgica e escalas das equipes.'}
                 </span>
               </div>

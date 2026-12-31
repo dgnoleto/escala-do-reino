@@ -26,7 +26,7 @@ export const EVENT_ITEMS_PERSISTENCE_NOTICE =
 
 /** Aviso permanente da tela sobre serviços paralelos. */
 export const PARALLEL_SERVICES_PERSISTENCE_NOTICE =
-  'Apoios técnicos e serviços paralelos desta edição são gravados com natureza própria no servidor, incluindo o tempo de preparação antecedente.';
+  'Apoios técnicos e serviços paralelos deste culto são gravados com natureza própria no servidor, incluindo o tempo de preparação antecedente.';
 
 /** Aviso exibido ao aplicar modelo a um evento que já tem etapas. */
 export const TEMPLATE_APPEND_NOTICE =

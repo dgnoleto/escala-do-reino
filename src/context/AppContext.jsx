@@ -2929,20 +2929,20 @@ export function AppProvider({
                 return {
                   success: false,
                   unavailable: true,
-                  error: 'A lista de líderes de liturgia ainda está carregando para confirmar sua permissão. Aguarde ou recarregue os dados antes de criar a edição.',
+                  error: 'A lista de líderes de liturgia ainda está carregando para confirmar sua permissão. Aguarde ou recarregue os dados antes de cadastrar o culto.',
                 };
               }
               if (churchLiturgyLeadersLoadStatus === 'failed') {
                 return {
                   success: false,
                   unavailable: true,
-                  error: 'Não foi possível carregar a lista de líderes de liturgia para confirmar sua permissão. Recarregue os dados antes de tentar criar a edição.',
+                  error: 'Não foi possível carregar a lista de líderes de liturgia para confirmar sua permissão. Recarregue os dados antes de tentar cadastrar o culto.',
                 };
               }
               if (!isChurchLiturgyLeader) {
                 return {
                   success: false,
-                  error: 'Apenas administradores ou líderes de liturgia cadastrados na lista da igreja podem criar edições de culto.',
+                  error: 'Apenas administradores ou líderes de liturgia cadastrados na lista da igreja podem cadastrar cultos.',
                 };
               }
             }
@@ -2951,7 +2951,7 @@ export function AppProvider({
             // início e fim como instantes no fuso da igreja (newEvent já foi calculado nesse fuso).
             const selectedEventType = normalizeNfcText(eventData.type || '');
             if (!selectedEventType) {
-              return { success: false, error: "Selecione o tipo de evento antes de criar a edição de culto." };
+              return { success: false, error: "Selecione o tipo de evento antes de cadastrar o culto." };
             }
 
             // Validação de apoios paralelos antes da criação do evento (se houver apoios)
@@ -3057,7 +3057,7 @@ export function AppProvider({
 
             if (allDrafts.length > 0 && !isAdmin && effectiveLiturgyLeaderId !== currentUser.id) {
               outcome = { saved: [], failed: null, notAttempted: allDrafts };
-              itemsWarning = 'A edição foi criada sem o operador designado como dirigente da liturgia. Os itens iniciais não foram enviados e poderão ser gravados depois da designação do dirigente.';
+              itemsWarning = 'O culto foi cadastrado sem o operador designado como dirigente da liturgia. Os itens iniciais não foram enviados e poderão ser gravados depois da designação do dirigente.';
             } else if (allDrafts.length > 0 && !serverEventId) {
               outcome = { saved: [], failed: null, notAttempted: allDrafts };
               itemsWarning = "O servidor não devolveu o identificador do evento criado; os itens não foram enviados. " + describeEventItemsOutcome(outcome);
@@ -3070,7 +3070,7 @@ export function AppProvider({
                 pendingCommandIds: pendingEventItemCommandsRef.current,
               });
               if (outcome.failed) {
-                itemsWarning = "A edição foi criada, mas nem todos os itens foram gravados. " + describeEventItemsOutcome(outcome)
+                itemsWarning = "O culto foi cadastrado, mas nem todos os itens foram gravados. " + describeEventItemsOutcome(outcome)
                   + (!outcome.failed.uncertain ? " Adicione os itens faltantes manualmente." : "");
               }
             }
@@ -3115,7 +3115,7 @@ export function AppProvider({
               parallelRequestedCount: parallelDrafts.length,
             };
           } catch (err) {
-            return { success: false, error: err.message || "Falha ao criar edição de evento no servidor." };
+            return { success: false, error: err.message || "Falha ao cadastrar o culto no servidor." };
           }
         })();
       }

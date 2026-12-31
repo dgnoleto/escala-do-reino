@@ -1211,7 +1211,7 @@ export async function createChurchEventEditionRemote(
   // Tipo de evento obrigatório: sem padrão silencioso (Issue #28)
   const cleanEventType = normalizeNfcText(eventType);
   if (!cleanEventType) {
-    return { success: false, error: 'Tipo de evento não informado. Selecione o tipo de evento antes de criar a edição.' };
+    return { success: false, error: 'Tipo de evento não informado. Selecione o tipo de evento antes de cadastrar o culto.' };
   }
   const cmdId = commandId || generateCommandUuid();
   try {
@@ -1239,7 +1239,7 @@ export async function createChurchEventEditionRemote(
         success: false,
         uncertain: true,
         commandId: cmdId,
-        error: 'O servidor não retornou um recibo canônico válido para a criação da edição.',
+        error: 'O servidor não retornou um recibo canônico válido para o cadastro do culto.',
       };
     }
     const eventId = receipt.result_entity_id;

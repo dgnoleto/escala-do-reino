@@ -56,6 +56,14 @@ const templatesForType = (templates, types, typeName) =>
 const todayInTimeZone = (timeZone) =>
   new Intl.DateTimeFormat('en-CA', { timeZone: timeZone || 'America/Sao_Paulo' }).format(new Date());
 
+// Guias da tela, na ordem de preenchimento (Issue #215)
+const PLANNING_GUIDES = [
+  { key: 'culto', label: 'Culto' },
+  { key: 'etapas', label: 'Etapas' },
+  { key: 'servicos', label: 'Serviços técnicos' },
+  { key: 'publicar', label: 'Publicar' },
+];
+
 export default function PlanningView({ onBack } = {}) {
   const {
     event,
@@ -120,7 +128,43 @@ export default function PlanningView({ onBack } = {}) {
     [churchLiturgyLeaders, members]
   );
 
-  // Modal de Criação de Edição de Culto (Issue #28)
+  // Guia aberta (Issue #215). Todas ficam montadas; as outras só ficam ocultas, para nada se perder na troca
+  const [activeGuide, setActiveGuide] = useState(PLANNING_GUIDES[0].key);
+  const guideTabRefs = useRef({});
+  const guidesTopRef = useRef(null);
+
+  // Quem trocou de guia no fim da página começa a nova guia pelo início
+  useEffect(() => {
+    const top = guidesTopRef.current;
+    if (top?.getBoundingClientRect?.().top < 0) top.scrollIntoView();
+  }, [activeGuide]);
+
+  const handleGuideKeyDown = (e) => {
+    if (e.altKey || e.ctrlKey || e.metaKey) return;
+    const last = PLANNING_GUIDES.length - 1;
+    const current = PLANNING_GUIDES.findIndex(g => g.key === activeGuide);
+    const next = {
+      ArrowRight: current === last ? 0 : current + 1,
+      ArrowLeft: current === 0 ? last : current - 1,
+      Home: 0,
+      End: last,
+    }[e.key];
+    if (next === undefined) return;
+    e.preventDefault();
+    const { key } = PLANNING_GUIDES[next];
+    setActiveGuide(key);
+    guideTabRefs.current[key]?.focus({ preventScroll: true });
+  };
+
+  const guidePanelProps = (key) => ({
+    role: 'tabpanel',
+    id: `panel-planning-${key}`,
+    'aria-labelledby': `tab-planning-${key}`,
+    className: 'planning-panel',
+    hidden: activeGuide !== key,
+  });
+
+  // Modal de cadastro de culto (Issue #28)
   const [createEventModalOpen, setCreateEventModalOpen] = useState(false);
   const [newEventTitle, setNewEventTitle] = useState('');
   const [newEventType, setNewEventType] = useState(DEFAULT_EVENT_TYPE);
@@ -189,6 +233,20 @@ export default function PlanningView({ onBack } = {}) {
   const [parallelLeaderId, setParallelLeaderId] = useState('');
   const [parallelError, setParallelError] = useState('');
   const [isSavingParallel, setIsSavingParallel] = useState(false);
+  const [removeParallelError, setRemoveParallelError] = useState('');
+
+  const handleRemoveParallel = async (serviceId) => {
+    setRemoveParallelError('');
+    let res;
+    try {
+      res = await removeParallelServiceFromCurrentEvent(serviceId);
+    } catch (err) {
+      res = { success: false, error: err?.message };
+    }
+    if (res && !res.success) {
+      setRemoveParallelError(res.error || 'Não foi possível retirar o apoio deste culto.');
+    }
+  };
 
   const openNewParallelModal = () => {
     setEditingParallelId(null);
@@ -303,6 +361,12 @@ export default function PlanningView({ onBack } = {}) {
   useEffect(() => {
     setReorderActivityError('');
     setIsReorderResultUncertain(false);
+    // Avisos de um culto não podem aparecer nas guias de outro (Issue #215)
+    setDeleteActivityError('');
+    setRemoveParallelError('');
+    setPublishError('');
+    setPublishFeedback('');
+    setTemplateFeedback('');
   }, [church?.id, event?.id]);
 
   const handleRemoveActivity = async (activityId) => {
@@ -636,7 +700,7 @@ export default function PlanningView({ onBack } = {}) {
         parallelServices: initialServices
       }));
     } catch (err) {
-      res = { success: false, error: err.message || 'Erro inesperado ao criar a edição de culto.' };
+      res = { success: false, error: err.message || 'Erro inesperado ao cadastrar o culto.' };
     } finally {
       setIsCreatingEvent(false);
     }
@@ -645,10 +709,10 @@ export default function PlanningView({ onBack } = {}) {
       setCreateEventError(res.error);
     } else if (res.warning && res.itemsFailed) {
       // Edição criada, mas faltou gravar etapas (Issue #29): o modal permanece aberto até o usuário ler
-      setCreateEventSuccess(`Edição '${res.event.title}' criada com sucesso.`);
+      setCreateEventSuccess(`Culto '${res.event.title}' cadastrado com sucesso.`);
       setCreateEventWarning(res.warning);
     } else {
-      setCreateEventSuccess(`Edição '${res.event.title}' criada com sucesso!`);
+      setCreateEventSuccess(`Culto '${res.event.title}' cadastrado com sucesso!`);
       setTimeout(() => {
         setCreateEventModalOpen(false);
         setCreateEventSuccess('');
@@ -674,7 +738,7 @@ export default function PlanningView({ onBack } = {}) {
       setCreateEventError(res?.error || 'Não foi possível concluir a tentativa anterior.');
     } else if (res.warning && res.itemsFailed) {
       setCreateEventModalOpen(true);
-      setCreateEventSuccess(`Edição '${res.event.title}' criada com sucesso.`);
+      setCreateEventSuccess(`Culto '${res.event.title}' cadastrado com sucesso.`);
       setCreateEventWarning(res.warning);
     } else {
       setCreateEventModalOpen(false);
@@ -997,10 +1061,10 @@ export default function PlanningView({ onBack } = {}) {
           <h2 style={{ fontSize: '1.25rem', marginBottom: '0.5rem' }}>Nenhum Culto Cadastrado</h2>
           <p style={{ color: 'var(--text-secondary)', fontSize: '0.9rem', maxWidth: '500px', margin: '0 auto 1.5rem', lineHeight: 1.5 }}>
             {isLiturgyListBlocking
-              ? 'Aguardando o carregamento da lista de líderes de liturgia da igreja para confirmar quem pode cadastrar novas edições.'
+              ? 'Aguardando o carregamento da lista de líderes de liturgia da igreja para confirmar quem pode cadastrar cultos.'
               : canCreateEvent
-                ? 'Não existem edições de culto cadastradas para esta igreja. Clique abaixo para cadastrar a primeira edição e iniciar o planejamento litúrgico.'
-                : 'Não existem edições de culto cadastradas para esta igreja no momento. O cronograma litúrgico estará disponível assim que a liderança cadastrar o culto.'}
+                ? 'Não existem cultos cadastrados para esta igreja. Toque abaixo para cadastrar o primeiro e iniciar o planejamento litúrgico.'
+                : 'Não existem cultos cadastrados para esta igreja no momento. O cronograma litúrgico estará disponível assim que a liderança cadastrar o culto.'}
           </p>
           {canCreateEvent && (
             <button
@@ -1011,19 +1075,64 @@ export default function PlanningView({ onBack } = {}) {
               disabled={isControlsDisabled || isLiturgyListBlocking}
               style={{ display: 'inline-flex', alignItems: 'center', gap: '0.5rem', margin: '0 auto' }}
             >
-              <Plus size={16} /> Nova Edição de Culto
+              <Plus size={16} /> Cadastrar novo culto
             </button>
           )}
         </div>
       ) : (
         <>
-          {/* SELETOR DE EDIÇÕES DE CULTO E NOVA EDIÇÃO (PRD §5 / Issue #28) */}
+          {/* Culto selecionado: visível em todas as guias (Issue #215) */}
+          <div className="card planning-current-event" id="planning-current-event">
+            <h1 className="planning-title">{event.title}</h1>
+            <div className="planning-current-meta">
+              <span className={`badge ${event.programStatus === 'published' ? 'badge-primary' : 'badge-pending'}`} id="badge-program-status">
+                {event.programStatus === 'published'
+                  ? `Publicado (v${event.programVersion || 1})`
+                  : event.programStatus === 'draft'
+                    ? 'Rascunho'
+                    : 'Situação da programação não informada pelo servidor'}
+              </span>
+              <span id="planning-duration-summary" style={durationOverflowMinutes > 0 ? { color: 'var(--status-pending-text)', fontWeight: 700 } : undefined}>
+                {totalPlannedDurationMinutes} de {availableDurationMinutes || event.plannedDurationMinutes} min planejados
+              </span>
+            </div>
+          </div>
+
+          <div ref={guidesTopRef} className="planning-guides-top" />
+          <div
+            className="planning-guides"
+            role="tablist"
+            aria-label="Guias do planejamento do culto"
+            onKeyDown={handleGuideKeyDown}
+          >
+            {PLANNING_GUIDES.map((guide, index) => (
+              <button
+                key={guide.key}
+                ref={el => { guideTabRefs.current[guide.key] = el; }}
+                type="button"
+                role="tab"
+                id={`tab-planning-${guide.key}`}
+                aria-selected={activeGuide === guide.key}
+                aria-controls={`panel-planning-${guide.key}`}
+                tabIndex={activeGuide === guide.key ? 0 : -1}
+                className={`planning-guide-btn ${activeGuide === guide.key ? 'active' : ''}`}
+                onClick={() => setActiveGuide(guide.key)}
+                onFocus={() => setActiveGuide(guide.key)}
+              >
+                <span className="planning-guide-number" aria-hidden="true">{index + 1}</span>
+                {guide.label}
+              </button>
+            ))}
+          </div>
+
+          <div {...guidePanelProps('culto')}>
+          {/* SELETOR E CADASTRO DE CULTO (PRD §5 / Issue #28) */}
           <div className="card" id="planning-event-selector-bar" style={{ padding: '16px 20px', background: 'var(--bg-inset)', border: '1px solid var(--border-subtle)', display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '16px' }}>
         <div style={{ display: 'flex', alignItems: 'center', gap: '12px', flexWrap: 'wrap' }}>
           <Calendar size={18} color="var(--primary)" />
           <div>
             <div style={{ fontSize: '11px', fontWeight: 700, textTransform: 'uppercase', letterSpacing: '0.05em', color: 'var(--primary)' }}>
-              Edição do Culto Selecionada
+              Culto selecionado
             </div>
             <div style={{ display: 'flex', alignItems: 'center', gap: '10px', marginTop: '4px', flexWrap: 'wrap' }}>
               <select
@@ -1044,14 +1153,6 @@ export default function PlanningView({ onBack } = {}) {
               <span className="badge badge-secondary" id="badge-event-timezone" style={{ fontSize: '12px' }}>
                 Fuso: {event.timezone || church?.timezone || 'America/Sao_Paulo'}
               </span>
-
-              <span className={`badge ${event.programStatus === 'published' ? 'badge-primary' : 'badge-pending'}`} id="badge-program-status">
-                {event.programStatus === 'published'
-                  ? `Publicado (v${event.programVersion || 1})`
-                  : event.programStatus === 'draft'
-                    ? 'Rascunho'
-                    : 'Situação da programação não informada pelo servidor'}
-              </span>
             </div>
           </div>
         </div>
@@ -1065,135 +1166,11 @@ export default function PlanningView({ onBack } = {}) {
               onClick={handleOpenCreateEventModal}
               disabled={isControlsDisabled || isLiturgyListBlocking}
             >
-              <Plus size={15} style={{ marginRight: '6px' }} /> Nova Edição de Culto
+              <Plus size={15} style={{ marginRight: '6px' }} /> Cadastrar novo culto
             </button>
           </div>
         )}
       </div>
-
-      {/* Cabeçalho do Planejamento & Medidor de Duração (PRD 6) */}
-      <div className="card planning-header-card">
-        <div>
-          <div className="tag-row">
-            <span className="badge badge-primary">Planejamento Litúrgico (Web)</span>
-            <span className="badge badge-pending">Sequência Principal</span>
-          </div>
-          <h1 className="planning-title">Planejamento da Ordem & Duração do Culto</h1>
-          <p className="planning-subtitle">
-            Estruture a sequência litúrgica, músicas e escalas nominais. Serviços paralelos (transmissão/som)
-            e componentes simultâneos do louvor não duplicam a duração.
-          </p>
-        </div>
-
-        {/* MEDIDOR E POLÍTICAS DE DURAÇÃO (PRD 6, Issues #29 e #30) */}
-        <div className="duration-gauge-box">
-          <div className="gauge-row">
-            <div className="gauge-item">
-              <span className="gauge-label">Previsto para o Culto:</span>
-              <span className="gauge-val">{availableDurationMinutes || event.plannedDurationMinutes} min</span>
-            </div>
-            <div className="gauge-item">
-              <span className="gauge-label">Soma da Sequência:</span>
-              <span className={`gauge-val ${durationOverflowMinutes > 0 ? 'text-warning' : 'text-success'}`}>
-                {totalPlannedDurationMinutes} min
-              </span>
-            </div>
-            <div className="gauge-item">
-              <span className="gauge-label">Saldo de Duração:</span>
-              <span className={`gauge-val ${durationOverflowMinutes > 0 ? 'text-danger' : 'text-success'}`}>
-                {durationOverflowMinutes > 0 ? `+${durationOverflowMinutes} min (Excesso)` : `${remainingDurationMinutes ?? (event.plannedDurationMinutes - totalPlannedDurationMinutes)} min livres`}
-              </span>
-            </div>
-          </div>
-
-          {/* Configuração da Política de Duração (Issue #30 CA02-CA04) */}
-          <div style={{ marginTop: '12px', paddingTop: '10px', borderTop: '1px solid var(--border-subtle)', display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: '10px' }}>
-            <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-              <span style={{ fontSize: '12px', fontWeight: 600, color: 'var(--text-secondary)' }}>Política de Duração:</span>
-              <select
-                id="select-duration-policy"
-                className="form-select form-select-sm"
-                value={event.durationPolicy === null ? '' : (event.durationPolicy || 'warn')}
-                onChange={e => { if (e.target.value) handleChangeDurationPolicy(e.target.value); }}
-                disabled={(!isLiturgyLeader && !isAdmin) || isProgramMutationsDisabled}
-                style={{ fontSize: '12px', padding: '4px 8px' }}
-              >
-                {event.durationPolicy === null && (
-                  <option value="">Não informada pelo servidor — selecione para definir</option>
-                )}
-                <option value="warn">Modo Alerta — Permite salvar e publicar com excesso</option>
-                <option value="block">Modo Bloqueio — Bloqueia publicação se houver excesso</option>
-              </select>
-            </div>
-
-            <div
-              className="program-publish-actions"
-              style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap', maxWidth: '100%' }}
-            >
-              <button
-                type="button"
-                id="btn-save-program-draft"
-                className="btn btn-sm btn-secondary"
-                onClick={handleSaveDraft}
-                disabled={(!isLiturgyLeader && !isAdmin) || isProgramMutationsDisabled}
-              >
-                <Save size={13} style={{ marginRight: '4px' }} /> Salvar Rascunho
-              </button>
-
-              <button
-                type="button"
-                id="btn-publish-program"
-                className="btn btn-sm btn-primary"
-                onClick={handlePublishProgram}
-                disabled={(!isLiturgyLeader && !isAdmin) || isProgramMutationsDisabled || isPublicationBlockedByDuration}
-                title={isPublicationBlockedByDuration ? 'Ajuste a duração da sequência principal antes de publicar.' : undefined}
-              >
-                <Send size={13} style={{ marginRight: '4px' }} /> Publicar Programação
-              </button>
-            </div>
-          </div>
-
-          {/* Alertas e Mensagens de Publicação */}
-          {publishError && (
-            <div id="msg-publish-error" className="alert alert-danger" style={{ marginTop: '10px', padding: '8px 12px', display: 'flex', alignItems: 'center', gap: '8px', fontSize: '12px', background: 'rgba(239, 68, 68, 0.12)', color: '#ef4444', borderRadius: 'var(--radius-sm)' }}>
-              <AlertTriangle size={15} />
-              <span>{publishError}</span>
-            </div>
-          )}
-
-          {publishFeedback && (
-            <div id="msg-publish-feedback" className="alert alert-success" style={{ marginTop: '10px', padding: '8px 12px', display: 'flex', alignItems: 'center', gap: '8px', fontSize: '12px', background: 'rgba(16, 185, 129, 0.12)', color: '#10b981', borderRadius: 'var(--radius-sm)' }}>
-              <Check size={15} />
-              <span>{publishFeedback}</span>
-            </div>
-          )}
-
-          {durationOverflowMinutes > 0 && !publishError && (
-            <div id="msg-publish-warning" className="ignorable-overflow-banner" style={{ marginTop: '10px' }}>
-              <AlertTriangle size={15} color="#fbbf24" />
-              <span>
-                {event.durationPolicy === null ? (
-                  <>
-                    <strong>Excesso de duração:</strong> A programação excede o culto em {durationOverflowMinutes} min.
-                    A política de duração deste culto não foi informada pelo servidor; a publicação será aceita ou recusada conforme a política gravada nele.
-                  </>
-                ) : event.durationPolicy === 'block' ? (
-                  <>
-                    <strong>Bloqueio de Publicação:</strong> A programação excede o culto em {durationOverflowMinutes} min.
-                    No modo de bloqueio, você pode salvar rascunhos, mas a publicação só é permitida após ajustar a sequência principal.
-                  </>
-                ) : (
-                  <>
-                    <strong>Aviso:</strong> A programação excede o culto em {durationOverflowMinutes} min.
-                    Você pode salvar e publicar normalmente sem exigir aprovação ou justificativa.
-                  </>
-                )}
-              </span>
-            </div>
-          )}
-        </div>
-      </div>
-
       {/* SELETOR DE MODELO REUTILIZÁVEL (PRD §5 / M28 - Issue #27) */}
       <div className="card" style={{ padding: '16px 20px', background: 'var(--bg-inset)', border: '1px solid var(--border-subtle)' }}>
         <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: '16px' }}>
@@ -1285,7 +1262,9 @@ export default function PlanningView({ onBack } = {}) {
           </div>
         )}
       </div>
+          </div>
 
+          <div {...guidePanelProps('etapas')}>
       {/* Barra de Ações & Lista de Atividades */}
       <div className="planning-actions-bar">
         <div className="actions-left">
@@ -1451,17 +1430,19 @@ export default function PlanningView({ onBack } = {}) {
           );
         })}
       </div>
+          </div>
 
+          <div {...guidePanelProps('servicos')}>
       {/* SEÇÃO DE SERVIÇOS PARALELOS E APOIOS DA EDIÇÃO (PRD §5, §7.7, M28 & CA01, CA02) */}
-      <div className="card" id="section-parallel-services" style={{ marginTop: '16px' }}>
+      <div className="card" id="section-parallel-services">
         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '12px', marginBottom: '12px' }}>
           <div>
             <h2 style={{ fontSize: '18px', fontWeight: 700, margin: '0 0 4px 0' }}>
-              Serviços Paralelos & Apoios Técnicos desta Edição ({event.parallelServices?.length || 0})
+              Serviços Paralelos & Apoios Técnicos deste Culto ({event.parallelServices?.length || 0})
             </h2>
             <p style={{ fontSize: '13px', color: 'var(--text-secondary)', margin: 0 }}>
               Acompanham os marcos do culto (início e término) sem cronômetro próprio.
-              Retirar a transmissão ou outro apoio desta edição específica não altera o modelo nem outros eventos.
+              Retirar a transmissão ou outro apoio deste culto não altera o modelo nem outros eventos.
             </p>
             {isRemoteConfigured && (
               <p id="notice-parallel-services-not-persisted" style={{ fontSize: '12px', color: '#92400e', margin: '6px 0 0 0', fontWeight: 600 }}>
@@ -1482,6 +1463,13 @@ export default function PlanningView({ onBack } = {}) {
           </div>
         </div>
 
+        {removeParallelError && (
+          <div id="msg-remove-parallel-error" className="error-banner" role="alert">
+            <AlertCircle size={16} style={{ flexShrink: 0 }} />
+            <span>{removeParallelError}</span>
+          </div>
+        )}
+
         {/* SINAIS DE CONFLITO DE ESCALA COM PREPARAÇÃO ANTECEDENTE (PRD §5.2, M24, M50 & Issue #29 CA03, CA04) */}
         {editionScaleConflicts.length > 0 && (
           <div
@@ -1498,7 +1486,7 @@ export default function PlanningView({ onBack } = {}) {
             <div style={{ display: 'flex', alignItems: 'center', gap: '8px', marginBottom: '6px' }}>
               <AlertTriangle size={16} color="#d97706" />
               <strong style={{ fontSize: '13px' }}>
-                Sinais de Conflito de Escala na Edição ({editionScaleConflicts.length})
+                Sinais de Conflito de Escala no Culto ({editionScaleConflicts.length})
               </strong>
             </div>
             <p style={{ fontSize: '12px', margin: '0 0 8px 0', color: '#78350f' }}>
@@ -1567,7 +1555,7 @@ export default function PlanningView({ onBack } = {}) {
 
         {(!event.parallelServices || event.parallelServices.length === 0) ? (
           <div style={{ padding: '16px', background: 'var(--bg-inset)', borderRadius: 'var(--radius-md)', textAlign: 'center', color: 'var(--text-muted)', fontSize: '13px' }}>
-            Nenhum apoio técnico ou serviço paralelo ativo nesta edição de culto.
+            Nenhum apoio técnico ou serviço paralelo ativo neste culto.
           </div>
         ) : (
           <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(280px, 1fr))', gap: '12px' }}>
@@ -1695,12 +1683,12 @@ export default function PlanningView({ onBack } = {}) {
                     type="button"
                     id={`btn-remove-parallel-service-${serv.teamId || serv.id}`}
                     className="btn btn-sm btn-secondary"
-                    onClick={() => removeParallelServiceFromCurrentEvent(serv.id)}
+                    onClick={() => handleRemoveParallel(serv.id)}
                     disabled={(!isLiturgyLeader && !isAdmin) || isProgramMutationsDisabled}
                     style={{ color: '#ef4444', fontSize: '11px' }}
-                    title="Retira este serviço apenas desta edição de culto"
+                    title="Retira este serviço apenas deste culto"
                   >
-                    <Trash2 size={12} style={{ marginRight: '4px' }} /> Retirar Desta Edição
+                    <Trash2 size={12} style={{ marginRight: '4px' }} /> Retirar deste culto
                   </button>
                 </div>
               </div>
@@ -1708,6 +1696,117 @@ export default function PlanningView({ onBack } = {}) {
           </div>
         )}
       </div>
+          </div>
+
+          <div {...guidePanelProps('publicar')}>
+      {/* MEDIDOR E POLÍTICAS DE DURAÇÃO (PRD 6, Issues #29 e #30) */}
+      <div className="duration-gauge-box">
+        <div className="gauge-row">
+          <div className="gauge-item">
+            <span className="gauge-label">Previsto para o Culto:</span>
+            <span className="gauge-val">{availableDurationMinutes || event.plannedDurationMinutes} min</span>
+          </div>
+          <div className="gauge-item">
+            <span className="gauge-label">Soma da Sequência:</span>
+            <span className={`gauge-val ${durationOverflowMinutes > 0 ? 'text-warning' : 'text-success'}`}>
+              {totalPlannedDurationMinutes} min
+            </span>
+          </div>
+          <div className="gauge-item">
+            <span className="gauge-label">Saldo de Duração:</span>
+            <span className={`gauge-val ${durationOverflowMinutes > 0 ? 'text-danger' : 'text-success'}`}>
+              {durationOverflowMinutes > 0 ? `+${durationOverflowMinutes} min (Excesso)` : `${remainingDurationMinutes ?? (event.plannedDurationMinutes - totalPlannedDurationMinutes)} min livres`}
+            </span>
+          </div>
+        </div>
+
+        {/* Configuração da Política de Duração (Issue #30 CA02-CA04) */}
+        <div style={{ marginTop: '12px', paddingTop: '10px', borderTop: '1px solid var(--border-subtle)', display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: '10px' }}>
+          <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+            <span style={{ fontSize: '12px', fontWeight: 600, color: 'var(--text-secondary)' }}>Política de Duração:</span>
+            <select
+              id="select-duration-policy"
+              className="form-select form-select-sm"
+              value={event.durationPolicy === null ? '' : (event.durationPolicy || 'warn')}
+              onChange={e => { if (e.target.value) handleChangeDurationPolicy(e.target.value); }}
+              disabled={(!isLiturgyLeader && !isAdmin) || isProgramMutationsDisabled}
+              style={{ fontSize: '12px', padding: '4px 8px' }}
+            >
+              {event.durationPolicy === null && (
+                <option value="">Não informada pelo servidor — selecione para definir</option>
+              )}
+              <option value="warn">Modo Alerta — Permite salvar e publicar com excesso</option>
+              <option value="block">Modo Bloqueio — Bloqueia publicação se houver excesso</option>
+            </select>
+          </div>
+
+          <div
+            className="program-publish-actions"
+            style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap', maxWidth: '100%' }}
+          >
+            <button
+              type="button"
+              id="btn-save-program-draft"
+              className="btn btn-sm btn-secondary"
+              onClick={handleSaveDraft}
+              disabled={(!isLiturgyLeader && !isAdmin) || isProgramMutationsDisabled}
+            >
+              <Save size={13} style={{ marginRight: '4px' }} /> Salvar Rascunho
+            </button>
+
+            <button
+              type="button"
+              id="btn-publish-program"
+              className="btn btn-sm btn-primary"
+              onClick={handlePublishProgram}
+              disabled={(!isLiturgyLeader && !isAdmin) || isProgramMutationsDisabled || isPublicationBlockedByDuration}
+              title={isPublicationBlockedByDuration ? 'Ajuste a duração da sequência principal antes de publicar.' : undefined}
+            >
+              <Send size={13} style={{ marginRight: '4px' }} /> Publicar Programação
+            </button>
+          </div>
+        </div>
+
+        {/* Alertas e Mensagens de Publicação */}
+        {publishError && (
+          <div id="msg-publish-error" className="alert alert-danger" style={{ marginTop: '10px', padding: '8px 12px', display: 'flex', alignItems: 'center', gap: '8px', fontSize: '12px', background: 'rgba(239, 68, 68, 0.12)', color: '#ef4444', borderRadius: 'var(--radius-sm)' }}>
+            <AlertTriangle size={15} />
+            <span>{publishError}</span>
+          </div>
+        )}
+
+        {publishFeedback && (
+          <div id="msg-publish-feedback" className="alert alert-success" style={{ marginTop: '10px', padding: '8px 12px', display: 'flex', alignItems: 'center', gap: '8px', fontSize: '12px', background: 'rgba(16, 185, 129, 0.12)', color: '#10b981', borderRadius: 'var(--radius-sm)' }}>
+            <Check size={15} />
+            <span>{publishFeedback}</span>
+          </div>
+        )}
+
+        {durationOverflowMinutes > 0 && !publishError && (
+          <div id="msg-publish-warning" className="ignorable-overflow-banner" style={{ marginTop: '10px' }}>
+            <AlertTriangle size={15} color="#fbbf24" />
+            <span>
+              {event.durationPolicy === null ? (
+                <>
+                  <strong>Excesso de duração:</strong> A programação excede o culto em {durationOverflowMinutes} min.
+                  A política de duração deste culto não foi informada pelo servidor; a publicação será aceita ou recusada conforme a política gravada nele.
+                </>
+              ) : event.durationPolicy === 'block' ? (
+                <>
+                  <strong>Bloqueio de Publicação:</strong> A programação excede o culto em {durationOverflowMinutes} min.
+                  No modo de bloqueio, você pode salvar rascunhos, mas a publicação só é permitida após ajustar a sequência principal.
+                </>
+              ) : (
+                <>
+                  <strong>Aviso:</strong> A programação excede o culto em {durationOverflowMinutes} min.
+                  Você pode salvar e publicar normalmente sem exigir aprovação ou justificativa.
+                </>
+              )}
+            </span>
+          </div>
+        )}
+      </div>
+          </div>
         </>
       )}
 
@@ -1996,7 +2095,7 @@ export default function PlanningView({ onBack } = {}) {
             <div className="modal-header">
               <h3 className="modal-title">
                 <Calendar size={18} style={{ display: 'inline', marginRight: '8px', verticalAlign: 'middle', color: 'var(--primary)' }} />
-                Criar Nova Edição de Culto
+                Cadastrar novo culto
               </h3>
               <button className="close-btn" onClick={() => setCreateEventModalOpen(false)}>✕</button>
             </div>
@@ -2052,7 +2151,7 @@ export default function PlanningView({ onBack } = {}) {
 
             <form onSubmit={handleCreateEventEditionSubmit}>
               <div className="form-group">
-                <label className="form-label">Título da Edição do Culto:</label>
+                <label className="form-label">Nome do culto:</label>
                 <input
                   type="text"
                   id="event-title"
@@ -2179,7 +2278,7 @@ export default function PlanningView({ onBack } = {}) {
                   </select>
                   {selectableLiturgyLeaders.length === 0 && (
                     <span id="event-liturgy-leader-empty-notice" style={{ fontSize: '11px', color: 'var(--text-muted)' }}>
-                      Cadastre líderes em Administração → Líderes da Liturgia para selecioná-los aqui. A edição pode ser criada sem dirigente designado.
+                      Cadastre líderes em Administração → Líderes da Liturgia para selecioná-los aqui. O culto pode ser cadastrado sem dirigente designado.
                     </span>
                   )}
                 </div>
@@ -2208,7 +2307,7 @@ export default function PlanningView({ onBack } = {}) {
                   className="btn btn-primary"
                   disabled={isCreatingEvent || Boolean(createEventSuccess) || Boolean(pendingCreateEvent)}
                 >
-                  {isCreatingEvent ? 'Criando edição...' : 'Criar Edição de Culto'}
+                  {isCreatingEvent ? 'Cadastrando...' : 'Cadastrar culto'}
                 </button>
               </div>
             </form>
@@ -2396,13 +2495,76 @@ export default function PlanningView({ onBack } = {}) {
           gap: 24px;
         }
 
-        .planning-header-card {
-          padding: 28px;
+        .planning-current-event {
+          padding: 16px 20px;
+        }
+
+        .planning-current-meta {
           display: flex;
-          justify-content: space-between;
           align-items: center;
-          gap: 24px;
           flex-wrap: wrap;
+          gap: 8px 12px;
+          font-size: 13px;
+          color: var(--text-secondary);
+        }
+
+        .planning-guides-top {
+          margin-bottom: -24px;
+        }
+
+        .planning-guides {
+          position: sticky;
+          top: 0;
+          z-index: 5;
+          display: grid;
+          grid-template-columns: repeat(4, minmax(0, 1fr));
+          gap: 8px;
+          padding: 8px 0;
+          background: var(--bg-primary);
+        }
+
+        .planning-guide-btn {
+          display: flex;
+          align-items: center;
+          justify-content: center;
+          gap: 8px;
+          min-height: 48px;
+          padding: 8px;
+          border-radius: var(--radius-md);
+          border: 1px solid var(--border-subtle);
+          background: var(--bg-surface);
+          color: var(--text-secondary);
+          font: inherit;
+          font-size: 14px;
+          font-weight: 600;
+          line-height: 1.2;
+          cursor: pointer;
+        }
+
+        .planning-guide-btn.active {
+          color: white;
+          background: var(--primary);
+          border-color: var(--primary);
+        }
+
+        .planning-guide-btn:focus-visible {
+          outline: 2px solid var(--primary);
+          outline-offset: 2px;
+        }
+
+        .planning-guide-number {
+          font-weight: 800;
+        }
+
+        .planning-panel {
+          display: flex;
+          flex-direction: column;
+          gap: 24px;
+          min-width: 0;
+        }
+
+        .planning-panel[hidden] {
+          display: none;
         }
 
         .planning-title {
@@ -2410,13 +2572,6 @@ export default function PlanningView({ onBack } = {}) {
           font-weight: 800;
           letter-spacing: -0.02em;
           margin-bottom: 6px;
-        }
-
-        .planning-subtitle {
-          font-size: 14px;
-          color: var(--text-secondary);
-          max-width: 650px;
-          line-height: 1.5;
         }
 
         .duration-gauge-box {
@@ -2646,6 +2801,18 @@ export default function PlanningView({ onBack } = {}) {
         }
 
         @media (max-width: 640px) {
+          .planning-guides {
+            gap: 6px;
+          }
+
+          .planning-guide-btn {
+            flex-direction: column;
+            gap: 2px;
+            min-height: 56px;
+            padding: 6px 2px;
+            font-size: 12px;
+          }
+
           .planning-actions-bar {
             flex-wrap: wrap;
           }
