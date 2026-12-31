@@ -123,13 +123,23 @@ export function getAppendEventItemsBlockReason(event, pendingCommandIds = null, 
   return null;
 }
 
-/** Músicas mudam até a etapa começar ou o culto terminar (#217, #218). Devolve o motivo do bloqueio ou null. */
+/**
+ * Motivo para não mudar as músicas, ou null (#217, #218). Na etapa gravada, vale o mesmo estado que a
+ * SQL 036 exige: culto agendado, programação em rascunho e etapa pendente.
+ */
 export function getMusicsLockReason(event, activity) {
   if (['encerrado', 'cancelado', 'completed', 'cancelled'].includes(event?.status)) {
     return 'As músicas não podem ser alteradas depois que o culto terminou ou foi cancelado.';
   }
   if (activity?.status && !['pendente', 'pending'].includes(activity.status)) {
     return 'As músicas só podem ser alteradas antes de a etapa começar.';
+  }
+  if (!activity?.persisted) return null;
+  if (!['pronto', 'scheduled'].includes(event?.status)) {
+    return 'As músicas só podem ser alteradas antes de o culto começar.';
+  }
+  if (event.programStatus !== 'draft') {
+    return 'Programação publicada. Para mudar as músicas, use Salvar Rascunho na guia Publicar e publique de novo no fim.';
   }
   return null;
 }

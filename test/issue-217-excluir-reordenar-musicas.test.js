@@ -81,6 +81,24 @@ describe('Issue #217 — Excluir e reordenar músicas na etapa', () => {
     assert.equal(finished.buttons('Adicionar Música')[0].props.disabled, true);
   });
 
+  test('programação publicada ou culto iniciado: a tela explica e não oferece nem envia alterações', async () => {
+    for (const [change, reason] of [
+      [{ programStatus: 'published' }, /Salvar Rascunho na guia Publicar/],
+      [{ status: 'em_andamento' }, /antes de o culto começar/],
+    ]) {
+      const { server, s } = await withThree();
+      act(() => { s.ref.app.setEvents(prev => prev.map(ev => ({ ...ev, ...change }))); });
+      assert.equal(controls(s, 'Mudar a ordem').length + controls(s, 'Excluir Música').length, 0);
+      assert.equal(s.buttons('Adicionar Música')[0].props.disabled, true);
+      assert.match(textOf(s.root.findAll(n => n.props?.className === 'musics-lock-reason')[0]), reason);
+      await act(async () => {
+        const res = await s.ref.app.saveActivityMusics(s.ref.app.event.activities[0].id, []);
+        assert.match(res.error, reason);
+      });
+      assert.equal(server.calls.length, 0);
+    }
+  });
+
   test('CA06: quem não pode alterar as etapas só consulta', async () => {
     const { s } = await withThree();
     act(() => { s.ref.app.setCurrentUserId('beatriz'); });

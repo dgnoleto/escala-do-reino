@@ -1316,7 +1316,8 @@ export default function PlanningView({ onBack } = {}) {
       <div className="planning-activities-list">
         {event.activities.map((act, index) => {
           const responsibleName = members?.find(m => m.id === act.responsibleMemberId)?.name || 'Responsável não identificado';
-          const canEditMusics = (isLiturgyLeader || isAdmin) && !isProgramMutationsDisabled && !getMusicsLockReason(event, act);
+          const musicsLockReason = isLiturgyLeader || isAdmin ? getMusicsLockReason(event, act) : null;
+          const canEditMusics = (isLiturgyLeader || isAdmin) && !isProgramMutationsDisabled && !musicsLockReason;
           return (
           <div key={act.id} className="card planning-activity-card">
             <div className="planning-act-left">
@@ -1367,6 +1368,7 @@ export default function PlanningView({ onBack } = {}) {
                   </button>
                 </div>
 
+                {musicsLockReason && <div className="musics-lock-reason">{musicsLockReason}</div>}
                 {!act.musics?.length && <div className="no-music-hint">Nenhuma música vinculada.</div>}
                 {/* Fica montada com a lista vazia para mostrar o resultado da última exclusão */}
                 <PlanningMusicList
@@ -2857,6 +2859,12 @@ export default function PlanningView({ onBack } = {}) {
           text-decoration: none;
           font-weight: 600;
           font-size: 11px;
+        }
+
+        .musics-lock-reason {
+          margin-bottom: 8px;
+          font-size: 12px;
+          color: var(--text-muted);
         }
 
         .no-music-hint {
