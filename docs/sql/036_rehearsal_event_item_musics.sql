@@ -102,10 +102,10 @@ select pg_temp.ok('etapa nasce sem músicas', pg_temp.saved(41) = '[]');
 
 -- CA01 e CA08
 select pg_temp.r(1, pg_temp.q(41, jsonb_build_array(
-  pg_temp.music(51, '{"artist":" Isaías Saad ","key":"G","youtube_url":"https://youtu.be/x","notes":"Entrar suave","outra":"x"}'),
+  pg_temp.music(51, '{"artist":" Isaías Saad ","key":"G","youtube_url":"https://youtu.be/dQw4w9WgXcQ","notes":"Entrar suave","outra":"x"}'),
   pg_temp.music(52, '{"key":""}'), pg_temp.music(53))));
 select pg_temp.ok('CA01: grava todos os dados, limpa espaços e ignora chave desconhecida',
-  pg_temp.saved(41)->0 = pg_temp.music(51, '{"artist":"Isaías Saad","key":"G","youtube_url":"https://youtu.be/x","notes":"Entrar suave"}'));
+  pg_temp.saved(41)->0 = pg_temp.music(51, '{"artist":"Isaías Saad","key":"G","youtube_url":"https://youtu.be/dQw4w9WgXcQ","notes":"Entrar suave"}'));
 select pg_temp.ok('CA08: tom é opcional', jsonb_typeof(pg_temp.saved(41)->1->'key') = 'null');
 
 -- CA02
@@ -152,12 +152,30 @@ select pg_temp.r(1, pg_temp.q(41, v), '22000') from unnest(array[
   jsonb_build_array(pg_temp.music(1, '{"name":"  "}')),
   jsonb_build_array(pg_temp.music(1, '{"id":"m-1"}')),
   jsonb_build_array(pg_temp.music(1), pg_temp.music(1)),
-  jsonb_build_array(pg_temp.music(1, '{"youtube_url":"javascript:alert(1)"}')),
+  jsonb_build_array(pg_temp.music(1, '{"name":{"a":1}}')),
+  jsonb_build_array(pg_temp.music(1, '{"name":123}')),
+  jsonb_build_array(pg_temp.music(1, '{"notes":["a"]}')),
   jsonb_build_array(pg_temp.music(1, jsonb_build_object('notes', repeat('a', 501)))),
   (select jsonb_agg(pg_temp.music(n)) from generate_series(1, 31) as n)
 ]) as v;
+select pg_temp.r(1, pg_temp.q(41, jsonb_build_array(pg_temp.music(1, jsonb_build_object('youtube_url', v)))), '22000')
+from unnest(array[
+  'javascript:alert(1)', 'http://www.youtube.com/watch?v=dQw4w9WgXcQ', 'https://exemplo.com/watch?v=dQw4w9WgXcQ',
+  'https://youtube.com.exemplo.com/watch?v=dQw4w9WgXcQ', 'https://youtube.com@exemplo.com/watch?v=dQw4w9WgXcQ',
+  'https://exemplo.com/https://youtu.be/dQw4w9WgXcQ', 'https://www.youtube.com/', 'https://www.youtube.com/watch?v=curto',
+  'https://youtu.be/dQw4w9WgXcQlongo', 'https://youtu.be/dQw4w9WgXcQ?a=1 b', 'https://youtu.be/', 'https://'
+]) as v;
 select pg_temp.r(1, pg_temp.q(43, '[]'), '22000');
 select pg_temp.ok('dados inválidos e apoio paralelo são recusados', jsonb_array_length(pg_temp.saved(41)) = 1);
+
+select pg_temp.r(1, pg_temp.q(41, jsonb_build_array(pg_temp.music(1, jsonb_build_object('youtube_url', v)))))
+from unnest(array[
+  'https://www.youtube.com/watch?v=dQw4w9WgXcQ', 'https://m.youtube.com/watch?app=desktop&v=dQw4w9WgXcQ&t=10s',
+  'https://music.youtube.com/watch?v=dQw4w9WgXcQ', 'https://youtube.com/shorts/dQw4w9WgXcQ?si=x',
+  'https://www.youtube.com/live/dQw4w9WgXcQ', 'https://youtu.be/dQw4w9WgXcQ?si=abc'
+]) as v;
+select pg_temp.ok('formatos comuns de link do YouTube são aceitos',
+  pg_temp.saved(41)->0->>'youtube_url' like 'https://%');
 
 -- Lista no limite: a auditoria aceita até 4096 bytes
 select pg_temp.r(1, pg_temp.q(42, (select jsonb_agg(pg_temp.music(n, jsonb_build_object(

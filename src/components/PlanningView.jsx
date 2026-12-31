@@ -3,6 +3,7 @@ import { useApp } from '../context/AppContext';
 import {
   EVENT_ITEMS_PERSISTENCE_NOTICE,
   PARALLEL_SERVICES_PERSISTENCE_NOTICE,
+  normalizeYoutubeUrl,
 } from '../utils/eventItemService';
 import {
   calculateEditionScaleConflicts,
@@ -512,14 +513,18 @@ export default function PlanningView({ onBack } = {}) {
       setMusicError('Informe o nome da música.');
       return;
     }
-    const link = songYoutube.trim();
+    const youtubeUrl = normalizeYoutubeUrl(songYoutube);
+    if (youtubeUrl === null) {
+      setMusicError('O link precisa ser de um vídeo do YouTube. Copie o endereço do vídeo ou deixe o campo vazio.');
+      return;
+    }
 
     const newMusic = {
       id: generateCommandUuid(),
       name,
       artist: songArtist.trim(),
       key: songKey,
-      youtubeUrl: link && !/^https?:\/\//i.test(link) ? `https://${link}` : link,
+      youtubeUrl,
       notes: songNotes.trim()
     };
 
@@ -1365,6 +1370,7 @@ export default function PlanningView({ onBack } = {}) {
                       <div key={m.id} className="planning-music-chip">
                         <div>
                           <strong>{m.name}</strong>{m.key && ` • Tom ${m.key}`}{m.artist && ` (${m.artist})`}
+                          {m.notes && <div className="planning-music-notes">{m.notes}</div>}
                         </div>
                         {m.youtubeUrl && (
                           <a href={m.youtubeUrl} target="_blank" rel="noreferrer" className="chip-link">
@@ -2766,6 +2772,11 @@ export default function PlanningView({ onBack } = {}) {
           background: var(--bg-surface);
           border-radius: var(--radius-sm);
           font-size: 12px;
+        }
+
+        .planning-music-notes {
+          color: var(--text-muted);
+          overflow-wrap: anywhere;
         }
 
         .chip-link {

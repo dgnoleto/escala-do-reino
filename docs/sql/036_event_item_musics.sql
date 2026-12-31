@@ -284,6 +284,14 @@ begin
     if jsonb_typeof(v_music) <> 'object' then
       raise exception 'A lista de músicas é inválida.' using errcode = '22000';
     end if;
+    -- O operador ->> converteria número, lista ou objeto em texto: só texto ou nulo são aceitos.
+    if exists (
+      select 1 from jsonb_each(v_music) as f(key, value)
+      where f.key in ('id', 'name', 'artist', 'key', 'youtube_url', 'notes')
+        and jsonb_typeof(f.value) not in ('string', 'null')
+    ) then
+      raise exception 'Os dados da música devem ser texto.' using errcode = '22000';
+    end if;
 
     v_id := lower(v_music->>'id');
     v_name := nullif(btrim(normalize(v_music->>'name', NFC)), '');
@@ -307,9 +315,11 @@ begin
     if char_length(v_key) > 10 then
       raise exception 'O tom deve ter no máximo 10 caracteres.' using errcode = '22000';
     end if;
-    -- O link vira um endereço clicável na tela: só http e https são aceitos.
-    if v_url is not null and (char_length(v_url) > 500 or v_url !~* '^https?://[^[:space:]]+$') then
-      raise exception 'O link da música deve começar com http:// ou https:// e ter no máximo 500 caracteres.' using errcode = '22000';
+    -- O link vira um endereço clicável na tela: só vídeo do YouTube, com o identificador de 11 caracteres.
+    if v_url is not null and (char_length(v_url) > 500 or v_url !~
+      '^https://(((www|m|music)[.])?youtube[.]com/(watch[?]([^#[:space:]]*&)?v=|(shorts|live|embed)/)|youtu[.]be/)[A-Za-z0-9_-]{11}([?&#/][^[:space:]]*)?$'
+    ) then
+      raise exception 'O link deve ser de um vídeo do YouTube e ter no máximo 500 caracteres.' using errcode = '22000';
     end if;
     if char_length(v_notes) > 500 then
       raise exception 'A observação da música deve ter no máximo 500 caracteres.' using errcode = '22000';

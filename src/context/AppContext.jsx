@@ -114,6 +114,7 @@ import {
   canAppendEventItemsToEvent,
   getAppendEventItemsBlockReason,
   fromServerMusics,
+  getMusicsLockReason,
   toServerMusics,
 } from '../utils/eventItemService';
 import {
@@ -3767,13 +3768,15 @@ export function AppProvider({
 
     const existingAct = targetEv.activities?.find(a => a.id === activityId);
     if (!existingAct) return { success: false, error: "Etapa não encontrada no culto." };
-    if (existingAct.status && !['pendente', 'pending'].includes(existingAct.status)) {
-      return { success: false, error: "As músicas só podem ser alteradas antes de a etapa começar." };
-    }
+    const lockReason = getMusicsLockReason(targetEv, existingAct);
+    if (lockReason) return { success: false, error: lockReason };
+
+    // Mesma forma que o servidor grava, para a tela mostrar e comparar exatamente o que ficou gravado
+    const payload = toServerMusics(nextMusics);
 
     const applyLocally = (updatedAt) => setEvents(prev => prev.map(ev => ev.id === targetEv.id ? {
       ...ev,
-      activities: ev.activities.map(a => a.id === activityId ? { ...a, musics: nextMusics, updatedAt } : a),
+      activities: ev.activities.map(a => a.id === activityId ? { ...a, musics: fromServerMusics(payload), updatedAt } : a),
     } : ev));
 
     if (authCheck.inMemory) {
@@ -3794,7 +3797,7 @@ export function AppProvider({
       commandId: generateCommandUuid(),
       eventId: targetEv.id,
       itemId: activityId,
-      musics: toServerMusics(nextMusics),
+      musics: payload,
       expectedUpdatedAt: existingAct.updatedAt,
     });
 
@@ -3812,9 +3815,11 @@ export function AppProvider({
     if (!reload.success) {
       return { success: false, uncertain, error: "Não foi possível confirmar a gravação das músicas. Recarregue a página e confira a lista antes de tentar de novo." };
     }
-    const serverMusics = reload.activities?.find(a => a.id === activityId)?.musics || [];
-    const idsOf = (list) => list.map(m => m.id).join();
-    if (uncertain && idsOf(serverMusics) === idsOf(nextMusics)) return { success: true, remote: true };
+    const reloadedAct = reload.activities.find(a => a.id === activityId);
+    if (!reloadedAct) {
+      return { success: false, uncertain, error: "Esta etapa não existe mais no culto. A programação foi atualizada." };
+    }
+    if (uncertain && JSON.stringify(toServerMusics(reloadedAct.musics)) === JSON.stringify(payload)) return { success: true, remote: true };
     return {
       success: false,
       uncertain,

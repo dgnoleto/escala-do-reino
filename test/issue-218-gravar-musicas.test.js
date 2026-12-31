@@ -15,6 +15,7 @@ await build({
     contents: `
       export { AppProvider, useApp } from './src/context/AppContext.jsx';
       export { default as PlanningView } from './src/components/PlanningView.jsx';
+      export { normalizeYoutubeUrl } from './src/utils/eventItemService.js';
     `,
     resolveDir: process.cwd(),
     loader: 'jsx',
@@ -26,7 +27,7 @@ await build({
   external: ['react', 'react-dom', 'lucide-react'],
   jsx: 'automatic',
 });
-const { AppProvider, useApp, PlanningView } = await import(pathToFileURL(bundlePath).href);
+const { AppProvider, useApp, PlanningView, normalizeYoutubeUrl } = await import(pathToFileURL(bundlePath).href);
 
 const h = React.createElement;
 const CHURCH_ID = '11111111-1111-4111-8111-111111111111';
@@ -132,6 +133,7 @@ async function openDevice(server) {
     url: 'https://www.youtube.com/watch?v=...', notes: 'Ex: Entrar suave com teclado e violão...',
   };
   const names = (id = STEP_A) => ref.app.event.activities.find(a => a.id === id).musics.map(m => m.name);
+  const chips = () => root.findAll(n => n.props?.className === 'planning-music-chip');
   const has = (id) => root.findAll(n => typeof n.type === 'string' && n.props.id === id).length > 0;
   const save = () => act(async () => { await root.findByProps({ id: 'btn-save-music' }).props.onClick(); });
   const add = async (values, { key } = {}) => {
@@ -146,7 +148,7 @@ async function openDevice(server) {
     await save();
   };
   const error = () => (has('msg-music-error') ? textOf(root.findByProps({ id: 'msg-music-error' })) : null);
-  return { ref, root, buttons, names, add, save, has, error };
+  return { ref, root, buttons, chips, names, add, save, has, error };
 }
 
 describe('Issue #218 — Gravar as músicas no servidor', () => {
@@ -170,16 +172,17 @@ describe('Issue #218 — Gravar as músicas no servidor', () => {
   test('CA01: a música cadastrada na tela aparece completa e na ordem em outro aparelho', async () => {
     const server = createServer();
     const s = await openDevice(server);
-    await s.add({ name: ' Bondade de Deus ', artist: 'Isaías Saad', url: 'youtu.be/abc', notes: 'Suave' }, { key: 'A' });
+    await s.add({ name: ' Bondade de Deus ', artist: 'Isaías Saad', url: ' YouTu.be/dQw4w9WgXcQ ', notes: 'Suave' }, { key: 'A' });
     assert.equal(s.has('btn-save-music'), false, 'a janela fecha depois de gravar');
     await s.add({ name: 'A Bênção' });
 
     const other = await openDevice(server);
     const [first, second] = other.ref.app.event.activities[0].musics;
     assert.deepEqual({ ...first, id: null }, {
-      id: null, name: 'Bondade de Deus', artist: 'Isaías Saad', key: 'A', youtubeUrl: 'https://youtu.be/abc', notes: 'Suave',
+      id: null, name: 'Bondade de Deus', artist: 'Isaías Saad', key: 'A', youtubeUrl: 'https://youtu.be/dQw4w9WgXcQ', notes: 'Suave',
     });
     assert.equal(second.name, 'A Bênção');
+    assert.match(textOf(other.chips()[0]), /Bondade de Deus.*Tom A.*Isaías Saad.*Suave/);
     assert.deepEqual(other.names(STEP_B), []);
   });
 
@@ -241,6 +244,43 @@ describe('Issue #218 — Gravar as músicas no servidor', () => {
     assert.equal(s.root.findByProps({ id: 'btn-save-music' }).props.disabled, true);
   });
 
+  test('CA04: resposta incerta só é confirmada com a lista idêntica e a etapa existente', async () => {
+    const server = createServer();
+    server.items[0].musics = [music(1)];
+    const s = await openDevice(server);
+    server.fail = 'perdida';
+    const [saved] = s.ref.app.event.activities[0].musics;
+    const send = async (list) => {
+      let res;
+      await act(async () => { res = await s.ref.app.saveActivityMusics(STEP_A, list); });
+      return res;
+    };
+    assert.equal((await send([{ ...saved, notes: 'Mudou' }])).success, false, 'mesmo id com outro valor');
+    server.items.shift();
+    const res = await send([]);
+    assert.equal(res.success, false, 'etapa ausente não confirma exclusão da última música');
+    assert.match(res.error, /não existe mais/);
+  });
+
+  test('link: só vídeo do YouTube é aceito, e a recusa não chama o servidor', async () => {
+    const id = 'dQw4w9WgXcQ';
+    assert.equal(normalizeYoutubeUrl(''), '');
+    assert.equal(normalizeYoutubeUrl(`HTTP://WWW.YouTube.com/watch?v=${id}&t=1`), `https://www.youtube.com/watch?v=${id}&t=1`);
+    for (const url of [`m.youtube.com/watch?app=desktop&v=${id}`, `https://youtube.com/shorts/${id}?si=x`, `https://youtu.be/${id}?si=x`]) {
+      assert.ok(normalizeYoutubeUrl(url), url);
+    }
+    for (const url of ['javascript:alert(1)', 'https://', `https://exemplo.com/watch?v=${id}`,
+      `https://youtube.com.exemplo.com/watch?v=${id}`, `https://youtube.com@exemplo.com/watch?v=${id}`,
+      'https://www.youtube.com/', `https://youtu.be/${id}longo`, `https://youtu.be/${id}?a=1 b`]) {
+      assert.equal(normalizeYoutubeUrl(url), null, url);
+    }
+    const server = createServer();
+    const s = await openDevice(server);
+    await s.add({ name: 'Link errado', url: 'https://exemplo.com/video' });
+    assert.match(s.error(), /vídeo do YouTube/);
+    assert.equal(server.calls.length, 0);
+  });
+
   test('CA05 e CA06: etapa iniciada é recusada antes de chamar o servidor', async () => {
     const server = createServer();
     server.items[0].status = 'in_progress';
@@ -268,8 +308,7 @@ describe('Issue #218 — Gravar as músicas no servidor', () => {
     const s = await openDevice(server);
     await s.add({ name: 'Dança' }, { key: '' });
     assert.equal(server.items[0].musics[0].key, null);
-    const chip = s.root.findAll(n => n.props?.className === 'planning-music-chip')[0];
-    assert.equal(textOf(chip), 'Dança');
+    assert.equal(textOf(s.chips()[0]), 'Dança');
   });
 
   test('servidor ainda sem a migração 036: a etapa carrega com a lista vazia', async () => {

@@ -123,6 +123,17 @@ export function getAppendEventItemsBlockReason(event, pendingCommandIds = null, 
   return null;
 }
 
+/** Músicas mudam até a etapa começar ou o culto terminar (#217, #218). Devolve o motivo do bloqueio ou null. */
+export function getMusicsLockReason(event, activity) {
+  if (['encerrado', 'cancelado', 'completed', 'cancelled'].includes(event?.status)) {
+    return 'As músicas não podem ser alteradas depois que o culto terminou ou foi cancelado.';
+  }
+  if (activity?.status && !['pendente', 'pending'].includes(activity.status)) {
+    return 'As músicas só podem ser alteradas antes de a etapa começar.';
+  }
+  return null;
+}
+
 /** Converte as músicas devolvidas por get_event_program para o formato da tela (#218). */
 export function fromServerMusics(musics) {
   return (Array.isArray(musics) ? musics : []).map(m => ({
@@ -135,15 +146,31 @@ export function fromServerMusics(musics) {
   }));
 }
 
+// Mesma regra da SQL 036
+const YOUTUBE_VIDEO_REGEX = /^https:\/\/(((www|m|music)[.])?youtube[.]com\/(watch[?]([^#\s]*&)?v=|(shorts|live|embed)\/)|youtu[.]be\/)[A-Za-z0-9_-]{11}([?&#/][^\s]*)?$/;
+
+/**
+ * Prepara o link digitado (#218): completa com https:// e põe o domínio em minúsculas.
+ * Devolve '' sem link e null quando não é um vídeo do YouTube.
+ */
+export function normalizeYoutubeUrl(value) {
+  const text = String(value || '').trim();
+  if (!text) return '';
+  const url = `https://${text.replace(/^https?:\/\//i, '')}`.replace(/^https:\/\/[^/?#]+/, host => host.toLowerCase());
+  return url.length <= 500 && YOUTUBE_VIDEO_REGEX.test(url) ? url : null;
+}
+
+const cleanText = (value) => normalizeNfcText(value || '') || null;
+
 /** Converte as músicas da tela para o formato gravado por set_event_item_musics (#218). */
 export function toServerMusics(musics) {
   return (Array.isArray(musics) ? musics : []).map(m => ({
     id: m.id,
-    name: m.name,
-    artist: m.artist || null,
-    key: m.key || null,
-    youtube_url: m.youtubeUrl || null,
-    notes: m.notes || null,
+    name: cleanText(m.name),
+    artist: cleanText(m.artist),
+    key: cleanText(m.key),
+    youtube_url: cleanText(m.youtubeUrl),
+    notes: cleanText(m.notes),
   }));
 }
 
