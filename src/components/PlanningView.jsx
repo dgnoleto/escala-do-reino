@@ -56,6 +56,12 @@ const templatesForType = (templates, types, typeName) =>
     return sameTypeName(types.find(type => type.id === t.eventTypeId)?.name, typeName);
   });
 
+// O servidor recusa pessoa ou equipe inativa na etapa e no apoio. A que já estava escolhida continua na lista, identificada.
+const isActiveEntry = (entry) => entry.active !== false && (!entry.status || entry.status === 'active');
+const selectableEntries = (entries, currentId) =>
+  (entries || []).filter(entry => isActiveEntry(entry) || entry.id === currentId);
+const entryLabel = (entry, mark = 'inativo') => (isActiveEntry(entry) ? entry.name : `${entry.name} (${mark})`);
+
 // Data de hoje (AAAA-MM-DD) no fuso da igreja
 const todayInTimeZone = (timeZone) =>
   new Intl.DateTimeFormat('en-CA', { timeZone: timeZone || 'America/Sao_Paulo' }).format(new Date());
@@ -255,12 +261,14 @@ export default function PlanningView({ onBack } = {}) {
     }
   };
 
+  const editingParallel = event?.parallelServices?.find(s => s.id === editingParallelId);
+
   const openNewParallelModal = () => {
     setEditingParallelId(null);
     setParallelTitle('');
     setParallelDuration(event?.plannedDurationMinutes && event.plannedDurationMinutes > 0 ? event.plannedDurationMinutes : 60);
     setParallelPrepMinutes(15);
-    setParallelTeamId(teams?.[0]?.id || 'transmissao');
+    setParallelTeamId(selectableEntries(teams)[0]?.id || '');
     setParallelLeaderId('');
     setParallelError('');
     setParallelModalOpen(true);
@@ -276,7 +284,7 @@ export default function PlanningView({ onBack } = {}) {
         : (event?.plannedDurationMinutes || 60));
     setParallelDuration(durMin);
     setParallelPrepMinutes(serv.prepRequiredMinutes != null ? serv.prepRequiredMinutes : 15);
-    setParallelTeamId(serv.teamId || teams?.[0]?.id || 'transmissao');
+    setParallelTeamId(serv.teamId || '');
     setParallelLeaderId(serv.leaderId || '');
     setParallelError('');
     setParallelModalOpen(true);
@@ -332,13 +340,15 @@ export default function PlanningView({ onBack } = {}) {
     }
   };
 
+  const editingActivity = event?.activities?.find(a => a.id === editingActivityId);
+
   // Abertura do Modal de Atividade
   const openNewActivityModal = () => {
     setEditingActivityId(null);
     setFormTitle('');
     setFormCategory('Liturgia');
     setFormDuration(10);
-    setFormResponsible(currentUser?.id || (members?.[0]?.id || ''));
+    setFormResponsible(currentUser?.id || (selectableEntries(members)[0]?.id || ''));
     setFormNotes('');
     setFormRequiresPlayback(false);
     setActivityError('');
@@ -1910,8 +1920,8 @@ export default function PlanningView({ onBack } = {}) {
                 value={formResponsible}
                 onChange={e => setFormResponsible(e.target.value)}
               >
-                {members.map(m => (
-                  <option key={m.id} value={m.id}>{m.teams?.length ? `${m.name} (${m.teams.join(', ')})` : m.name}</option>
+                {selectableEntries(members, editingActivity?.responsibleMemberId).map(m => (
+                  <option key={m.id} value={m.id}>{m.teams?.length ? `${entryLabel(m)} (${m.teams.join(', ')})` : entryLabel(m)}</option>
                 ))}
               </select>
             </div>
@@ -2416,8 +2426,8 @@ export default function PlanningView({ onBack } = {}) {
                     onChange={e => setParallelTeamId(e.target.value)}
                   >
                     <option value="">-- Nenhuma / Geral --</option>
-                    {(teams || []).map(t => (
-                      <option key={t.id} value={t.id}>{t.name}</option>
+                    {selectableEntries(teams, editingParallel?.teamId).map(t => (
+                      <option key={t.id} value={t.id}>{entryLabel(t, 'inativa')}</option>
                     ))}
                   </select>
                 </div>
@@ -2431,8 +2441,8 @@ export default function PlanningView({ onBack } = {}) {
                     onChange={e => setParallelLeaderId(e.target.value)}
                   >
                     <option value="">-- Selecionar voluntário --</option>
-                    {(members || []).map(m => (
-                      <option key={m.id} value={m.id}>{m.name}</option>
+                    {selectableEntries(members, editingParallel?.leaderId).map(m => (
+                      <option key={m.id} value={m.id}>{entryLabel(m)}</option>
                     ))}
                   </select>
                 </div>

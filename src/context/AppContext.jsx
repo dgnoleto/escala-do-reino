@@ -2498,8 +2498,8 @@ export function AppProvider({
     }
 
     const isValidUuid = (val) => typeof val === 'string' && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(val);
-    const teamId = isValidUuid(updatedData?.teamId) ? updatedData.teamId : (isValidUuid(updatedData?.responsibleTeamId) ? updatedData.responsibleTeamId : (serv.teamId || null));
-    const leaderId = isValidUuid(updatedData?.leaderId) ? updatedData.leaderId : (isValidUuid(updatedData?.responsibleMemberId) ? updatedData.responsibleMemberId : (serv.leaderId || null));
+    const teamId = isValidUuid(updatedData?.teamId) ? updatedData.teamId : (isValidUuid(updatedData?.responsibleTeamId) ? updatedData.responsibleTeamId : (updatedData?.teamId === null ? null : (serv.teamId || null)));
+    const leaderId = isValidUuid(updatedData?.leaderId) ? updatedData.leaderId : (isValidUuid(updatedData?.responsibleMemberId) ? updatedData.responsibleMemberId : (updatedData?.leaderId === null ? null : (serv.leaderId || null)));
 
     if (!authCheck.inMemory && serv.persisted) {
       const payload = {
