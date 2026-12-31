@@ -51,7 +51,7 @@ export function createServer() {
     id, title, item_nature: 'liturgical', planned_duration_seconds: 600, prep_required_minutes: 0,
     status: 'pending', musics: [], updated_at: tick(),
   });
-  const server = { items: [step(STEP_A, 'Louvor'), step(STEP_B, 'Palavra')], calls: [], fail: null, tick };
+  const server = { items: [step(STEP_A, 'Louvor'), step(STEP_B, 'Palavra')], calls: [], fail: null, tick, event: { status: 'scheduled', program_status: 'draft' } };
   const receipt = (p, action, entity, payload) => ({
     data: [{
       command_id: p.p_command_id, action, church_id: p.p_church_id, result_entity_id: entity,
@@ -72,7 +72,7 @@ export function createServer() {
         if (server.fail === 'offline') return { data: null, error: { message: 'Failed to fetch' } };
         return {
           data: [{
-            event: { id: EVENT_ID, church_id: CHURCH_ID, program_status: 'draft', duration_policy: 'warn', program_version: 1 },
+            event: { id: EVENT_ID, church_id: CHURCH_ID, duration_policy: 'warn', program_version: 1, ...server.event },
             items: structuredClone(server.items.map((it, i) => ({ ...it, sequence_order: i + 1 }))),
           }],
           error: null,

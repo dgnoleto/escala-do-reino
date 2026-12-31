@@ -81,13 +81,17 @@ describe('Issue #217 — Excluir e reordenar músicas na etapa', () => {
     assert.equal(finished.buttons('Adicionar Música')[0].props.disabled, true);
   });
 
-  test('programação publicada ou culto iniciado: a tela explica e não oferece nem envia alterações', async () => {
+  test('programação publicada, culto iniciado ou terminado no servidor: após a releitura, a tela explica e não oferece nem envia alterações', async () => {
     for (const [change, reason] of [
-      [{ programStatus: 'published' }, /Salvar Rascunho na guia Publicar/],
-      [{ status: 'em_andamento' }, /antes de o culto começar/],
+      [{ program_status: 'published' }, /Salvar Rascunho na guia Publicar/],
+      [{ status: 'in_progress' }, /antes de o culto começar/],
+      [{ status: 'completed' }, /terminou ou foi cancelado/],
+      [{ status: 'cancelled' }, /terminou ou foi cancelado/],
     ]) {
       const { server, s } = await withThree();
-      act(() => { s.ref.app.setEvents(prev => prev.map(ev => ({ ...ev, ...change }))); });
+      assert.equal(controls(s, 'Mudar a ordem').length, 3);
+      Object.assign(server.event, change);
+      await act(async () => { await s.ref.app.loadEventProgram(s.ref.app.event.id, null, { force: true }); });
       assert.equal(controls(s, 'Mudar a ordem').length + controls(s, 'Excluir Música').length, 0);
       assert.equal(s.buttons('Adicionar Música')[0].props.disabled, true);
       assert.match(textOf(s.root.findAll(n => n.props?.className === 'musics-lock-reason')[0]), reason);
@@ -127,5 +131,16 @@ describe('Issue #217 — Excluir e reordenar músicas na etapa', () => {
     await drag(s, 'Música 1', 20, 110);
     assert.deepEqual(visible(s), ['Música 1', 'Música 2', 'Música 3']);
     assert.match(alertText(s), /antes de a etapa começar/);
+  });
+
+  test('culto iniciado em outro aparelho: a recusa atualiza a tela e a próxima tentativa nem sai', async () => {
+    const { server, s } = await withThree();
+    server.event.status = 'in_progress';
+    server.fail = 'recusa';
+    await drag(s, 'Música 1', 20, 110);
+    assert.match(alertText(s), /antes de a etapa começar/);
+    assert.match(textOf(s.root.findAll(n => n.props?.className === 'musics-lock-reason')[0]), /antes de o culto começar/);
+    assert.equal(controls(s, 'Mudar a ordem').length + controls(s, 'Excluir Música').length, 0);
+    assert.equal(server.calls.length, 1);
   });
 });

@@ -96,6 +96,7 @@ import {
   getEventAssignmentsRemote,
   calculateEditionScaleConflicts,
   DEFAULT_TIMEZONE,
+  SERVER_EVENT_STATUS_TO_LOCAL,
 } from '../utils/eventPlanningService';
 import {
   buildLiturgicalItemDrafts,
@@ -3339,6 +3340,11 @@ export function AppProvider({
           if (ev.id !== eventId) return ev;
           return {
             ...ev,
+            // Sem isto, um culto iniciado em outro aparelho continuaria "agendado" nesta tela (#217)
+            ...(serverEvent.status && {
+              serverStatus: serverEvent.status,
+              status: SERVER_EVENT_STATUS_TO_LOCAL[serverEvent.status] || null,
+            }),
             programStatus: serverEvent.program_status || ev.programStatus || 'draft',
             durationPolicy: serverEvent.duration_policy || ev.durationPolicy || 'warn',
             programVersion: serverEvent.program_version ?? ev.programVersion ?? 1,
@@ -3807,7 +3813,11 @@ export function AppProvider({
     }
 
     const uncertain = res.status !== 'DEFINITIVE_ERROR';
-    if (!uncertain && !res.concurrencyConflict) return { success: false, error: res.message };
+    if (!uncertain && !res.concurrencyConflict) {
+      // A recusa costuma indicar que o culto mudou desde a última leitura: atualiza a tela
+      await loadEventProgram(targetEv.id, effectiveChurchId, { force: true });
+      return { success: false, error: res.message };
+    }
 
     // Conflito ou resposta incerta: a verdade é a lista do servidor. Repetir depois é seguro, porque
     // expected_updated_at impede que duas gravações partam da mesma versão da etapa.

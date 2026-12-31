@@ -1008,7 +1008,7 @@ export function extractChurchEventsFromRpc(data) {
   return row.events.filter(ev => ev && typeof ev === 'object' && ev.id);
 }
 
-const SERVER_EVENT_STATUS_TO_LOCAL = {
+export const SERVER_EVENT_STATUS_TO_LOCAL = {
   scheduled: 'pronto',
   in_progress: 'em_andamento',
   completed: 'encerrado',
