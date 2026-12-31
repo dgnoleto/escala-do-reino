@@ -2021,7 +2021,7 @@ export default function PlanningView({ onBack } = {}) {
                 type="text"
                 className="form-input"
                 placeholder="https://www.youtube.com/watch?v=..."
-                maxLength={490}
+                maxLength={500}
                 value={songYoutube}
                 onChange={e => setSongYoutube(e.target.value)}
               />

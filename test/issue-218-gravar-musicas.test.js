@@ -18,7 +18,7 @@ describe('Issue #218 — Gravar as músicas no servidor', () => {
     const other = await openDevice(server);
     const [first, second] = other.ref.app.event.activities[0].musics;
     assert.deepEqual({ ...first, id: null }, {
-      id: null, name: 'Bondade de Deus', artist: 'Isaías Saad', key: 'A', youtubeUrl: 'https://youtu.be/dQw4w9WgXcQ', notes: 'Suave',
+      id: null, name: 'Bondade de Deus', artist: 'Isaías Saad', key: 'A', youtubeUrl: 'https://www.youtube.com/watch?v=dQw4w9WgXcQ', notes: 'Suave',
     });
     assert.equal(second.name, 'A Bênção');
     assert.match(textOf(other.chips()[0]), /Bondade de Deus.*Tom A.*Isaías Saad.*Suave/);
@@ -104,13 +104,18 @@ describe('Issue #218 — Gravar as músicas no servidor', () => {
   test('link: só vídeo do YouTube é aceito, e a recusa não chama o servidor', async () => {
     const id = 'dQw4w9WgXcQ';
     assert.equal(normalizeYoutubeUrl(''), '');
-    assert.equal(normalizeYoutubeUrl(`HTTP://WWW.YouTube.com/watch?v=${id}&t=1`), `https://www.youtube.com/watch?v=${id}&t=1`);
-    for (const url of [`m.youtube.com/watch?app=desktop&v=${id}`, `https://youtube.com/shorts/${id}?si=x`, `https://youtu.be/${id}?si=x`]) {
-      assert.ok(normalizeYoutubeUrl(url), url);
+    const canonical = `https://www.youtube.com/watch?v=${id}`;
+    for (const url of [canonical, `HTTP://WWW.YouTube.com/watch?v=${id}&t=1`, `m.youtube.com/watch?app=desktop&v=${id}`,
+      `music.youtube.com/watch?v=${id}&list=x`, `https://youtube.com/shorts/${id}?si=x`, `https://www.youtube.com/live/${id}`,
+      `https://www.youtube.com/embed/${id}`, `youtu.be/${id}?si=x`]) {
+      assert.equal(normalizeYoutubeUrl(url), canonical, url);
     }
     for (const url of ['javascript:alert(1)', 'https://', `https://exemplo.com/watch?v=${id}`,
       `https://youtube.com.exemplo.com/watch?v=${id}`, `https://youtube.com@exemplo.com/watch?v=${id}`,
-      'https://www.youtube.com/', `https://youtu.be/${id}longo`, `https://youtu.be/${id}?a=1 b`]) {
+      `https://exemplo.com@youtube.com/watch?v=${id}`, 'https://www.youtube.com/', 'https://www.youtube.com/playlist?list=x',
+      `https://www.youtube.com/watch?v=invalid&v=${id}`, `https://www.youtube.com/watch?v=${id}&v=${id}`,
+      `https://www.youtube.com/watch/extra?v=${id}`, `https://youtu.be/${id}/extra`, `https://youtu.be/${id}longo`,
+      `https://www.youtube.com/shorts/${id}/extra`]) {
       assert.equal(normalizeYoutubeUrl(url), null, url);
     }
     const server = createServer();

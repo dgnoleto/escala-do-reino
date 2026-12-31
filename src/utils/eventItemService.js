@@ -146,18 +146,29 @@ export function fromServerMusics(musics) {
   }));
 }
 
-// Mesma regra da SQL 036
-const YOUTUBE_VIDEO_REGEX = /^https:\/\/(((www|m|music)[.])?youtube[.]com\/(watch[?]([^#\s]*&)?v=|(shorts|live|embed)\/)|youtu[.]be\/)[A-Za-z0-9_-]{11}([?&#/][^\s]*)?$/;
-
 /**
- * Prepara o link digitado (#218): completa com https:// e põe o domínio em minúsculas.
- * Devolve '' sem link e null quando não é um vídeo do YouTube.
+ * Lê o link digitado (#218) e devolve sempre https://www.youtube.com/watch?v=<identificador>, a única
+ * forma que a SQL 036 grava. Devolve '' sem link e null quando ele não aponta para um único vídeo.
  */
 export function normalizeYoutubeUrl(value) {
   const text = String(value || '').trim();
   if (!text) return '';
-  const url = `https://${text.replace(/^https?:\/\//i, '')}`.replace(/^https:\/\/[^/?#]+/, host => host.toLowerCase());
-  return url.length <= 500 && YOUTUBE_VIDEO_REGEX.test(url) ? url : null;
+  let url;
+  try {
+    url = new URL(/^https?:/i.test(text) ? text : `https://${text}`);
+  } catch {
+    return null;
+  }
+  if (url.username || url.password || url.port) return null;
+  let id = null;
+  if (url.hostname === 'youtu.be') {
+    id = url.pathname.slice(1);
+  } else if (['youtube.com', 'www.youtube.com', 'm.youtube.com', 'music.youtube.com'].includes(url.hostname)) {
+    const ids = url.searchParams.getAll('v');
+    if (url.pathname === '/watch') id = ids.length === 1 ? ids[0] : null;
+    else id = url.pathname.match(/^\/(?:shorts|live|embed)\/([^/]+)$/)?.[1];
+  }
+  return /^[A-Za-z0-9_-]{11}$/.test(id || '') ? `https://www.youtube.com/watch?v=${id}` : null;
 }
 
 const cleanText = (value) => normalizeNfcText(value || '') || null;

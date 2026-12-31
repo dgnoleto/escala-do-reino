@@ -315,11 +315,10 @@ begin
     if char_length(v_key) > 10 then
       raise exception 'O tom deve ter no máximo 10 caracteres.' using errcode = '22000';
     end if;
-    -- O link vira um endereço clicável na tela: só vídeo do YouTube, com o identificador de 11 caracteres.
-    if v_url is not null and (char_length(v_url) > 500 or v_url !~
-      '^https://(((www|m|music)[.])?youtube[.]com/(watch[?]([^#[:space:]]*&)?v=|(shorts|live|embed)/)|youtu[.]be/)[A-Za-z0-9_-]{11}([?&#/][^[:space:]]*)?$'
-    ) then
-      raise exception 'O link deve ser de um vídeo do YouTube e ter no máximo 500 caracteres.' using errcode = '22000';
+    -- O link vira um endereço clicável na tela. Só a forma canônica é aceita: a tela extrai o
+    -- identificador do vídeo de qualquer formato do YouTube e envia sempre este endereço.
+    if v_url !~ '^https://www[.]youtube[.]com/watch[?]v=[A-Za-z0-9_-]{11}$' then
+      raise exception 'O link deve ser de um vídeo do YouTube, no formato https://www.youtube.com/watch?v=identificador.' using errcode = '22000';
     end if;
     if char_length(v_notes) > 500 then
       raise exception 'A observação da música deve ter no máximo 500 caracteres.' using errcode = '22000';
