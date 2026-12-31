@@ -1044,7 +1044,7 @@ export default function AdminView({ onBack, initialTab = 'event_types' } = {}) {
             {remoteError}
           </p>
           <p style={{ margin: '0.25rem 0 0 0', fontSize: '0.8rem', color: '#b45309' }}>
-            As tabelas ou RPCs das migrações 020 a 023 ainda não estão disponíveis no banco. A interface está em modo de visualização segura; cadastros não serão gravados localmente como falso sucesso.
+            Parte dos dados do servidor não está disponível. Por segurança, a tela está só para consulta e nada será gravado.
           </p>
           {reloadRemoteData && (
             <button
@@ -1069,7 +1069,7 @@ export default function AdminView({ onBack, initialTab = 'event_types' } = {}) {
           </div>
           <h1 className="admin-title">Administração da Igreja</h1>
           <p className="admin-subtitle">
-            Gerenciamento global restrito a administradores (PRD 3.2, 4 e 5). Configure tipos de evento, modelos de culto,
+            Gerenciamento global restrito a administradores. Configure tipos de evento, modelos de culto,
             {isRealEnvironment
               ? ' atividades com durações padrão, motivos de cancelamento e designe a liderança da liturgia por evento.'
               : ' atividades com durações padrão, motivos de cancelamento, convites de acesso e designe a liderança da liturgia por evento.'}
@@ -1094,7 +1094,7 @@ export default function AdminView({ onBack, initialTab = 'event_types' } = {}) {
           onClick={() => setActiveAdminTab('event_types')}
           id="tab-admin-event-types"
         >
-          <Calendar size={16} /> Tipos de Evento (PRD §5)
+          <Calendar size={16} /> Tipos de Evento
         </button>
 
         <button
@@ -1107,7 +1107,7 @@ export default function AdminView({ onBack, initialTab = 'event_types' } = {}) {
           onClick={() => setActiveAdminTab('templates')}
           id="tab-admin-templates"
         >
-          <Layers size={16} /> Modelos de Culto (PRD §5 / #27)
+          <Layers size={16} /> Modelos de Culto
         </button>
 
         <button
@@ -1120,7 +1120,7 @@ export default function AdminView({ onBack, initialTab = 'event_types' } = {}) {
           onClick={() => setActiveAdminTab('activities')}
           id="tab-admin-activities"
         >
-          <Clock size={16} /> Atividades & Durações (PRD §5)
+          <Clock size={16} /> Atividades & Durações
         </button>
 
         <button
@@ -1133,7 +1133,7 @@ export default function AdminView({ onBack, initialTab = 'event_types' } = {}) {
           onClick={() => setActiveAdminTab('reasons')}
           id="tab-admin-reasons"
         >
-          <Tag size={16} /> Motivos de Cancelamento Web (PRD 7.3)
+          <Tag size={16} /> Motivos de Cancelamento Web
         </button>
 
         {!isRealEnvironment && (
@@ -1147,7 +1147,7 @@ export default function AdminView({ onBack, initialTab = 'event_types' } = {}) {
           onClick={() => setActiveAdminTab('invites')}
           id="tab-admin-invites"
         >
-          <UserPlus size={16} /> Convites de Acesso à Igreja (PRD 3.1)
+          <UserPlus size={16} /> Convites de Acesso à Igreja
         </button>
         )}
 
@@ -1161,7 +1161,7 @@ export default function AdminView({ onBack, initialTab = 'event_types' } = {}) {
           onClick={() => setActiveAdminTab('liturgy')}
           id="tab-admin-liturgy"
         >
-          <Shield size={16} /> Líderes da Liturgia (PRD 3.2 / #150)
+          <Shield size={16} /> Líderes da Liturgia
         </button>
 
         <button
@@ -1174,7 +1174,7 @@ export default function AdminView({ onBack, initialTab = 'event_types' } = {}) {
           onClick={() => setActiveAdminTab('members')}
           id="tab-admin-members"
         >
-          <Users size={16} /> Membros e Aptidões (PRD 3)
+          <Users size={16} /> Membros e Aptidões
         </button>
       </div>
 
@@ -1192,8 +1192,8 @@ export default function AdminView({ onBack, initialTab = 'event_types' } = {}) {
               <UserPlus size={18} color="var(--primary)" /> Enviar Convite de Acesso
             </h2>
             <p className="tab-sec-desc">
-              O convite permite à pessoa entrar na igreja pelo login Google/Apple. Conforme o PRD 3.1:
-              <strong> fazer login sem convite não libera dados da igreja</strong> e somente admin pode emitir convites.
+              O convite permite à pessoa entrar na igreja pelo login Google/Apple.
+              <strong> Fazer login sem convite não libera dados da igreja</strong> e somente admin pode emitir convites.
             </p>
 
             {inviteSuccess && (
@@ -1387,8 +1387,8 @@ export default function AdminView({ onBack, initialTab = 'event_types' } = {}) {
           </h2>
           <p className="tab-sec-desc">
             A liderança da liturgia é designada por edição do evento (o culto de domingo pode ter uma pessoa, o de quarta outra).
-            <strong> Somente o Administrador pode designar e trocar essa liderança</strong> (PRD 3.2, Cenários M05, M40 e Issue #28 CA03).
-            O seletor abaixo exibe apenas os membros cadastrados na lista de líderes de liturgia acima (Issue #150).
+            <strong> Somente o Administrador pode designar e trocar essa liderança</strong>.
+            O seletor abaixo exibe apenas os membros cadastrados na lista de líderes de liturgia acima.
           </p>
 
           {liturgySuccess && (
@@ -1502,7 +1502,7 @@ export default function AdminView({ onBack, initialTab = 'event_types' } = {}) {
               <Tag size={18} color="var(--primary)" /> Cadastrar Motivo de Cancelamento
             </h2>
             <p className="tab-sec-desc">
-              Conforme o <strong>PRD 7.3 e Cenário M12</strong>, durante a execução do culto o cancelamento de uma
+              Durante a execução do culto o cancelamento de uma
               atividade exige motivo pré-cadastrado na Web pelo administrador. O mobile ou tela operacional não permite cadastrar motivos na hora da emergência.
             </p>
 
@@ -1728,7 +1728,7 @@ export default function AdminView({ onBack, initialTab = 'event_types' } = {}) {
             </h2>
             <p className="tab-sec-desc">
               Tipos definem as categorias de culto e reuniões da igreja (ex: Celebração Geral, Culto de Oração, Ensaio).
-              Conforme o <strong>PRD §4 e §5</strong>, o cadastro é exclusivo na Web por administradores.
+              O cadastro é exclusivo na Web por administradores.
             </p>
 
             {typeError && (
@@ -1808,7 +1808,7 @@ export default function AdminView({ onBack, initialTab = 'event_types' } = {}) {
                     onClick={handleFillDefaultCultoType}
                     disabled={isTypeControlsDisabled}
                   >
-                    Preencher padrão MVP: Culto (2h)
+                    Preencher com &quot;Culto&quot;
                   </button>
                 )}
                 <button
@@ -2006,8 +2006,8 @@ export default function AdminView({ onBack, initialTab = 'event_types' } = {}) {
               <Clock size={18} color="var(--primary)" /> Cadastrar Atividade Padrão
             </h2>
             <p className="tab-sec-desc">
-              Atividades reutilizáveis para a ordem do culto. Conforme o <strong>PRD §5 (CA02)</strong>,
-              as durações padrão são livremente configuráveis (exemplos de 5, 15 ou 20 min não são universais).
+              Atividades reutilizáveis para a ordem do culto.
+              As durações padrão são livremente configuráveis (exemplos de 5, 15 ou 20 min não são universais).
             </p>
 
             {actError && (
@@ -2066,7 +2066,7 @@ export default function AdminView({ onBack, initialTab = 'event_types' } = {}) {
                     required
                   />
                   <small style={{ fontSize: '11px', color: 'var(--text-muted)', display: 'block', marginTop: '4px' }}>
-                    CA02: Configurável livremente (1 a 720 min)
+                    Configurável livremente (1 a 720 min)
                   </small>
                 </div>
 
@@ -2356,7 +2356,7 @@ export default function AdminView({ onBack, initialTab = 'event_types' } = {}) {
             </h2>
             <p className="tab-sec-desc">
               Estruture modelos vinculados ao tipo de evento com a sequência litúrgica e os apoios padrão (como portaria e transmissão).
-              Conforme o <strong>PRD §5 e CA03</strong>, o modelo organiza as etapas sem escalar ou reservar pessoas automaticamente.
+              O modelo organiza as etapas sem escalar ou reservar pessoas automaticamente.
             </p>
 
             {editingTemplateId && (
@@ -2372,7 +2372,7 @@ export default function AdminView({ onBack, initialTab = 'event_types' } = {}) {
                   color: 'var(--text-primary)'
                 }}
               >
-                <strong>Modo de edição ativo:</strong> alterações neste modelo preservam integralmente eventos já planejados (CA04).
+                <strong>Modo de edição ativo:</strong> alterações neste modelo preservam integralmente eventos já planejados.
               </div>
             )}
 
@@ -2515,14 +2515,14 @@ export default function AdminView({ onBack, initialTab = 'event_types' } = {}) {
                       color: 'var(--text-secondary)'
                     }}
                   >
-                    <span>Nenhum tipo de evento cadastrado ainda (MVP: tipo &quot;Culto&quot;, duração padrão de 2h).</span>
+                    <span>Nenhum tipo de evento cadastrado. Você pode cadastrar um agora ou salvar o modelo sem tipo.</span>
                     <button
                       type="button"
                       id="btn-go-create-event-type"
                       className="btn btn-sm btn-secondary"
                       onClick={handleGoToCreateCultoType}
                     >
-                      Cadastrar tipo &quot;Culto&quot; (2h)
+                      Ir para o cadastro de tipos
                     </button>
                   </div>
                 )}
@@ -2561,7 +2561,7 @@ export default function AdminView({ onBack, initialTab = 'event_types' } = {}) {
                   </span>
                 </div>
                 <p style={{ fontSize: '11px', color: 'var(--text-muted)', marginBottom: '10px' }}>
-                  Reorganize a sequência litúrgica arrastando e soltando ou usando os botões ▲ e ▼. A numeração é recalculada automaticamente e modificações não alteram eventos já criados (CA04).
+                  Reorganize a sequência litúrgica arrastando e soltando ou usando os botões ▲ e ▼. A numeração é recalculada automaticamente e modificações não alteram eventos já criados.
                 </p>
 
                 <div style={{ display: 'flex', gap: '8px', marginBottom: '12px' }}>
@@ -2741,7 +2741,7 @@ export default function AdminView({ onBack, initialTab = 'event_types' } = {}) {
                 <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '6px' }}>
                   <label className="form-label" style={{ fontWeight: 700, margin: 0 }}>
                     <Shield size={14} style={{ display: 'inline', marginRight: '4px', verticalAlign: 'middle' }} />
-                    Serviços Paralelos & Apoios Técnicos (Issue #27)
+                    Serviços Paralelos & Apoios Técnicos
                   </label>
                   <span className="badge badge-secondary" style={{ fontSize: '11px' }}>
                     {templateParallelServices.filter(s => s.isDefaultActive).length} Apoios Ativos
@@ -2961,7 +2961,7 @@ export default function AdminView({ onBack, initialTab = 'event_types' } = {}) {
 
               {/* Aviso Normativo CA03 */}
               <div style={{ padding: '10px 12px', background: 'rgba(99, 102, 241, 0.08)', border: '1px solid rgba(99, 102, 241, 0.25)', borderRadius: 'var(--radius-sm)', marginBottom: '16px', fontSize: '11px', color: 'var(--text-secondary)' }}>
-                <strong>Regra Litúrgica (CA03 & PRD §5 / M28):</strong> O modelo define a estrutura e apoios, mas <em>não escala nem confirma pessoas automaticamente</em>. As lideranças definem suas equipes nominalmente após a criação do culto.
+                <strong>Regra Litúrgica:</strong> O modelo define a estrutura e apoios, mas <em>não escala nem confirma pessoas automaticamente</em>. As lideranças definem suas equipes nominalmente após a criação do culto.
               </div>
 
               <div style={{ display: 'flex', gap: '10px' }}>
@@ -2994,7 +2994,7 @@ export default function AdminView({ onBack, initialTab = 'event_types' } = {}) {
               <Layers size={18} color="var(--primary)" /> Modelos de Culto Cadastrados ({serviceTemplates.length})
             </h2>
             <p className="tab-sec-desc">
-              Modelos reutilizáveis configurados para a igreja. Alterar ou desativar um modelo preserva integralmente os eventos passados e futuros já planejados (CA04).
+              Modelos reutilizáveis configurados para a igreja. Alterar ou desativar um modelo preserva integralmente os eventos passados e futuros já planejados.
             </p>
 
             {serviceTemplates.length === 0 ? (
@@ -3110,7 +3110,7 @@ export default function AdminView({ onBack, initialTab = 'event_types' } = {}) {
           </h2>
           <p className="tab-sec-desc">
             Cada membro possui cadastro único na igreja. A liderança habilita aptidões (ex: Canto, Dança, Bateria);
-            <strong> o membro não se habilita sozinho</strong> (PRD 3 & Cenário M35).
+            <strong> o membro não se habilita sozinho</strong>.
           </p>
 
           <div className="members-table-wrapper">

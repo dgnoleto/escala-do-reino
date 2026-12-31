@@ -816,7 +816,7 @@ export function calculateEditionScaleConflicts(event, assignments = [], members 
             },
             c1Window: { name: c1.name, interval: `${c1StartFmt} às ${c1EndFmt}`, window: c1.window },
             c2Window: { name: c2.name, interval: `${c2StartFmt} às ${c2EndFmt}`, window: c2.window },
-            reason: `Sinal de Conflito de Escala (CA03/CA04): ${memberName} está alocado(a) simultaneamente em '${c1.name}' (${c1StartFmt}–${c1EndFmt}) e '${c2.name}' (${c2StartFmt}–${c2EndFmt}), com sobreposição no intervalo ${startFmt} às ${endFmt}.`
+            reason: `Sinal de Conflito de Escala: ${memberName} está alocado(a) simultaneamente em '${c1.name}' (${c1StartFmt}–${c1EndFmt}) e '${c2.name}' (${c2StartFmt}–${c2EndFmt}), com sobreposição no intervalo ${startFmt} às ${endFmt}.`
           });
         }
       }

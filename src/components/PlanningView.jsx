@@ -38,6 +38,24 @@ export function isProgramPublicationBlocked(durationPolicy, overflowMinutes) {
     && normalizedOverflow > 0;
 }
 
+// Issue #208: igreja sem tipo cadastrado usa "Culto", para o planejamento nunca travar
+const DEFAULT_EVENT_TYPE = 'Culto';
+
+const sameTypeName = (a, b) =>
+  String(a || '').trim().toLocaleLowerCase('pt-BR') === String(b || '').trim().toLocaleLowerCase('pt-BR');
+
+// Modelos ativos do tipo informado; modelo sem tipo vinculado serve para qualquer tipo
+const templatesForType = (templates, types, typeName) =>
+  templates.filter(t => {
+    if (t.active === false) return false;
+    if (!t.eventTypeId) return true;
+    return sameTypeName(types.find(type => type.id === t.eventTypeId)?.name, typeName);
+  });
+
+// Data de hoje (AAAA-MM-DD) no fuso da igreja
+const todayInTimeZone = (timeZone) =>
+  new Intl.DateTimeFormat('en-CA', { timeZone: timeZone || 'America/Sao_Paulo' }).format(new Date());
+
 export default function PlanningView({ onBack } = {}) {
   const {
     event,
@@ -69,8 +87,8 @@ export default function PlanningView({ onBack } = {}) {
     members,
     teams,
     membersLoadStatus,
-    eventTypes = [],
     standardActivities = [],
+    eventTypes = [],
     serviceTemplates = [],
     applyServiceTemplateToEvent,
     addParallelServiceToCurrentEvent,
@@ -105,10 +123,10 @@ export default function PlanningView({ onBack } = {}) {
   // Modal de Criação de Edição de Culto (Issue #28)
   const [createEventModalOpen, setCreateEventModalOpen] = useState(false);
   const [newEventTitle, setNewEventTitle] = useState('');
-  const [newEventType, setNewEventType] = useState('');
-  const [newEventStartDate, setNewEventStartDate] = useState('2026-10-25');
+  const [newEventType, setNewEventType] = useState(DEFAULT_EVENT_TYPE);
+  const [newEventStartDate, setNewEventStartDate] = useState('');
   const [newEventStartTime, setNewEventStartTime] = useState('19:00');
-  const [newEventEndDate, setNewEventEndDate] = useState('2026-10-25');
+  const [newEventEndDate, setNewEventEndDate] = useState('');
   const [newEventEndTime, setNewEventEndTime] = useState('20:45');
   const [newEventTemplateId, setNewEventTemplateId] = useState('');
   const [newEventLiturgyLeader, setNewEventLiturgyLeader] = useState('');
@@ -123,7 +141,10 @@ export default function PlanningView({ onBack } = {}) {
   const [publishError, setPublishError] = useState('');
 
   // Template de Culto Reutilizável (PRD §5 / M28 - Issue #27)
-  const [selectedTemplateId, setSelectedTemplateId] = useState('');
+  const [chosenTemplateId, setSelectedTemplateId] = useState('');
+  const eventTemplates = templatesForType(serviceTemplates, eventTypes, event?.type);
+  // Ao mudar de culto, um modelo de outro tipo deixa de valer como selecionado
+  const selectedTemplateId = eventTemplates.some(t => t.id === chosenTemplateId) ? chosenTemplateId : '';
   const [templateFeedback, setTemplateFeedback] = useState('');
 
   // Modais de Criação / Edição de Atividade
@@ -528,12 +549,28 @@ export default function PlanningView({ onBack } = {}) {
   };
 
   // Handlers para Edição de Culto e Publicação (Issues #28 e #30)
+  const activeEventTypeNames = eventTypes.filter(t => t.active !== false).map(t => t.name);
+  const availableEventTypes = activeEventTypeNames.length > 0 ? activeEventTypeNames : [DEFAULT_EVENT_TYPE];
+
+  // Trocar o tipo limpa o modelo escolhido, porque a lista de modelos muda junto
+  const handleNewEventTypeChange = (value) => {
+    setNewEventType(value);
+    setNewEventTemplateId('');
+  };
+
+  // O término acompanha o início enquanto as duas datas forem iguais
+  const handleNewEventStartDateChange = (value) => {
+    if (newEventEndDate === newEventStartDate) setNewEventEndDate(value);
+    setNewEventStartDate(value);
+  };
+
   const handleOpenCreateEventModal = () => {
     setNewEventTitle('');
-    setNewEventType(eventTypes[0]?.name || (isRemoteConfigured ? '' : 'Celebração Geral'));
-    setNewEventStartDate('2026-10-25');
+    setNewEventType(availableEventTypes.find(name => sameTypeName(name, DEFAULT_EVENT_TYPE)) || availableEventTypes[0]);
+    const today = todayInTimeZone(church?.timezone);
+    setNewEventStartDate(today);
     setNewEventStartTime('19:00');
-    setNewEventEndDate('2026-10-25');
+    setNewEventEndDate(today);
     setNewEventEndTime('20:45');
     setNewEventTemplateId('');
     const defaultLiturgyLeaderId = isChurchLiturgyLeader
@@ -558,16 +595,6 @@ export default function PlanningView({ onBack } = {}) {
     setCreateEventError('');
     setCreateEventSuccess('');
     setCreateEventWarning('');
-
-    if (isRemoteConfigured && eventTypes.length === 0) {
-      setCreateEventError('Nenhum tipo de evento cadastrado. Cadastre ao menos um tipo na Administração antes de criar uma edição de culto.');
-      return;
-    }
-
-    if (!newEventType) {
-      setCreateEventError('Selecione o tipo de evento antes de criar a edição de culto.');
-      return;
-    }
 
     const startIso = `${newEventStartDate}T${newEventStartTime}:00`;
     const endIso = `${newEventEndDate}T${newEventEndTime}:00`;
@@ -616,8 +643,8 @@ export default function PlanningView({ onBack } = {}) {
 
     if (!res.success) {
       setCreateEventError(res.error);
-    } else if (res.warning) {
-      // Edição criada, com ressalvas sobre as etapas (Issue #29): o modal permanece aberto até o usuário ler
+    } else if (res.warning && res.itemsFailed) {
+      // Edição criada, mas faltou gravar etapas (Issue #29): o modal permanece aberto até o usuário ler
       setCreateEventSuccess(`Edição '${res.event.title}' criada com sucesso.`);
       setCreateEventWarning(res.warning);
     } else {
@@ -645,7 +672,7 @@ export default function PlanningView({ onBack } = {}) {
     }
     if (!res?.success) {
       setCreateEventError(res?.error || 'Não foi possível concluir a tentativa anterior.');
-    } else if (res.warning) {
+    } else if (res.warning && res.itemsFailed) {
       setCreateEventModalOpen(true);
       setCreateEventSuccess(`Edição '${res.event.title}' criada com sucesso.`);
       setCreateEventWarning(res.warning);
@@ -826,7 +853,7 @@ export default function PlanningView({ onBack } = {}) {
             {remoteError}
           </p>
           <p style={{ margin: '0.25rem 0 0 0', fontSize: '0.8rem', color: '#b45309' }}>
-            As tabelas ou RPCs das migrações 020 a 023 ainda não estão disponíveis no banco. A interface está em modo de visualização segura; novos eventos ou rascunhos não serão gravados localmente como falso sucesso.
+            Parte dos dados do servidor não está disponível. Por segurança, a tela está só para consulta e nada será gravado.
           </p>
           {reloadRemoteData && (
             <button
@@ -996,7 +1023,7 @@ export default function PlanningView({ onBack } = {}) {
           <Calendar size={18} color="var(--primary)" />
           <div>
             <div style={{ fontSize: '11px', fontWeight: 700, textTransform: 'uppercase', letterSpacing: '0.05em', color: 'var(--primary)' }}>
-              Edição do Culto Selecionada (Issue #28)
+              Edição do Culto Selecionada
             </div>
             <div style={{ display: 'flex', alignItems: 'center', gap: '10px', marginTop: '4px', flexWrap: 'wrap' }}>
               <select
@@ -1054,7 +1081,7 @@ export default function PlanningView({ onBack } = {}) {
           <h1 className="planning-title">Planejamento da Ordem & Duração do Culto</h1>
           <p className="planning-subtitle">
             Estruture a sequência litúrgica, músicas e escalas nominais. Serviços paralelos (transmissão/som)
-            e componentes simultâneos do louvor não duplicam a duração (PRD 6 & Cenário M25).
+            e componentes simultâneos do louvor não duplicam a duração.
           </p>
         </div>
 
@@ -1094,8 +1121,8 @@ export default function PlanningView({ onBack } = {}) {
                 {event.durationPolicy === null && (
                   <option value="">Não informada pelo servidor — selecione para definir</option>
                 )}
-                <option value="warn">Modo Alerta (warn) — Permite salvar e publicar com excesso</option>
-                <option value="block">Modo Bloqueio (block) — Bloqueia publicação se houver excesso</option>
+                <option value="warn">Modo Alerta — Permite salvar e publicar com excesso</option>
+                <option value="block">Modo Bloqueio — Bloqueia publicação se houver excesso</option>
               </select>
             </div>
 
@@ -1152,12 +1179,12 @@ export default function PlanningView({ onBack } = {}) {
                   </>
                 ) : event.durationPolicy === 'block' ? (
                   <>
-                    <strong>Bloqueio de Publicação (PRD 6 / M49 & Issue #30 CA03):</strong> A programação excede o culto em {durationOverflowMinutes} min.
+                    <strong>Bloqueio de Publicação:</strong> A programação excede o culto em {durationOverflowMinutes} min.
                     No modo de bloqueio, você pode salvar rascunhos, mas a publicação só é permitida após ajustar a sequência principal.
                   </>
                 ) : (
                   <>
-                    <strong>Alerta Ignorável (PRD 6 / M26 & Issue #30 CA02):</strong> A programação excede o culto em {durationOverflowMinutes} min.
+                    <strong>Aviso:</strong> A programação excede o culto em {durationOverflowMinutes} min.
                     Você pode salvar e publicar normalmente sem exigir aprovação ou justificativa.
                   </>
                 )}
@@ -1172,10 +1199,10 @@ export default function PlanningView({ onBack } = {}) {
         <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: '16px' }}>
           <div style={{ flex: 1, minWidth: 'min(260px, 100%)' }}>
             <span style={{ fontSize: '11px', fontWeight: 700, textTransform: 'uppercase', letterSpacing: '0.05em', color: 'var(--primary)', display: 'block', marginBottom: '2px' }}>
-              Modelo Reutilizável de Culto (PRD §5 / #27)
+              Modelo Reutilizável de Culto
             </span>
             <span style={{ fontSize: '13px', color: 'var(--text-secondary)' }}>
-              Carregue a estrutura padrão com atividades e apoios técnicos (portaria/transmissão) sem alocação automática de pessoas (CA03).
+              Carregue a estrutura padrão com atividades e apoios técnicos (portaria/transmissão) sem alocação automática de pessoas.
             </span>
           </div>
 
@@ -1189,7 +1216,7 @@ export default function PlanningView({ onBack } = {}) {
               disabled={(!isLiturgyLeader && !isAdmin) || isControlsDisabled}
             >
               <option value="">-- Selecionar Modelo de Culto --</option>
-              {serviceTemplates.filter(t => t.active !== false).map(t => (
+              {eventTemplates.map(t => (
                 <option key={t.id} value={t.id}>
                   {t.name} ({t.activities?.length || 0} etapas)
                 </option>
@@ -1368,7 +1395,7 @@ export default function PlanningView({ onBack } = {}) {
                     className="btn btn-sm btn-secondary"
                     onClick={() => handleMoveActivity(act.id, 'up')}
                     disabled={index === 0 || (!isLiturgyLeader && !isAdmin) || isProgramMutationsDisabled || isReorderingActivity}
-                    title="Mover para cima (Issue #29 CA01)"
+                    title="Mover para cima"
                     style={{ padding: '4px 8px' }}
                   >
                     <ArrowUp size={13} />
@@ -1379,7 +1406,7 @@ export default function PlanningView({ onBack } = {}) {
                     className="btn btn-sm btn-secondary"
                     onClick={() => handleMoveActivity(act.id, 'down')}
                     disabled={index === event.activities.length - 1 || (!isLiturgyLeader && !isAdmin) || isProgramMutationsDisabled || isReorderingActivity}
-                    title="Mover para baixo (Issue #29 CA01)"
+                    title="Mover para baixo"
                     style={{ padding: '4px 8px' }}
                   >
                     <ArrowDown size={13} />
@@ -1413,9 +1440,9 @@ export default function PlanningView({ onBack } = {}) {
                   <button
                     className="btn btn-sm btn-warning"
                     onClick={() => simulateAssignVolunteer(act.id, "beatriz", "Louvor - Canto")}
-                    title="Simula tentar escalar Beatriz (já na Dança) para Canto no mesmo louvor (Cenário M22)"
+                    title="Simula tentar escalar Beatriz (já na Dança) para Canto no mesmo louvor"
                   >
-                    Testar Conflito (M22)
+                    Testar Conflito
                   </button>
                 )}
               </div>
@@ -1433,8 +1460,8 @@ export default function PlanningView({ onBack } = {}) {
               Serviços Paralelos & Apoios Técnicos desta Edição ({event.parallelServices?.length || 0})
             </h2>
             <p style={{ fontSize: '13px', color: 'var(--text-secondary)', margin: 0 }}>
-              Acompanham os marcos do culto (início e término) sem cronômetro próprio. Conforme o <strong>PRD §5 e CA02</strong>,
-              retirar a transmissão ou outro apoio desta edição específica não altera o modelo nem outros eventos.
+              Acompanham os marcos do culto (início e término) sem cronômetro próprio.
+              Retirar a transmissão ou outro apoio desta edição específica não altera o modelo nem outros eventos.
             </p>
             {isRemoteConfigured && (
               <p id="notice-parallel-services-not-persisted" style={{ fontSize: '12px', color: '#92400e', margin: '6px 0 0 0', fontWeight: 600 }}>
@@ -1475,7 +1502,7 @@ export default function PlanningView({ onBack } = {}) {
               </strong>
             </div>
             <p style={{ fontSize: '12px', margin: '0 0 8px 0', color: '#78350f' }}>
-              Conforme o <strong>PRD §5.2, Cenários M24, M50 e Issue #29 (CA03/CA04)</strong>: A preparação antecedente
+              A preparação antecedente
               integra a janela de ocupação para detecção de conflitos. Os avisos abaixo são <strong>sinais informativos</strong>:
               não bloqueiam a escala nem realizam substituições automáticas de pessoas.
             </p>
@@ -1562,7 +1589,7 @@ export default function PlanningView({ onBack } = {}) {
                   <span className="badge badge-secondary" style={{ fontSize: '11px' }}>{serv.teamId}</span>
                 </div>
                 <div style={{ fontSize: '12px', color: 'var(--text-muted)' }}>
-                  Tempo de preparação: <strong>{serv.prepRequiredMinutes || 0} min</strong> antes do culto (Issue #29 CA03)
+                  Tempo de preparação: <strong>{serv.prepRequiredMinutes || 0} min</strong> antes do culto
                 </div>
                 {(() => {
                   const plannedStart = event?.plannedStartAt || event?.planned_start_at;
@@ -1658,9 +1685,9 @@ export default function PlanningView({ onBack } = {}) {
                         simulateAssignVolunteer('act-2', serv.volunteers?.[0] || 'lucas', 'Louvor - Canto');
                       }}
                       style={{ fontSize: '11px' }}
-                      title="Testa conflito de voluntário deste apoio no louvor (CA03/CA04)"
+                      title="Testa conflito de voluntário deste apoio no louvor"
                     >
-                      Testar Conflito (CA03)
+                      Testar Conflito
                     </button>
                   )}
 
@@ -1671,9 +1698,9 @@ export default function PlanningView({ onBack } = {}) {
                     onClick={() => removeParallelServiceFromCurrentEvent(serv.id)}
                     disabled={(!isLiturgyLeader && !isAdmin) || isProgramMutationsDisabled}
                     style={{ color: '#ef4444', fontSize: '11px' }}
-                    title="Retira este serviço apenas desta edição de culto (PRD CA02)"
+                    title="Retira este serviço apenas desta edição de culto"
                   >
-                    <Trash2 size={12} style={{ marginRight: '4px' }} /> Retirar Desta Edição (CA02)
+                    <Trash2 size={12} style={{ marginRight: '4px' }} /> Retirar Desta Edição
                   </button>
                 </div>
               </div>
@@ -1794,7 +1821,7 @@ export default function PlanningView({ onBack } = {}) {
                   checked={formRequiresPlayback}
                   onChange={e => setFormRequiresPlayback(e.target.checked)}
                 />
-                <span><strong>Requer Playback de Apoio</strong> (Dispara aviso automático para a Sonoplastia, PRD 9.2)</span>
+                <span><strong>Requer Playback de Apoio</strong> (Dispara aviso automático para a Sonoplastia)</span>
               </label>
             </div>
 
@@ -1833,8 +1860,8 @@ export default function PlanningView({ onBack } = {}) {
             </div>
 
             <p className="modal-desc">
-              Cadastre nome, intérprete de referência, tom de execução e URL do YouTube (PRD 9.1).
-              A miniatura é exibida automaticamente se disponível; na indisponibilidade, o link e título continuam funcionais (M30).
+              Cadastre nome, intérprete de referência, tom de execução e URL do YouTube.
+              A miniatura é exibida automaticamente se disponível; na indisponibilidade, o link e título continuam funcionais.
             </p>
 
             <div className="form-group">
@@ -1914,7 +1941,7 @@ export default function PlanningView({ onBack } = {}) {
           <div className="modal-content">
             <div className="modal-header">
               <h3 className="modal-title" style={{ color: '#f87171', display: 'flex', alignItems: 'center', gap: '8px' }}>
-                <AlertTriangle size={20} /> Bloqueio de Conflito de Escala (PRD 5.2)
+                <AlertTriangle size={20} /> Bloqueio de Conflito de Escala
               </h3>
               <button className="close-btn" onClick={() => setConflictModalOpen(false)}>✕</button>
             </div>
@@ -1924,7 +1951,7 @@ export default function PlanningView({ onBack } = {}) {
             </div>
 
             <p className="modal-desc">
-              Conforme o <strong>PRD 5.2 (Cenário M22)</strong>: Ao tentar escalar alguém para cantar no louvor quando já está
+              Ao tentar escalar alguém para cantar no louvor quando já está
               na dança, o sistema <strong>bloqueia essa alocação</strong>, explica o impedimento e lista os habilitados
               para cantar sem conflito na escala.
             </p>
@@ -1969,7 +1996,7 @@ export default function PlanningView({ onBack } = {}) {
             <div className="modal-header">
               <h3 className="modal-title">
                 <Calendar size={18} style={{ display: 'inline', marginRight: '8px', verticalAlign: 'middle', color: 'var(--primary)' }} />
-                Criar Nova Edição de Culto (Issue #28)
+                Criar Nova Edição de Culto
               </h3>
               <button className="close-btn" onClick={() => setCreateEventModalOpen(false)}>✕</button>
             </div>
@@ -2045,23 +2072,12 @@ export default function PlanningView({ onBack } = {}) {
                     id="event-type"
                     className="form-select"
                     value={newEventType}
-                    onChange={e => setNewEventType(e.target.value)}
+                    onChange={e => handleNewEventTypeChange(e.target.value)}
                   >
-                    {eventTypes.map(t => (
-                      <option key={t.id} value={t.name}>{t.name}</option>
+                    {availableEventTypes.map(name => (
+                      <option key={name} value={name}>{name}</option>
                     ))}
-                    {eventTypes.length === 0 && isRemoteConfigured && (
-                      <option value="">-- Nenhum tipo de evento cadastrado --</option>
-                    )}
-                    {eventTypes.length === 0 && !isRemoteConfigured && (
-                      <option value="Celebração Geral">Celebração Geral</option>
-                    )}
                   </select>
-                  {eventTypes.length === 0 && isRemoteConfigured && (
-                    <span id="event-type-empty-notice" style={{ fontSize: '11px', color: 'var(--warning, #d97706)', display: 'block', marginTop: '4px' }}>
-                      Cadastre ao menos um tipo de evento na Administração antes de criar uma edição.
-                    </span>
-                  )}
                 </div>
 
                 <div className="form-group">
@@ -2085,7 +2101,7 @@ export default function PlanningView({ onBack } = {}) {
                       id="event-start-date"
                       className="form-input"
                       value={newEventStartDate}
-                      onChange={e => setNewEventStartDate(e.target.value)}
+                      onChange={e => handleNewEventStartDateChange(e.target.value)}
                       required
                     />
                     <input
@@ -2120,7 +2136,7 @@ export default function PlanningView({ onBack } = {}) {
                     />
                   </div>
                   <span style={{ fontSize: '11px', color: 'var(--text-muted)' }}>
-                    Aceita virada de meia-noite com datas completas (CA01).
+                    Aceita virada de meia-noite com datas completas.
                   </span>
                 </div>
               </div>
@@ -2135,7 +2151,7 @@ export default function PlanningView({ onBack } = {}) {
                     onChange={e => setNewEventTemplateId(e.target.value)}
                   >
                     <option value="">-- Em branco (sem modelo) --</option>
-                    {serviceTemplates.filter(t => t.active !== false).map(t => (
+                    {templatesForType(serviceTemplates, eventTypes, newEventType).map(t => (
                       <option key={t.id} value={t.id}>{t.name}</option>
                     ))}
                   </select>
@@ -2177,8 +2193,8 @@ export default function PlanningView({ onBack } = {}) {
                   value={newEventDurationPolicy}
                   onChange={e => setNewEventDurationPolicy(e.target.value)}
                 >
-                  <option value="warn">Modo Alerta (warn) — Padrão do piloto, permite salvar/publicar com excesso</option>
-                  <option value="block">Modo Bloqueio (block) — Impede publicar a programação se exceder a janela</option>
+                  <option value="warn">Modo Alerta — Permite salvar e publicar com excesso</option>
+                  <option value="block">Modo Bloqueio — Impede publicar a programação se exceder a janela</option>
                 </select>
               </div>
 
@@ -2190,9 +2206,9 @@ export default function PlanningView({ onBack } = {}) {
                   type="submit"
                   id="btn-submit-create-event"
                   className="btn btn-primary"
-                  disabled={isCreatingEvent || Boolean(createEventSuccess) || Boolean(pendingCreateEvent) || (isRemoteConfigured && eventTypes.length === 0)}
+                  disabled={isCreatingEvent || Boolean(createEventSuccess) || Boolean(pendingCreateEvent)}
                 >
-                  {isCreatingEvent ? 'Criando edição...' : 'Criar Edição de Culto (CA01-CA04)'}
+                  {isCreatingEvent ? 'Criando edição...' : 'Criar Edição de Culto'}
                 </button>
               </div>
             </form>
@@ -2322,6 +2338,58 @@ export default function PlanningView({ onBack } = {}) {
       )}
 
       <style>{`
+        /* Janelas desta tela: as mesmas regras existem em LiveConsole, que não é montado aqui */
+        .error-banner {
+          display: flex;
+          align-items: center;
+          gap: 8px;
+          padding: 10px 14px;
+          background: var(--status-overrun-bg);
+          border: 1px solid var(--status-overrun-border);
+          border-radius: var(--radius-md);
+          color: var(--status-overrun-text);
+          font-size: 13px;
+          margin-bottom: 16px;
+        }
+
+        .modal-header {
+          display: flex;
+          align-items: center;
+          justify-content: space-between;
+          margin-bottom: 12px;
+        }
+
+        .modal-title {
+          font-size: 18px;
+          font-weight: 700;
+        }
+
+        .close-btn {
+          background: transparent;
+          border: none;
+          color: var(--text-muted);
+          font-size: 20px;
+          line-height: 1;
+          padding: 12px;
+          margin: -12px -12px -12px 0;
+          cursor: pointer;
+        }
+
+        .modal-desc {
+          font-size: 13px;
+          color: var(--text-secondary);
+          margin-bottom: 20px;
+          line-height: 1.5;
+        }
+
+        .modal-footer {
+          display: flex;
+          align-items: center;
+          justify-content: flex-end;
+          gap: 12px;
+          margin-top: 24px;
+        }
+
         .planning-view-container {
           display: flex;
           flex-direction: column;
