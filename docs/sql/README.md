@@ -88,7 +88,7 @@ Cobradas por `test/issue-195-guarda-codificacao.test.js`:
 - **UTF-8 válido, sem BOM.**
 - **Início:** só comentários `--` e linhas vazias e, em seguida, `begin;` e a guarda de codificação, copiados sem nenhuma alteração da migração mais recente.
 - **Fim:** `commit;` como última linha.
-- **Nome:** `NNN_descricao.sql`, com três dígitos, na raiz de `docs/sql/`. O nome não isenta das regras, mas é por ele que o `.gitattributes` reconhece o arquivo.
+- **Nome:** `NNN_descricao.sql`, com três dígitos, na raiz de `docs/sql/`. O nome não isenta das regras.
 
 **O miolo SQL não é conferido por teste e depende de revisão humana.** Conferir que não há `commit` intermediário, mudança de `client_encoding`, variável `:nome` do `psql` nem comentário de bloco aberto.
 
