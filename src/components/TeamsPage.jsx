@@ -1257,7 +1257,7 @@ export default function TeamsPage({ onBack, onTeamOpPendingChange }) {
               <Users size={22} color="var(--primary, #2563eb)" /> Gestão de Ministérios &amp; Equipes
             </h1>
             <p style={{ margin: 0, fontSize: '0.85rem', color: 'var(--text-secondary)' }}>
-              Fonte real e operacional de equipes, funções técnicas e qualificações homologadas (PRD 3 e 4).
+              Fonte real e operacional de equipes, funções técnicas e qualificações homologadas.
             </p>
           </div>
 

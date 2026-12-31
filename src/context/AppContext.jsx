@@ -1032,7 +1032,7 @@ export function AppProvider({
       if (existingInRoster) {
         return {
           hasConflict: true,
-          reason: `Bloqueio Litúrgico (PRD 5.2): ${member.name} já está escalado(a) como "${existingInRoster.role}" no mesmo bloco de Louvor. Não é permitido acumular funções entre canto, instrumentos e dança no mesmo louvor.`,
+          reason: `Bloqueio Litúrgico: ${member.name} já está escalado(a) como "${existingInRoster.role}" no mesmo bloco de Louvor. Não é permitido acumular funções entre canto, instrumentos e dança no mesmo louvor.`,
           eligibleCandidates: members.filter(m =>
             m.active &&
             m.id !== memberId &&
@@ -1059,7 +1059,7 @@ export function AppProvider({
           hasConflict: false, // Conflito de apoio é SINAL: não bloqueia a alocação!
           hasScaleSignal: true,
           isLiturgicalBlock: false,
-          signalReason: `Sinal de Conflito de Escala (PRD §5.2 / M24 & Issue #29 CA03): ${prepConflict.reason}`,
+          signalReason: `Sinal de Conflito de Escala: ${prepConflict.reason}`,
           scaleConflict: prepConflict,
         };
       }
@@ -1079,7 +1079,7 @@ export function AppProvider({
     if (act.status === "em_execucao" && !isLiturgyLeader) {
       return {
         success: false,
-        error: "Bloqueio (PRD 8 / M21): Durante a execução da atividade, a substituição fica exclusivamente com o Líder da Liturgia."
+        error: "Bloqueio: Durante a execução da atividade, a substituição fica exclusivamente com o Líder da Liturgia."
       };
     }
 

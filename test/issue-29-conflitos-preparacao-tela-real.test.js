@@ -258,7 +258,7 @@ describe('Issue #29 (CA03 e CA04) — Conflitos de Escala com Preparação Antec
     const btnM22 = root.find(node =>
       node.props.className &&
       node.props.className.includes('btn-warning') &&
-      node.props.children === 'Testar Conflito (M22)'
+      node.props.children === 'Testar Conflito'
     );
     assert.ok(btnM22, 'Botão Testar Conflito (M22) deve existir');
 
@@ -270,7 +270,7 @@ describe('Issue #29 (CA03 e CA04) — Conflitos de Escala com Preparação Antec
     const modalTitle = root.find(node => node.props.className === 'modal-title');
     assert.ok(modalTitle, 'Modal de Bloqueio Litúrgico (M22) deve ser aberto');
     const modalJson = JSON.stringify(renderer.toJSON());
-    assert.match(modalJson, /Bloqueio de Conflito de Escala \(PRD 5\.2\)/);
+    assert.match(modalJson, /Bloqueio de Conflito de Escala/);
 
     // A alocação cumulativa foi terminantemente bloqueada (Beatriz não foi adicionada como Canto)
     const evt = appCtx.events.find(e => e.id === 'evt-m22');

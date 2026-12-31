@@ -12,6 +12,7 @@ import { AppProvider, AppContext } from '../context/AppContext';
 import { Church, PlusCircle, ShieldAlert, Loader2, AlertCircle, Mail, RefreshCw, Clock, Users, Calendar, Layers } from 'lucide-react';
 import { checkChurchCreationEligibility, loadPendingChurchCommand } from '../utils/churchCommandService';
 import { loadAccessRequestMarker, removeAccessRequestMarker } from '../utils/invitationCommandService';
+import { useViewHistory } from '../utils/useViewHistory';
 
 function AppContextWrapper({ children }) {
   const existingContext = React.useContext(AppContext);
@@ -43,8 +44,8 @@ function AppContextWrapper({ children }) {
  */
 export default function ChurchHomePage() {
   const { session, sessionId, churchAccess, availableAccesses, selectChurch, signOut, refreshAccess, recordCreationConfirmation, reloadChurchAccess } = useAuth();
-  const [currentView, setCurrentView] = useState('home');
   const [churchSwitchDisabled, setChurchSwitchDisabled] = useState(false);
+  const [currentView, setCurrentView] = useViewHistory(churchSwitchDisabled);
   const [isCreateModalOpen, setIsCreateModalOpen] = useState(false);
 
   // Consulta de elegibilidade global para membros básicos

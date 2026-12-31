@@ -345,7 +345,7 @@ describe('Issue #51: Integração de Cadastros e Planejamento à Jornada Autenti
 
     const json = JSON.stringify(renderer.toJSON());
     assert.match(json, /Indisponibilidade de Serviços de Cadastros no Supabase/);
-    assert.match(json, /migrações 020 a 023/);
+    assert.match(json, /Parte dos dados do servidor não está disponível/);
   });
 
   test('CA06: Ausência total de dados e personas fictícias na sessão real', async () => {

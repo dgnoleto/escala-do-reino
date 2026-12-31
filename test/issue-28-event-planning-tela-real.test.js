@@ -1114,7 +1114,7 @@ describe('Issue #28 — Tela Real de Planejamento (Listagem, Fuso, Recibo, Opç�
     });
   });
 
-  describe('4.6 Opção B na tela e no contexto + 4.7 Catálogo de tipos vazio', () => {
+  describe('4.6 Opção B na tela e no contexto + 4.7 Igreja sem tipos cadastrados (#208)', () => {
     function makeRemoteClient({ eventTypes = [{ id: 't1', name: 'Culto', active: true }], rpcCalls = [], liturgyLeaders = [{ member_id: 'carlos', display_name: 'Carlos Oliveira', created_at: '2026-12-12T10:00:00Z', updated_at: '2026-12-12T10:00:00Z' }] } = {}) {
       return {
         rpc: async (fn, params) => {
@@ -1281,7 +1281,7 @@ describe('Issue #28 — Tela Real de Planejamento (Listagem, Fuso, Recibo, Opç�
       assert.equal(adminCalls.filter(c => c.fn === 'create_church_event_edition').length, 1);
     });
 
-    test('4.7 catálogo de tipos vazio em ambiente conectado bloqueia criação e não oferece Celebração Geral', async () => {
+    test('4.7 (#208) igreja sem tipos nem modelos cria culto do tipo "Culto", sem data antiga', async () => {
       const rpcCalls = [];
       let adminTree;
       await act(async () => {
@@ -1291,22 +1291,138 @@ describe('Issue #28 — Tela Real de Planejamento (Listagem, Fuso, Recibo, Opç�
           )
         );
       });
+      const byId = (id) => adminTree.root.find(n => typeof n.type === 'string' && n.props?.id === id);
+      const change = (id, value) => act(async () => { byId(id).props.onChange({ target: { value } }); });
 
-      const openBtn = adminTree.root.find(n => n.type === 'button' && n.props?.id === 'btn-open-create-event-modal');
+      await act(async () => { byId('btn-open-create-event-modal').props.onClick(); });
+
+      assert.equal(byId('event-type').props.value, 'Culto');
+      assert.deepEqual(byId('event-type').findAll(n => n.type === 'option').map(o => o.props.value), ['Culto']);
+      assert.equal(byId('event-template').props.value, '');
+      assert.equal(byId('btn-submit-create-event').props.disabled, false);
+
+      const today = new Intl.DateTimeFormat('en-CA', { timeZone: 'America/Sao_Paulo' }).format(new Date());
+      assert.equal(byId('event-start-date').props.value, today);
+      assert.equal(byId('event-end-date').props.value, today);
+
+      // O término acompanha o início enquanto as datas forem iguais; depois de separadas, não muda
+      await change('event-start-date', '2027-01-10');
+      assert.equal(byId('event-end-date').props.value, '2027-01-10');
+      await change('event-end-date', '2027-01-11');
+      await change('event-start-date', '2027-01-09');
+      assert.equal(byId('event-end-date').props.value, '2027-01-11');
+      await change('event-end-date', '2027-01-09');
+
+      await change('event-title', 'Primeiro Culto da Igreja');
+      const form = adminTree.root.find(n => n.type === 'form' && n.findAll(c => c.props?.id === 'btn-submit-create-event').length > 0);
+      await act(async () => { await form.props.onSubmit({ preventDefault() {} }); });
+
+      const createCalls = rpcCalls.filter(c => c.fn === 'create_church_event_edition');
+      assert.equal(createCalls.length, 1);
+      assert.equal(createCalls[0].params.p_event_type, 'Culto');
+      assert.equal(rpcCalls.filter(c => c.fn === 'create_event_item').length, 0);
+      await act(async () => { adminTree.unmount(); });
+    });
+  });
+
+  describe('#208 Tipo cadastrado pelo administrador filtra os modelos', () => {
+    test('lista só tipos ativos, começa em Culto e mostra apenas os modelos do tipo escolhido', async () => {
+      const templates = [
+        { id: 'm-culto', name: 'Culto de Domingo', event_type_id: 't-culto', active: true },
+        { id: 'm-curso', name: 'Aula de Curso', event_type_id: 't-curso', active: true },
+        { id: 'm-livre', name: 'Sem Tipo', event_type_id: null, active: true },
+        { id: 'm-inativo', name: 'Culto Antigo', event_type_id: 't-culto', active: false },
+      ];
+      const client = {
+        rpc: async (fn, params) => {
+          if (fn === 'list_church_events') return { data: [{ events: [], total_count: 0 }], error: null };
+          if (fn === 'list_event_types') {
+            return { data: [
+              { id: 't-curso', name: 'Curso', active: true },
+              { id: 't-culto', name: 'Culto', active: true },
+              { id: 't-velho', name: 'Vigília', active: false },
+            ], error: null };
+          }
+          if (fn === 'list_service_templates') return { data: templates, error: null };
+          if (fn === 'get_service_template') {
+            const found = templates.find(t => t.id === params.p_template_id);
+            return { data: { ...found, activities: [{ id: `${found.id}-a1`, title: 'Abertura', category: 'Liturgia', planned_duration_minutes: 10, display_order: 1 }], parallel_services: [] }, error: null };
+          }
+          return { data: [], error: null };
+        },
+      };
+      let tree;
       await act(async () => {
-        openBtn.props.onClick();
+        tree = TestRenderer.create(
+          React.createElement(AppProvider, { initialUserId: 'marcos', churchId: CHURCH_ID, supabaseClient: client },
+            React.createElement(PlanningView)
+          )
+        );
       });
+      const byId = (id) => tree.root.find(n => typeof n.type === 'string' && n.props?.id === id);
+      const optionsOf = (id) => byId(id).findAll(n => n.type === 'option').map(o => o.props.value).filter(Boolean);
 
-      const typeSelect = adminTree.root.find(n => n.type === 'select' && n.props?.id === 'event-type');
-      const optionTexts = typeSelect.findAll(n => n.type === 'option').map(o => o.props.value);
-      assert.equal(optionTexts.includes('Celebração Geral'), false);
+      await act(async () => { byId('btn-open-create-event-modal').props.onClick(); });
+      assert.deepEqual(optionsOf('event-type'), ['Curso', 'Culto']);
+      assert.equal(byId('event-type').props.value, 'Culto');
+      assert.deepEqual(optionsOf('event-template'), ['m-culto', 'm-livre']);
 
-      const emptyNotice = adminTree.root.findAll(n => n.props?.id === 'event-type-empty-notice');
-      assert.equal(emptyNotice.length, 1);
+      await act(async () => { byId('event-template').props.onChange({ target: { value: 'm-culto' } }); });
+      await act(async () => { byId('event-type').props.onChange({ target: { value: 'Curso' } }); });
+      assert.equal(byId('event-template').props.value, '', 'trocar o tipo limpa o modelo escolhido');
+      assert.deepEqual(optionsOf('event-template'), ['m-curso', 'm-livre']);
+      await act(async () => { tree.unmount(); });
+    });
+  });
 
-      const submitBtn = adminTree.root.find(n => n.type === 'button' && n.props?.id === 'btn-submit-create-event');
-      assert.equal(submitBtn.props.disabled, true);
-      assert.equal(rpcCalls.filter(c => c.fn === 'create_church_event_edition').length, 0);
+  describe('#208 Fechamento da janela após criar o culto', () => {
+    async function createWithTemplate({ failItems }) {
+      const tpl = { id: 'm1', name: 'Modelo', event_type_id: null, active: true };
+      let seq = 0;
+      const client = {
+        rpc: async (fn, params) => {
+          if (fn === 'list_church_events') return { data: [{ events: [], total_count: 0 }], error: null };
+          if (fn === 'list_service_templates') return { data: [tpl], error: null };
+          if (fn === 'get_service_template') {
+            return { data: { ...tpl, activities: [{ id: 'a1', title: 'Abertura', category: 'Liturgia', planned_duration_minutes: 10, display_order: 1 }], parallel_services: [] }, error: null };
+          }
+          if (fn === 'create_church_event_edition') return canonicalCreateEventReceipt(params, 'ev-208');
+          if (fn === 'create_event_item') {
+            if (failItems) return { data: null, error: { code: 'P0020', message: 'recusado' } };
+            const id = `item-${++seq}`;
+            return { data: [{ id: `rec-${seq}`, command_id: params.p_command_id, action: 'create_event_item', church_id: params.p_church_id, result_entity_id: id, result_payload: { item_id: id, event_id: params.p_event_id }, created_at: '2026-12-29T00:00:00Z' }], error: null };
+          }
+          return { data: [], error: null };
+        },
+      };
+      let tree;
+      await act(async () => {
+        tree = TestRenderer.create(
+          React.createElement(AppProvider, { initialUserId: 'marcos', churchId: CHURCH_ID, supabaseClient: client },
+            React.createElement(PlanningView)
+          )
+        );
+      });
+      const find = (id) => tree.root.findAll(n => typeof n.type === 'string' && n.props?.id === id);
+      const change = (id, value) => act(async () => { find(id)[0].props.onChange({ target: { value } }); });
+      await act(async () => { find('btn-open-create-event-modal')[0].props.onClick(); });
+      await change('event-title', 'Culto domingo');
+      await change('event-template', 'm1');
+      const form = tree.root.find(n => n.type === 'form' && n.findAll(c => c.props?.id === 'btn-submit-create-event').length > 0);
+      await act(async () => { await form.props.onSubmit({ preventDefault() {} }); });
+      await act(async () => { await new Promise(resolve => setTimeout(resolve, 1700)); });
+      const open = find('btn-submit-create-event').length > 0;
+      const text = JSON.stringify(tree.toJSON());
+      await act(async () => { tree.unmount(); });
+      return { open, text };
+    }
+
+    test('fecha sozinha quando tudo foi gravado e continua aberta quando faltou gravar etapa', async () => {
+      const ok = await createWithTemplate({ failItems: false });
+      assert.equal(ok.open, false);
+      const partial = await createWithTemplate({ failItems: true });
+      assert.equal(partial.open, true);
+      assert.match(partial.text, /nem todos os itens foram gravados/i);
     });
   });
 
