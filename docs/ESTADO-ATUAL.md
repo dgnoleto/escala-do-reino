@@ -1,6 +1,13 @@
 # Estado atual — Escala do Reino
 
-Atualização do checkpoint local: 28/12/2026 (checkpoint atual, no topo). As versões de main e provas históricas abaixo conservam a data de sua conferência original. Este documento resume o estado conhecido e deve ser atualizado a cada entrega relevante. Relatórios históricos preservam os fatos de sua própria data; consultar também as issues abertas.
+Atualização do checkpoint local: 31/12/2026 (checkpoint atual, no topo). As versões de main e provas históricas abaixo conservam a data de sua conferência original. Este documento resume o estado conhecido e deve ser atualizado a cada entrega relevante. Relatórios históricos preservam os fatos de sua própria data; consultar também as issues abertas.
+
+## Atualização de 31/12/2026
+
+- **Migrações `032`, `033`, `034` e `035` aplicadas no piloto (`jvpctgqudvjealzileib`)**, com autorização expressa do PO. As conferências de antes e de depois aprovaram 36 de 36 itens. Registro, com a verificação de tela, os desvios e o que não foi verificado, em [`docs/historico/2026-12-31-janela-032-035-piloto.md`](historico/2026-12-31-janela-032-035-piloto.md).
+- **"Excluir função" e "Inativar função" funcionam no piloto**, conferidas na tela. Isto supera a leitura de catálogo de 28/12/2026 registrada abaixo.
+
+---
 
 ## Atualização de 28/12/2026
 
