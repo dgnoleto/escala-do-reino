@@ -82,6 +82,19 @@ describe('Issue #87 — tela de Planejamento', () => {
     assert.equal(device.ref.app.event.activities.length, 2);
   });
 
+  test('sem a lista de membros, os responsáveis aparecem pelo nome que vem na programação', async () => {
+    const who = { nominal_leader_member_id: '77777777-7777-4777-8777-777777777777', nominal_leader_name: 'Gilbson' };
+    const server = createServer();
+    Object.assign(server.items[0], who);
+    server.items.push({
+      ...server.items[1], ...who, id: '88888888-8888-4888-8888-888888888888', title: 'Transmissão', item_nature: 'parallel_support',
+    });
+    const device = await openDevice(server);
+    act(() => { device.ref.app.setMembers([]); });
+    assert.equal(textOf(device.root.findByProps({ className: 'planning-act-meta' })), 'Direção no altar: Gilbson');
+    assert.equal(textOf(device.root.findByProps({ className: 'parallel-service-leader' })), 'Responsável: Gilbson');
+  });
+
   for (const late of ['antes', 'depois']) {
     test(`três consultas do mesmo culto: a primeira resposta, chegando ${late} da vigente, não vale`, async () => {
       const device = await openDevice(createServer());
