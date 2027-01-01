@@ -171,6 +171,7 @@ export function AppProvider({
   // Mapa de requisições ativas de carregamento indexado por churchId:eventId
   const programLoadRequestsRef = useRef(new Map());
   const programLoadSeqRef = useRef(0);
+  const assignmentLoadSeqsRef = useRef(new Map());
   const currentEventIdRef = useRef(null);
   // Comando de criação de edição sem confirmação do servidor, para evitar duplicação (Issue #28)
   const pendingCreateEventCommandRef = useRef(null);
@@ -3270,6 +3271,8 @@ export function AppProvider({
         }
 
         if (!res.success) {
+          // Escalas pedidas antes da recusa também deixam de valer
+          if (res.accessDenied) assignmentLoadSeqsRef.current.delete(key);
           setEvents(prev => prev.map(ev => ev.id === eventId
             ? {
               ...ev,
@@ -3410,9 +3413,16 @@ export function AppProvider({
     if (!effectiveClient || !cid || !eventId || authContext?.isLocalAuth) {
       return { success: true, inMemory: true, assignments: [] };
     }
+    // Só a consulta mais recente do culto atualiza as escalas (#87)
+    const key = `${cid}:${eventId}`;
+    const seq = ++programLoadSeqRef.current;
+    assignmentLoadSeqsRef.current.set(key, seq);
     try {
       const assignments = await getEventAssignmentsRemote(effectiveClient, cid, eventId);
-      setEvents(prev => prev.map(ev => ev.id === eventId && !ev.programAccessDenied ? { ...ev, assignments } : ev));
+      if (assignmentLoadSeqsRef.current.get(key) !== seq) {
+        return { success: false, error: 'Consulta substituída por solicitação mais recente.' };
+      }
+      setEvents(prev => prev.map(ev => ev.id === eventId ? { ...ev, assignments } : ev));
       return { success: true, assignments };
     } catch (err) {
       return { success: false, error: err.message || 'Falha ao consultar alocações da edição.' };

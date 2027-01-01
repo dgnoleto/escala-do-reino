@@ -116,6 +116,46 @@ describe('Issue #87 — tela de Planejamento', () => {
     });
   }
 
+  // Consultas de escala com resposta controlada; n identifica a alocação devolvida
+  const controlAssignments = (device) => {
+    const { rpc } = device.server.client;
+    const pending = [];
+    device.server.client.rpc = (fn, p) => (fn === 'list_event_assignments'
+      ? new Promise(resolve => { pending.push(resolve); }) : rpc(fn, p));
+    const id = device.ref.app.event.id;
+    return {
+      pending,
+      load: () => act(async () => { device.ref.app.loadEventAssignments(id); }),
+      answer: (k, n) => act(async () => { pending[k]({ data: [{ assignments: [{ id: `escala-${n}`, status: 'active' }] }], error: null }); }),
+      ids: () => (device.ref.app.event.assignments || []).map(a => a.id),
+    };
+  };
+
+  test('escalas em ordem inversa: a resposta antiga não substitui a mais recente', async () => {
+    const device = await openDevice(createServer());
+    const scale = controlAssignments(device);
+    await scale.load();
+    await scale.load();
+    await scale.answer(1, 'nova');
+    assert.deepEqual(scale.ids(), ['escala-nova']);
+    await scale.answer(0, 'antiga');
+    assert.deepEqual(scale.ids(), ['escala-nova']);
+  });
+
+  test('escalas pedidas antes da recusa não voltam, nem quando o acesso é reconquistado', async () => {
+    let answer = null;
+    const device = await openDevice(withProgram(createServer(), () => answer));
+    const scale = controlAssignments(device);
+    const reload = () => act(async () => { await device.ref.app.loadEventProgram(device.ref.app.event.id, null, { force: true }); });
+    await scale.load();
+    answer = { data: null, error: denied };
+    await reload();
+    answer = null;
+    await reload();
+    await scale.answer(0, 'antiga');
+    assert.deepEqual(scale.ids(), []);
+  });
+
   test('ao ganhar acesso, recarregar mostra a programação', async () => {
     let answer = { data: null, error: denied };
     const device = await openDevice(withProgram(createServer(), () => answer));
