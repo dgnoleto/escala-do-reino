@@ -171,7 +171,7 @@ Verificar conflitos ao montar ou substituir na escala e após mudanças de horá
 
 **Quem pode ser escalado (decidido em 10/12/2026, Issue #31):** basta o vínculo ativo com a equipe. A aptidão orienta a escolha, mostrando primeiro quem tem a função, e não bloqueia. Isso vale também para a substituição (seção 8). Conflito de escala continua bloqueando.
 
-**Escala pela tela (Issue #31):** administrador ou líder da equipe escala e retira pessoas da própria equipe antes de o culto começar, com a programação em rascunho ou publicada. Conflitos criados depois, por mudança na programação, aparecem na guia Escala com compromisso, intervalo e liderança; ninguém é trocado automaticamente. Ser escalado não registra presença nem aceite.
+**Escala pela tela (Issue #31):** administrador ou líder da equipe escala e retira pessoas da própria equipe antes de o culto começar, com a programação em rascunho ou publicada. Conflitos criados depois, por mudança na programação, aparecem na guia Escala com compromisso, intervalo e liderança; ninguém é trocado automaticamente. Uma etapa ou um apoio pode ter mais de uma equipe, como Louvor e Dança juntos: a guia separa as pessoas por equipe e oferece adicionar outra. Ser escalado não registra presença nem aceite.
 
 A resolução de conflitos já existentes após mudança da programação e a forma de negociação entre equipes ainda precisam de detalhamento; o motor amplo de regras configuráveis fica para evolução futura.
 
