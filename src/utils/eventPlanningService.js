@@ -1061,9 +1061,28 @@ export function toPlanningEventFromServer(ev, fallbackTimezone = DEFAULT_TIMEZON
     parallelServices: [],
     checklist: [],
     internalAlerts: [],
+    // Sem a SQL 039 o servidor não manda o campo, e ninguém conta como participante
+    callerParticipates: ev.caller_participates === true,
     loadedFromServer: true,
     activitiesKnownInSession: false,
   };
+}
+
+/**
+ * Culto em que o Planejamento abre (Issue #229), entre os de que a pessoa participa: o em andamento,
+ * o próximo ou, se todos já passaram, o mais recente. Cancelado só abre se todos os dela estiverem.
+ * Quem não participa de nenhum abre no primeiro da lista, que vem do mais distante para o mais antigo.
+ */
+export function pickInitialEventId(events = [], nowMs = Date.now()) {
+  const mine = events.filter(ev => ev.callerParticipates);
+  const valid = mine.filter(ev => ev.serverStatus !== 'cancelled');
+  const upcoming = valid.filter(ev => ev.serverStatus === 'scheduled' && Date.parse(ev.plannedEndAt) > nowMs);
+  const chosen = valid.find(ev => ev.serverStatus === 'in_progress')
+    || upcoming[upcoming.length - 1]
+    || valid[0]
+    || mine[0]
+    || events[0];
+  return chosen?.id ?? null;
 }
 
 /**

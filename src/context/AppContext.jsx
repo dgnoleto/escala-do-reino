@@ -90,6 +90,7 @@ import {
   extractChurchEventsFromRpc,
   toPlanningEventFromServer,
   mergeServerEventsWithSession,
+  pickInitialEventId,
   generateCommandUuid,
   calculateParallelServiceWindow,
   checkScaleConflictWithParallelPrep,
@@ -513,7 +514,7 @@ export function AppProvider({
               // mantém o que esta sessão já conhece do mesmo evento e deixa o restante como não informado.
               setEvents(prev => mergeServerEventsWithSession(mappedEvents, prev));
               setCurrentEventId(prevId => (
-                mappedEvents.some(ev => ev.id === prevId) ? prevId : mappedEvents[0].id
+                mappedEvents.some(ev => ev.id === prevId) ? prevId : pickInitialEventId(mappedEvents)
               ));
             } else {
               setEvents([]);
