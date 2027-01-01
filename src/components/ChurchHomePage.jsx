@@ -128,14 +128,14 @@ export default function ChurchHomePage() {
   const showPlanning = isAdmin || planningAccess === 'allowed';
 
   useEffect(() => {
-    // Consulta de novo a cada volta à tela inicial, porque a escala pode ter mudado
+    // Cada visita à tela inicial faz a própria consulta. Ao sair, a resposta é descartada, porque a escala pode mudar
     if (isAdmin || !supabase || !churchId || currentView !== 'home') return undefined;
     let isMounted = true;
     const answer = (status) => { if (isMounted) setPlanningAnswer({ key: planningKey, status }); };
     canOpenEventPlanningRemote(supabase, churchId)
       .then((allowed) => answer(allowed ? 'allowed' : 'denied'))
       .catch(() => answer('failed'));
-    return () => { isMounted = false; };
+    return () => { isMounted = false; setPlanningAnswer(null); };
   }, [isAdmin, churchId, planningKey, planningCheck, currentView]);
 
   const profileLabel = isAdmin ? 'Administrador' : 'Membro';

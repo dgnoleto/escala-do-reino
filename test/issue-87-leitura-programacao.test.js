@@ -82,6 +82,40 @@ describe('Issue #87 — tela de Planejamento', () => {
     assert.equal(device.ref.app.event.activities.length, 2);
   });
 
+  for (const late of ['antes', 'depois']) {
+    test(`três consultas do mesmo culto: a primeira resposta, chegando ${late} da vigente, não vale`, async () => {
+      const device = await openDevice(createServer());
+      const { rpc } = device.server.client;
+      const first = device.ref.app.event.id;
+      const old = await rpc('get_event_program', {});
+      const pending = [];
+      device.server.client.rpc = (fn, p) => (fn === 'get_event_program'
+        ? new Promise(resolve => { pending.push(resolve); }) : rpc(fn, p));
+      const select = () => act(async () => { device.ref.app.selectEvent(first); });
+      const answer = (n, value) => act(async () => { pending[n](value); });
+
+      await select();
+      await select();
+      await answer(1, old);
+      assert.equal(device.has('tab-planning-etapas'), true);
+      await select();
+      assert.equal(pending.length, 3);
+
+      if (late === 'antes') {
+        await answer(0, old);
+        assert.equal(device.has('notice-program-checking'), true);
+        assert.equal(device.has('tab-planning-etapas'), false);
+        assert.equal(device.ref.app.event.isProgramLoading, true);
+      }
+      await answer(2, { data: null, error: denied });
+      if (late === 'depois') await answer(0, old);
+      assert.equal(device.has('notice-program-access-denied'), true);
+      assert.equal(device.has('tab-planning-etapas'), false);
+      assert.deepEqual(device.ref.app.event.activities, []);
+      assert.equal(device.ref.app.event.isProgramLoading, false);
+    });
+  }
+
   test('ao ganhar acesso, recarregar mostra a programação', async () => {
     let answer = { data: null, error: denied };
     const device = await openDevice(withProgram(createServer(), () => answer));
@@ -115,6 +149,28 @@ describe('Issue #87 — tela inicial', () => {
     await home.goHome();
     assert.equal(home.has('btn-goto-planning'), true);
     assert.equal(home.planningCalls.length, 3);
+    await home.unmount();
+  });
+
+  test('enquanto a consulta da visita atual não volta, a autorização antiga não mostra o atalho', async () => {
+    const pending = [];
+    const home = await mountHome({ planning: () => new Promise(resolve => { pending.push(resolve); }) });
+    const answer = (n, data) => act(async () => { pending[n]({ data, error: null }); });
+    assert.equal(home.has('btn-goto-planning'), false);
+    await answer(0, true);
+    assert.equal(home.has('btn-goto-planning'), true);
+    await home.click('btn-goto-teams');
+    await home.goHome();
+    assert.equal(home.has('btn-goto-planning'), false);
+    assert.doesNotMatch(home.text(), /programações de cultos/);
+    // Sai e volta com a segunda ainda pendente: ela não responde pela terceira
+    await home.click('btn-goto-teams');
+    await home.goHome();
+    await answer(1, true);
+    assert.equal(home.has('btn-goto-planning'), false);
+    await answer(2, false);
+    assert.equal(home.has('btn-goto-planning'), false);
+    assert.equal(home.has('notice-planning-access-failed'), false);
     await home.unmount();
   });
 

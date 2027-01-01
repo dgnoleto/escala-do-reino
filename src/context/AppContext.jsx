@@ -170,6 +170,7 @@ export function AppProvider({
   const leaderAssignInFlightRef = useRef(new Map());
   // Mapa de requisições ativas de carregamento indexado por churchId:eventId
   const programLoadRequestsRef = useRef(new Map());
+  const programLoadSeqRef = useRef(0);
   const currentEventIdRef = useRef(null);
   // Comando de criação de edição sem confirmação do servidor, para evitar duplicação (Issue #28)
   const pendingCreateEventCommandRef = useRef(null);
@@ -3253,7 +3254,9 @@ export function AppProvider({
       return existingReq.promise;
     }
 
-    const nextSeq = (existingReq?.seq || 0) + 1;
+    // Número único por consulta: só a mais recente do culto pode mudar a tela, chegue a resposta quando chegar (#87)
+    const nextSeq = ++programLoadSeqRef.current;
+    const isCurrent = () => programLoadRequestsRef.current.get(key)?.seq === nextSeq;
 
     setEvents(prev => prev.map(ev => ev.id === eventId
       ? { ...ev, isProgramLoading: true, programLoadError: null, programAccessDenied: false }
@@ -3262,8 +3265,7 @@ export function AppProvider({
     const loadPromise = (async () => {
       try {
         const res = await getEventProgramRemote(effectiveClient, cid, eventId);
-        const currentEntry = programLoadRequestsRef.current.get(key);
-        if (!currentEntry || nextSeq < currentEntry.seq) {
+        if (!isCurrent()) {
           return { success: false, error: 'Carregamento substituído por solicitação mais recente.' };
         }
 
@@ -3384,16 +3386,14 @@ export function AppProvider({
           parallelServices
         };
       } catch (err) {
-        const currentEntry = programLoadRequestsRef.current.get(key);
-        if (currentEntry && nextSeq >= currentEntry.seq) {
+        if (isCurrent()) {
           setEvents(prev => prev.map(ev => ev.id === eventId
             ? { ...ev, programLoadError: err.message, activitiesKnownInSession: false }
             : ev));
         }
         return { success: false, error: err.message };
       } finally {
-        const currentEntry = programLoadRequestsRef.current.get(key);
-        if (currentEntry && currentEntry.seq === nextSeq) {
+        if (isCurrent()) {
           programLoadRequestsRef.current.delete(key);
           setEvents(prev => prev.map(ev => ev.id === eventId ? { ...ev, isProgramLoading: false } : ev));
         }
@@ -3412,7 +3412,7 @@ export function AppProvider({
     }
     try {
       const assignments = await getEventAssignmentsRemote(effectiveClient, cid, eventId);
-      setEvents(prev => prev.map(ev => ev.id === eventId ? { ...ev, assignments } : ev));
+      setEvents(prev => prev.map(ev => ev.id === eventId && !ev.programAccessDenied ? { ...ev, assignments } : ev));
       return { success: true, assignments };
     } catch (err) {
       return { success: false, error: err.message || 'Falha ao consultar alocações da edição.' };
