@@ -47,7 +47,8 @@ function AssignModal({ item, teams, assigned, disabled, onClose }) {
     teams.find(t => t.id === designatedTeamId)?.id || (teams.length === 1 ? teams[0].id : '')
   );
   const [roleId, setRoleId] = useState('');
-  const [list, setList] = useState(null); // { teamId, roles, candidates }
+  const [roles, setRoles] = useState([]);
+  const [list, setList] = useState(null); // { teamId, candidates }
   const [loadError, setLoadError] = useState('');
   const [error, setError] = useState('');
   const [done, setDone] = useState('');
@@ -57,14 +58,14 @@ function AssignModal({ item, teams, assigned, disabled, onClose }) {
 
   const load = async (team) => {
     const seq = ++seqRef.current;
+    setList(null);
     setLoadError('');
     const res = await loadEventItemCandidates(item.id, team);
     if (seqRef.current !== seq) return;
-    if (res.success) setList({ teamId: team, roles: res.roles, candidates: res.candidates });
-    else {
-      setList(null);
-      setLoadError(res.error);
-    }
+    if (res.success) {
+      setRoles(res.roles);
+      setList({ teamId: team, candidates: res.candidates });
+    } else setLoadError(res.error);
   };
 
   useEffect(() => {
@@ -79,6 +80,7 @@ function AssignModal({ item, teams, assigned, disabled, onClose }) {
 
   const pick = async (person) => {
     setBusy(true);
+    setList(null);
     setError('');
     setDone('');
     const res = await assignPersonToEventItem({
@@ -119,19 +121,19 @@ function AssignModal({ item, teams, assigned, disabled, onClose }) {
             className="form-input"
             value={teamId}
             disabled={busy}
-            onChange={e => { setTeamId(e.target.value); setRoleId(''); setError(''); setDone(''); }}
+            onChange={e => { setTeamId(e.target.value); setRoles([]); setRoleId(''); setError(''); setDone(''); }}
           >
             <option value="">Escolha a equipe</option>
             {teams.map(t => <option key={t.id} value={t.id}>{t.name}</option>)}
           </select>
         </div>
 
-        {current?.roles.length > 0 && (
+        {roles.length > 0 && (
           <div className="form-group">
             <label className="form-label" htmlFor="select-roster-role">Função (opcional):</label>
             <select id="select-roster-role" className="form-input" value={roleId} disabled={busy} onChange={e => setRoleId(e.target.value)}>
               <option value="">Sem função específica</option>
-              {current.roles.map(r => <option key={r.id} value={r.id}>{r.name}</option>)}
+              {roles.map(r => <option key={r.id} value={r.id}>{r.name}</option>)}
             </select>
           </div>
         )}
@@ -139,7 +141,7 @@ function AssignModal({ item, teams, assigned, disabled, onClose }) {
         {error && <ErrorNotice id="msg-roster-assign-error">{error}</ErrorNotice>}
         <div role="status" id="msg-roster-assign-done" className="roster-done">{done}</div>
 
-        {teamId && !current && !loadError && <p className="roster-muted">Carregando pessoas da equipe…</p>}
+        {teamId && !current && !loadError && <p className="roster-muted">{busy ? 'Gravando a escala…' : 'Carregando pessoas da equipe…'}</p>}
         {loadError && (
           <>
             <ErrorNotice id="msg-roster-candidates-error">{loadError}</ErrorNotice>
@@ -183,8 +185,10 @@ function AssignModal({ item, teams, assigned, disabled, onClose }) {
 }
 
 /** Guia Escala do planejamento: pessoas de cada etapa e apoio (Issue #31). */
-export default function PlanningRosterPanel({ disabled, loadState, onReload }) {
-  const { event, teams, currentUser, isAdmin, isLiturgyLeader, isRemoteConfigured, removePersonFromEvent } = useApp();
+export default function PlanningRosterPanel({ disabled }) {
+  const {
+    event, teams, currentUser, isAdmin, isLiturgyLeader, isRemoteConfigured, loadEventAssignments, removePersonFromEvent,
+  } = useApp();
   const [modalItemId, setModalItemId] = useState(null);
   const [confirmId, setConfirmId] = useState(null);
   const [removingId, setRemovingId] = useState(null);
@@ -207,6 +211,8 @@ export default function PlanningRosterPanel({ disabled, loadState, onReload }) {
   const isScheduled = (event.serverStatus || event.status) === 'scheduled';
   const canChange = isRemoteConfigured && isScheduled && manageableTeams.length > 0;
 
+  // Sem a resposta da consulta atual não há nomes nem conflitos na tela
+  const isReady = !isRemoteConfigured || event.assignmentsStatus === 'ready';
   const active = (event.assignments || []).filter(isActiveAssignment);
   const items = [
     ...(event.activities || []).map(a => ({ ...a, responsibleId: a.responsibleMemberId })),
@@ -290,10 +296,10 @@ export default function PlanningRosterPanel({ disabled, loadState, onReload }) {
       {isRemoteConfigured && isScheduled && isLiturgyLeader && !canChange && (
         <p className="roster-muted">Quem escala é o líder de cada equipe ou a administração.</p>
       )}
-      {loadState.error && (
+      {event.assignmentsStatus === 'error' && (
         <>
-          <ErrorNotice id="msg-roster-load-error">{loadState.error} A escala abaixo pode estar desatualizada.</ErrorNotice>
-          <button type="button" className="btn btn-sm btn-secondary" style={{ marginBottom: '12px' }} onClick={onReload}>Tentar de novo</button>
+          <ErrorNotice id="msg-roster-load-error">Não foi possível carregar a escala: {event.assignmentsError}</ErrorNotice>
+          <button type="button" className="btn btn-sm btn-secondary" style={{ marginBottom: '12px' }} onClick={() => loadEventAssignments(event.id)}>Tentar de novo</button>
         </>
       )}
       {error && <ErrorNotice id="msg-roster-error">{error}</ErrorNotice>}
@@ -307,8 +313,8 @@ export default function PlanningRosterPanel({ disabled, loadState, onReload }) {
         </div>
       )}
 
-      {loadState.loading && !event.assignments && <p className="roster-muted">Carregando a escala…</p>}
-      {items.length === 0 && general.length === 0 && !loadState.loading && !loadState.error && (
+      {event.assignmentsStatus === 'loading' && <p className="roster-muted">Carregando a escala…</p>}
+      {items.length === 0 && general.length === 0 && isReady && (
         <p id="msg-roster-empty" className="roster-muted">
           {seesAll ? 'Cadastre primeiro as etapas ou os apoios deste culto.' : 'Você não está na escala deste culto.'}
         </p>
@@ -336,7 +342,7 @@ export default function PlanningRosterPanel({ disabled, loadState, onReload }) {
             </div>
             {people.length > 0
               ? <ul>{people.map(a => renderPerson(a, item))}</ul>
-              : event.assignments && <p className="roster-muted">Ninguém escalado ainda.</p>}
+              : isReady && <p className="roster-muted">Ninguém escalado ainda.</p>}
           </section>
         ))}
         {general.length > 0 && (

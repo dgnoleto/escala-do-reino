@@ -157,19 +157,10 @@ export default function PlanningView({ onBack } = {}) {
     if (top?.getBoundingClientRect?.().top < 0) top.scrollIntoView();
   }, [activeGuide]);
 
-  // Escala e Publicar releem as escalas ao abrir: a programação ou outro culto pode ter criado conflito (#31)
-  const [rosterLoad, setRosterLoad] = useState({ loading: false, error: '' });
-  const showsRoster = (activeGuide === 'escala' || activeGuide === 'publicar') && !isProgramHidden;
-  const reloadRoster = async (eventId, isStillOpen = () => true) => {
-    setRosterLoad({ loading: true, error: '' });
-    const res = await loadEventAssignments(eventId);
-    if (isStillOpen()) setRosterLoad({ loading: false, error: res.success || res.superseded ? '' : res.error });
-  };
+  // As guias que mostram a escala a releem ao abrir: o acesso de quem lê, a programação ou outro culto pode ter mudado (#31)
+  const showsRoster = ['servicos', 'escala', 'publicar'].includes(activeGuide) && !isProgramHidden;
   useEffect(() => {
-    if (!showsRoster || !isRemoteConfigured || !event?.id) return undefined;
-    let open = true;
-    reloadRoster(event.id, () => open);
-    return () => { open = false; };
+    if (showsRoster && isRemoteConfigured && event?.id) loadEventAssignments(event.id);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [showsRoster, activeGuide, isRemoteConfigured, event?.id]);
 
@@ -1686,7 +1677,7 @@ export default function PlanningView({ onBack } = {}) {
                     Intervalo ocupado nos conflitos: preparação antecedente integrada à janela do culto.
                   </div>
                 )}
-                {(isAdmin || isLiturgyLeader || isTeamLeader) && (
+                {(isAdmin || isLiturgyLeader || isTeamLeader) && (!isRemoteConfigured || event.assignments) && (
                   <div style={{ fontSize: '12px', color: 'var(--text-muted)' }}>
                     Pessoas escaladas: <strong>{isRemoteConfigured
                       ? activeAssignments.filter(a => a.item_id === serv.id).length
@@ -1782,8 +1773,6 @@ export default function PlanningView({ onBack } = {}) {
           <div {...guidePanelProps('escala')}>
             <PlanningRosterPanel
               disabled={isProgramMutationsDisabled}
-              loadState={rosterLoad}
-              onReload={() => reloadRoster(event.id)}
             />
           </div>
 

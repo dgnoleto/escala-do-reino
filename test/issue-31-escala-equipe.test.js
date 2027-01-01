@@ -22,7 +22,7 @@ function rosterServer() {
   ];
   server.roster = [];
   server.rosterCalls = [];
-  server.rosterReads = 0;
+  const receipts = new Map(); // como no servidor: o mesmo comando devolve o mesmo recibo
   server.conflictsOf = () => [];
   const base = server.client.rpc;
   const receipt = (p, action, entity, payload) => ({
@@ -31,9 +31,9 @@ function rosterServer() {
   });
   server.client.rpc = async (fn, p) => {
     if (fn === 'list_event_assignments') {
-      server.rosterReads++;
+      if (server.hold) await server.hold;
       if (server.rosterFail === 'leitura') return { data: null, error: { message: 'Failed to fetch' } };
-      return { data: [{ assignments: server.roster.map(a => ({ ...a, conflicts: server.conflictsOf(a) })) }], error: null };
+      return { data: [{ assignments: (server.hidden ? [] : server.roster).map(a => ({ ...a, conflicts: server.conflictsOf(a) })) }], error: null };
     }
     if (fn === 'list_event_item_candidates') {
       if (server.rosterFail === 'equipe') return { data: null, error: { code: '42501', message: 'Apenas o líder desta equipe ou administrador pode montar a escala dela.' } };
@@ -42,18 +42,21 @@ function rosterServer() {
     if (fn === 'assign_event_participant') {
       server.rosterCalls.push({ fn, ...p });
       if (server.rosterFail === 'conflito') return { data: null, error: { code: 'P0020', message: 'Pessoa já escalada em horário ou atividade incompatível: "Transmissão"' } };
-      if (server.rosterFail === 'sem chegar') throw new Error('Failed to fetch');
+      if (server.rosterFail === 'sem chegar') { server.onLost?.(); throw new Error('Failed to fetch'); }
+      if (receipts.has(p.p_command_id)) return receipts.get(p.p_command_id);
       const person = people.find(x => x.member_id === p.p_member_id);
       const row = {
         id: `asg-${server.rosterCalls.length}`, item_id: p.p_item_id, team_id: p.p_team_id, team_role_id: p.p_team_role_id,
         member_id: p.p_member_id, member_name: person.name, team_name: MUSICA.name, role_name: p.p_team_role_id ? CANTOR.name : null, status: 'active',
       };
       server.roster.push(row);
+      receipts.set(p.p_command_id, receipt(p, fn, row.id, { assignment_id: row.id }));
       if (server.rosterFail === 'resposta perdida') throw new Error('Failed to fetch');
-      return receipt(p, fn, row.id, { assignment_id: row.id });
+      return receipts.get(p.p_command_id);
     }
     if (fn === 'remove_event_participant') {
       server.rosterCalls.push({ fn, ...p });
+      if (server.rosterFail === 'retirada sem chegar') { server.onLost?.(); throw new Error('Failed to fetch'); }
       server.roster = server.roster.filter(a => a.id !== p.p_assignment_id);
       return receipt(p, fn, p.p_assignment_id, { assignment_id: p.p_assignment_id, status: 'removed' });
     }
@@ -173,31 +176,81 @@ describe('Issue #31: escala nominal da equipe', () => {
     assert.match(textOf(s.item(STEP_A)), /Ninguém escalado ainda/);
   });
 
-  test('resposta perdida: vale o que o servidor mostra na releitura', async () => {
+  test('resposta perdida: o mesmo comando é repetido e só o recibo confirma', async () => {
     const server = rosterServer();
     const s = await openRoster(server);
     await s.openModal(STEP_A);
     server.rosterFail = 'resposta perdida';
     await s.pick('ana');
     assert.match(textOf(s.byId('msg-roster-assign-done')), /Ana entrou/);
-    server.rosterFail = 'sem chegar';
-    await s.pick('bia');
-    assert.match(textOf(s.byId('msg-roster-assign-error')), /não confirmou/);
-    assert.doesNotMatch(textOf(s.item(STEP_A)), /Bia/);
+    assert.equal(server.roster.length, 1, 'repetir não duplica');
+    assert.equal(new Set(server.rosterCalls.map(c => c.p_command_id)).size, 1);
   });
 
-  test('falha ao ler avisa, mantém o que havia e permite tentar de novo', async () => {
+  test('resposta perdida: a mesma pessoa escalada por outro líder em outra função não confirma o pedido', async () => {
+    const server = rosterServer();
+    const s = await openRoster(server);
+    await s.openModal(STEP_A);
+    act(() => { s.byId('select-roster-role').props.onChange({ target: { value: CANTOR.id } }); });
+    server.rosterFail = 'sem chegar';
+    server.onLost = () => { server.roster = [row('outro', 'Ana', STEP_A, { team_role_id: 'role-violao', role_name: 'Violão' })]; };
+    await s.pick('ana');
+    assert.match(textOf(s.byId('msg-roster-assign-error')), /Não foi possível confirmar/);
+    assert.equal(textOf(s.byId('msg-roster-assign-done')), '');
+  });
+
+  test('sem confirmação, tentar de novo usa o mesmo comando; depois de retirar, é um comando novo', async () => {
+    const server = rosterServer();
+    const s = await openRoster(server);
+    await s.openModal(STEP_A);
+    server.rosterFail = 'sem chegar';
+    await s.pick('ana');
+    server.rosterFail = null;
+    await s.pick('ana');
+    const ids = () => server.rosterCalls.filter(c => c.fn === 'assign_event_participant').map(c => c.p_command_id);
+    assert.equal(new Set(ids()).size, 1);
+    assert.match(textOf(s.byId('msg-roster-assign-done')), /Ana entrou/);
+    act(() => { s.byClass(s.item(STEP_A), 'roster-remove')[0].props.onClick(); });
+    await act(async () => { await s.byClass(s.item(STEP_A), 'roster-confirm-remove')[0].props.onClick(); });
+    await s.pick('ana');
+    assert.equal(new Set(ids()).size, 2);
+    assert.match(textOf(s.item(STEP_A)), /Ana/);
+  });
+
+  test('retirada sem resposta e liderança perdida: a pessoa sumir da lista não confirma', async () => {
     const server = rosterServer();
     server.roster = [row('a1', 'Ana')];
     const s = await openRoster(server);
-    await s.go('culto');
-    server.rosterFail = 'leitura';
-    await s.go('escala');
-    assert.match(textOf(s.byId('msg-roster-load-error')), /desatualizada/);
-    assert.match(textOf(s.item(STEP_A)), /Ana/);
-    server.rosterFail = null;
+    act(() => { s.byClass(s.item(STEP_A), 'roster-remove')[0].props.onClick(); });
+    server.rosterFail = 'retirada sem chegar';
+    server.onLost = () => { server.hidden = true; };
+    await act(async () => { await s.byClass(s.item(STEP_A), 'roster-confirm-remove')[0].props.onClick(); });
+    assert.match(textOf(s.byId('msg-roster-error')), /Não foi possível confirmar/);
+    assert.equal(server.roster.length, 1);
+  });
+
+  test('sem a resposta da consulta atual, nenhum nome ou conflito aparece', async () => {
+    const server = rosterServer();
+    server.roster = [row('a1', 'Ana')];
+    server.conflictsOf = () => ['"Transmissão" (liderança: Davi)'];
+    const s = await openRoster(server, LEADER);
+    assert.match(textOf(s.root), /Ana.*Davi/);
+    for (const guide of ['servicos', 'publicar', 'escala']) {
+      await s.go('culto');
+      let release;
+      server.hold = new Promise(ok => { release = ok; });
+      await s.go(guide);
+      assert.doesNotMatch(textOf(s.root), /Ana|Davi|com conflito|Ninguém escalado/, `pendente em ${guide}`);
+      server.hold = null;
+      server.rosterFail = 'leitura';
+      await act(async () => { release(); });
+      assert.doesNotMatch(textOf(s.root), /Ana|Davi|com conflito|Ninguém escalado/, `falha em ${guide}`);
+      server.rosterFail = null;
+    }
+    assert.match(textOf(s.byId('msg-roster-load-error')), /Não foi possível carregar/);
+    assert.ok(s.byId('select-current-event'));
     await act(async () => { await s.byId('section-roster').findAll(n => n.type === 'button' && textOf(n) === 'Tentar de novo')[0].props.onClick(); });
-    assert.equal(s.has('msg-roster-load-error'), false);
+    assert.match(textOf(s.item(STEP_A)), /Ana.*Davi/);
 
     server.rosterFail = 'equipe';
     await s.openModal(STEP_A);

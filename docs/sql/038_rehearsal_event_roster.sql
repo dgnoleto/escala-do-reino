@@ -206,13 +206,48 @@ select pg_temp.ok('a auditoria guarda a escala apagada', exists (
   select 1 from app_private.audit_entries where action = 'remove_event_participant' and target_id = (select cinco from t)
     and details->>'member_id' = pg_temp.i(5)::text));
 
+-- Repetir comando exige a autoridade atual: o líder que perdeu a equipe não recebe o recibo, nem como líder do evento
+create temp table repete (rotulo text, comando text);
+insert into repete values
+  ('escalar', format('select to_jsonb(r) from public.assign_event_participant(%L, %L, %L, %L, %L, %L) r',
+    pg_temp.i(10), pg_temp.i(902), pg_temp.i(30), pg_temp.i(60), pg_temp.i(4), pg_temp.i(42))),
+  ('retirar', format('select to_jsonb(r) from public.remove_event_participant(%L, %L, %L) r',
+    pg_temp.i(10), pg_temp.i(901), (select cinco from t)));
+select pg_temp.r(4, comando) from repete;
+update app_private.events set liturgy_leader_member_id = pg_temp.i(4) where id = pg_temp.i(30);
+update app_private.teams set leader_member_id = pg_temp.i(6) where id = pg_temp.i(60);
+select pg_temp.r(4, comando, '42501') from repete;
+update app_private.teams set leader_member_id = pg_temp.i(4), status = 'inactive' where id = pg_temp.i(60);
+select pg_temp.r(4, comando, '42501') from repete;
+select pg_temp.retira(4, (select id from app_private.assignments where item_id = pg_temp.i(42) and member_id = pg_temp.i(4)), '42501');
+update app_private.teams set status = 'active' where id = pg_temp.i(60);
+select pg_temp.ok('quem continua autorizado recebe o recibo na repetição',
+  (select bool_and(pg_temp.r(p, comando) is not null) from repete, unnest(array[4]) as p));
+update app_private.event_items set status = 'in_progress' where id = pg_temp.i(42);
+select pg_temp.ok('com a etapa em andamento, a repetição segue o líder do evento',
+  pg_temp.r(4, (select comando from repete where rotulo = 'escalar')) is not null);
+update app_private.events set liturgy_leader_member_id = pg_temp.i(2) where id = pg_temp.i(30);
+select pg_temp.r(4, (select comando from repete where rotulo = 'escalar'), '42501');
+update app_private.event_items set status = 'pending' where id = pg_temp.i(42);
+
 -- Substituir também não exige aptidão, e retirar a substituta leva a substituída junto
-alter table t add column troca uuid;
-update t set troca = (pg_temp.r(4, format(
-  'select to_jsonb(r) from public.replace_event_participant(%L, %L, %L, %L, %L) r',
-  pg_temp.i(10), gen_random_uuid(), seis, pg_temp.i(4), 'Viagem'))->>'result_entity_id')::uuid;
+alter table t add column troca uuid, add column cmd_troca text;
+update app_private.assignments set notes = repeat('ã', 1700) where id = (select seis from t);
+update t set cmd_troca = format('select to_jsonb(r) from public.replace_event_participant(%L, %L, %L, %L, %L, %L) r',
+  pg_temp.i(10), pg_temp.i(903), seis, pg_temp.i(4), 'Viagem', repeat('é', 1700));
+update t set troca = (pg_temp.r(4, cmd_troca)->>'result_entity_id')::uuid;
 select pg_temp.retira(4, (select seis from t), 'P0020');
 select pg_temp.retira(4, (select troca from t));
+select pg_temp.ok('a auditoria guarda a cadeia inteira, com observações longas, ligações e datas',
+  (select count(*) filter (where details ? 'notes' and char_length(details->>'notes') = 1700) = 2
+      and count(*) filter (where details->>'replacement_assignment_id' = t.troca::text and details ? 'updated_at') = 1
+      and count(*) filter (where details->>'replaced_assignment_id' = t.seis::text) = 1
+   from app_private.audit_entries, t where action = 'remove_event_participant' and target_id in (t.seis, t.troca)));
+select pg_temp.ok('repetir a substituição depois da retirada devolve o recibo a quem lidera a equipe',
+  pg_temp.r(4, (select cmd_troca from t))->>'result_entity_id' = (select troca::text from t));
+update app_private.teams set leader_member_id = pg_temp.i(6) where id = pg_temp.i(60);
+select pg_temp.r(4, (select cmd_troca from t), '42501');
+update app_private.teams set leader_member_id = pg_temp.i(4) where id = pg_temp.i(60);
 select pg_temp.ok('etapa sem escala nenhuma volta a poder ser excluída',
   not exists (select 1 from app_private.assignments where item_id = pg_temp.i(41))
   and pg_temp.r(1, format('select to_jsonb(r) from public.remove_event_item(%L, %L, %L, %L, %L) r', pg_temp.i(10),
@@ -231,6 +266,7 @@ select pg_temp.ok('privilégios: authenticated só nas funções públicas; a re
      'public.list_event_assignments(uuid,uuid)',
      'public.list_event_item_candidates(uuid,uuid,uuid,uuid)',
      'public.remove_event_participant(uuid,uuid,uuid)']) as f)
-  and not has_function_privilege('authenticated', 'app_private.assignment_conflicts(uuid,uuid,uuid,uuid,uuid)', 'execute'));
+  and not has_function_privilege('authenticated', 'app_private.assignment_conflicts(uuid,uuid,uuid,uuid,uuid)', 'execute')
+  and not has_function_privilege('authenticated', 'app_private.can_change_roster(uuid,uuid,uuid,uuid,uuid,boolean)', 'execute'));
 
 rollback;

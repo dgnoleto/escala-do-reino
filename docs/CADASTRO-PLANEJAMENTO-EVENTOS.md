@@ -158,10 +158,10 @@ Garante idempotência transacional por `command_id` para todas as mutações de 
 - **Regra única de conflito:** `app_private.assignment_conflicts` é usada por todas as funções abaixo e descreve cada escala ativa incompatível (atividade, culto, intervalo, equipe e liderança).
   - No mesmo culto: a mesma etapa; apoio com qualquer outra etapa ou apoio, pois ele ocupa da preparação ao fim; etapas da mesma posição. Etapas em sequência não conflitam.
   - Em outro culto agendado ou em execução: períodos sobrepostos, com a preparação do apoio.
-- `public.assign_event_participant` e `public.replace_event_participant`: conflito retorna `P0020` com `detail = 'ASSIGNMENT_CONFLICT'`. Exigem vínculo ativo com a equipe; aptidão não bloqueia (decisão de 10/12/2026).
+- `public.assign_event_participant` e `public.replace_event_participant`: conflito retorna `P0020` com `detail = 'ASSIGNMENT_CONFLICT'`. Exigem vínculo ativo com a equipe; aptidão não bloqueia (decisão de 10/12/2026). Repetir um comando exige a mesma autoridade da operação nova.
 - `public.list_event_assignments(p_church_id, p_event_id)`: escala inteira para administradores, líder do evento e líderes ativos de equipe; os demais recebem a própria participação e as pessoas da etapa pela qual respondem. `conflicts` é recalculado a cada leitura.
 - `public.list_event_item_candidates(p_church_id, p_event_id, p_item_id, p_team_id)`: funções e integrantes da equipe, com aptidões e conflitos. Só administrador ou líder da equipe.
-- `public.remove_event_participant(p_church_id, p_command_id, p_assignment_id)`: retira a pessoa antes de o culto e a etapa começarem. Apaga a escala e as que ela substituiu; a auditoria guarda o que foi apagado. Só administrador ou líder da equipe.
+- `public.remove_event_participant(p_church_id, p_command_id, p_assignment_id)`: retira a pessoa antes de o culto e a etapa começarem. Apaga a escala e as que ela substituiu; a auditoria guarda todos os campos, com a observação em registro próprio. Só administrador ou líder de equipe ativa.
 - **Limite:** a categoria da etapa não é gravada no servidor. Um louvor dividido em várias etapas não é reconhecido como um único louvor.
 
 ---

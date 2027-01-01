@@ -6,7 +6,9 @@
 -- 1. app_private.assignment_conflicts (nova): regra única de conflito de escala.
 -- 2. public.assign_event_participant (base: 034) e 3. public.replace_event_participant (base: 015):
 --    a) usam a regra única; b) deixam de exigir aptidão: ela orienta a escolha, sem bloquear
---    (decisão do responsável de 10/12/2026). Autoridade, locks, recibo e auditoria não mudam.
+--    (decisão do responsável de 10/12/2026); c) a repetição de comando exige a mesma autoridade da
+--    operação nova (app_private.can_change_roster). Locks, recibo e auditoria seguem a base; a
+--    substituição passa a recusar com P0020 a escala retirada durante a espera pelos locks.
 -- 4. public.list_event_assignments (base: 015): a escala inteira só vai para administração, líder do
 --    evento e líderes ativos de equipe; os demais recebem a própria participação e as pessoas da
 --    etapa pela qual respondem (PRD 10.1). Cada escala ativa traz seus conflitos atuais.
@@ -174,6 +176,39 @@ as $function$
     );
 $function$;
 
+-- Autoridade para mudar a escala na fase atual, usada na repetição de comando. É a mesma regra da
+-- operação nova: antes do início, administrador ou líder ativo da equipe; depois, só o líder do evento.
+-- Etapa litúrgica segue o próprio início; apoio e escala sem etapa seguem o início do culto.
+create function app_private.can_change_roster(
+  p_church_id uuid,
+  p_event_id uuid,
+  p_item_id uuid,
+  p_team_id uuid,
+  p_member_id uuid,
+  p_is_admin boolean
+)
+returns boolean
+language sql
+stable
+set search_path = ''
+as $function$
+  select coalesce((
+    select case
+      when case when ei.item_nature = 'liturgical' then ei.status = 'pending' else e.status = 'scheduled' end
+      then coalesce(p_is_admin, false) or exists (
+        select 1 from app_private.teams as t
+        where t.church_id = p_church_id and t.id = p_team_id
+          and t.status = 'active' and t.leader_member_id = p_member_id
+      )
+      else coalesce(e.liturgy_leader_member_id = p_member_id, false)
+    end
+    from app_private.events as e
+    left join app_private.event_items as ei
+      on ei.church_id = e.church_id and ei.event_id = e.id and ei.id = p_item_id
+    where e.church_id = p_church_id and e.id = p_event_id
+  ), false);
+$function$;
+
 -- ------------------------------------------------------------------------------
 -- 2. Escalar: public.assign_event_participant (base: 034)
 -- ------------------------------------------------------------------------------
@@ -278,13 +313,7 @@ begin
     and cr.command_id = p_command_id;
 
   if v_existing_receipt.command_id is not null then
-    if not coalesce(v_is_admin, false) and not exists (
-      select 1 from app_private.teams as t
-      where t.church_id = p_church_id and t.id = p_team_id and t.leader_member_id = v_caller_member_id
-    ) and not exists (
-      select 1 from app_private.events as e
-      where e.church_id = p_church_id and e.id = p_event_id and e.liturgy_leader_member_id = v_caller_member_id
-    ) then
+    if not app_private.can_change_roster(p_church_id, p_event_id, p_item_id, p_team_id, v_caller_member_id, v_is_admin) then
       raise exception 'Apenas o líder desta equipe, o líder de liturgia ou administrador podem alocar participantes.' using errcode = '42501';
     end if;
     if v_existing_receipt.action <> c_action or v_existing_receipt.church_id <> p_church_id then
@@ -588,13 +617,17 @@ begin
     and cr.command_id = p_command_id;
 
   if v_existing_receipt.command_id is not null then
-    if not coalesce(v_is_admin, false) and not exists (
-      select 1 from app_private.assignments as a
-      join app_private.teams as t on t.id = a.team_id and t.church_id = a.church_id
-      join app_private.events as e on e.id = a.event_id and e.church_id = a.church_id
-      where a.id = p_assignment_id and a.church_id = p_church_id
-        and (t.leader_member_id = v_caller_member_id or e.liturgy_leader_member_id = v_caller_member_id)
-    ) then
+    -- A escala pode ter sido retirada depois: nesse caso, culto, etapa e equipe vêm do recibo
+    select a.event_id, a.item_id, a.team_id
+    into v_event_id, v_item_id, v_team_id
+    from app_private.assignments as a
+    where a.church_id = p_church_id and a.id = p_assignment_id;
+    if not found then
+      v_event_id := (v_existing_receipt.result_payload->>'event_id')::uuid;
+      v_item_id := (v_existing_receipt.result_payload->>'item_id')::uuid;
+      v_team_id := (v_existing_receipt.result_payload->>'team_id')::uuid;
+    end if;
+    if not app_private.can_change_roster(p_church_id, v_event_id, v_item_id, v_team_id, v_caller_member_id, v_is_admin) then
       raise exception 'Apenas o líder desta equipe, o líder de liturgia ou administrador podem substituir participantes.' using errcode = '42501';
     end if;
     if v_existing_receipt.action <> c_action or v_existing_receipt.church_id <> p_church_id then
@@ -702,7 +735,8 @@ begin
   where a.church_id = p_church_id and a.id = p_assignment_id
   for update;
 
-  if v_current_asg_status <> 'active' then
+  -- Sem linha: a escala foi retirada enquanto esta transação esperava
+  if v_current_asg_status is distinct from 'active' then
     raise exception 'Alocação já substituída ou inativa por outra transação.' using errcode = 'P0020';
   end if;
 
@@ -792,6 +826,9 @@ begin
 
   v_payload := jsonb_build_object(
     'original_assignment_id', p_assignment_id,
+    'event_id', v_event_id,
+    'item_id', v_item_id,
+    'team_id', v_team_id,
     'replacement_assignment_id', v_new_asg_id,
     'replacement_member_id', p_replacement_member_id,
     'reason', v_reason_clean,
@@ -1162,6 +1199,7 @@ begin
       select 1 from app_private.teams as t
       where t.church_id = p_church_id
         and t.id = (v_existing_receipt.result_payload->>'team_id')::uuid
+        and t.status = 'active'
         and t.leader_member_id = v_caller_member_id
     ) then
       raise exception 'Apenas o líder desta equipe ou administrador pode retirar pessoas da escala.' using errcode = '42501';
@@ -1185,7 +1223,8 @@ begin
   where m.church_id = p_church_id and m.id = v_found.member_id
   for update;
 
-  select t.leader_member_id into v_leader_id
+  -- Equipe inativa não dá autoridade ao líder; a administração continua podendo retirar
+  select case when t.status = 'active' then t.leader_member_id end into v_leader_id
   from app_private.teams as t
   where t.church_id = p_church_id and t.id = v_found.team_id
   for share;
@@ -1264,7 +1303,8 @@ begin
     'status', 'removed'
   );
 
-  -- Uma linha de auditoria por escala apagada (limite de 4096 bytes por details)
+  -- Uma linha de auditoria por escala apagada e, se houver, outra só com a observação: juntas poderiam
+  -- passar do limite de 4096 bytes por details
   insert into app_private.audit_entries (
     church_id, action, actor_user_id, actor_source, maintenance_operator,
     target_type, target_id, details, occurred_at
@@ -1274,12 +1314,20 @@ begin
     jsonb_build_object(
       'assignment_id', a.id, 'event_id', a.event_id, 'item_id', a.item_id, 'team_id', a.team_id,
       'team_role_id', a.team_role_id, 'member_id', a.member_id, 'status', a.status,
-      'replaced_assignment_id', a.replaced_assignment_id, 'created_at', a.created_at,
-      'command_id', p_command_id
+      'replaced_assignment_id', a.replaced_assignment_id,
+      'replacement_assignment_id', a.replacement_assignment_id,
+      'created_at', a.created_at, 'updated_at', a.updated_at, 'command_id', p_command_id
     ),
     v_created_at
   from app_private.assignments as a
-  where a.church_id = p_church_id and a.id = any(v_chain);
+  where a.church_id = p_church_id and a.id = any(v_chain)
+  union all
+  select
+    p_church_id, c_action, v_user_id, 'application', null, 'assignment', a.id,
+    jsonb_build_object('assignment_id', a.id, 'notes', a.notes, 'command_id', p_command_id),
+    v_created_at
+  from app_private.assignments as a
+  where a.church_id = p_church_id and a.id = any(v_chain) and a.notes is not null;
 
   -- As referências entre escalas são RESTRICT: soltar antes de apagar
   update app_private.assignments as a
@@ -1306,11 +1354,13 @@ $function$;
 -- 7. Privilégios
 -- ------------------------------------------------------------------------------
 revoke all on function app_private.assignment_conflicts(uuid, uuid, uuid, uuid, uuid) from public, anon, authenticated, service_role;
+revoke all on function app_private.can_change_roster(uuid, uuid, uuid, uuid, uuid, boolean) from public, anon, authenticated, service_role;
 revoke all on function public.list_event_item_candidates(uuid, uuid, uuid, uuid) from public, anon, service_role;
 revoke all on function public.remove_event_participant(uuid, uuid, uuid) from public, anon, service_role;
 grant execute on function public.list_event_item_candidates(uuid, uuid, uuid, uuid) to authenticated;
 grant execute on function public.remove_event_participant(uuid, uuid, uuid) to authenticated;
 alter function app_private.assignment_conflicts(uuid, uuid, uuid, uuid, uuid) owner to postgres;
+alter function app_private.can_change_roster(uuid, uuid, uuid, uuid, uuid, boolean) owner to postgres;
 alter function public.list_event_item_candidates(uuid, uuid, uuid, uuid) owner to postgres;
 alter function public.remove_event_participant(uuid, uuid, uuid) owner to postgres;
 
