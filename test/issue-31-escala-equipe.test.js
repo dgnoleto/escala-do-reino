@@ -43,6 +43,7 @@ function rosterServer() {
       server.rosterCalls.push({ fn, ...p });
       if (server.rosterFail === 'conflito') return { data: null, error: { code: 'P0020', message: 'Pessoa já escalada em horário ou atividade incompatível: "Transmissão"' } };
       if (server.rosterFail === 'sem chegar') { server.onLost?.(); throw new Error('Failed to fetch'); }
+      if (receipts.has(p.p_command_id) && server.rosterFail === 'nenhuma resposta') throw new Error('Failed to fetch');
       if (receipts.has(p.p_command_id)) return receipts.get(p.p_command_id);
       const person = people.find(x => x.member_id === p.p_member_id);
       const row = {
@@ -51,7 +52,7 @@ function rosterServer() {
       };
       server.roster.push(row);
       receipts.set(p.p_command_id, receipt(p, fn, row.id, { assignment_id: row.id }));
-      if (server.rosterFail === 'resposta perdida') throw new Error('Failed to fetch');
+      if (['resposta perdida', 'nenhuma resposta'].includes(server.rosterFail)) throw new Error('Failed to fetch');
       return receipts.get(p.p_command_id);
     }
     if (fn === 'remove_event_participant') {
@@ -78,7 +79,7 @@ async function openRoster(server, overrides = {}) {
   const openModal = (id) => act(async () => { byClass(item(id), 'roster-add')[0].props.onClick(); });
   const pick = (member) => act(async () => { await s.root.find(n => n.type === 'button' && n.props['data-member-id'] === member).props.onClick(); });
   await go('escala');
-  return { ...s, byId, go, item, byClass, openModal, pick };
+  return { ...s, drawn: s.ref.drawn, byId, go, item, byClass, openModal, pick };
 }
 
 const LEADER = { isAdmin: false, isLiturgyLeader: false, isTeamLeader: true, currentUser: { id: 'marcos', roles: [] } };
@@ -217,6 +218,47 @@ describe('Issue #31: escala nominal da equipe', () => {
     assert.match(textOf(s.item(STEP_A)), /Ana/);
   });
 
+  test('inclusão gravada sem resposta: retirar outra pessoa não troca o comando dela', async () => {
+    const server = rosterServer();
+    server.roster = [row('b1', 'Bia')];
+    const s = await openRoster(server);
+    const remove = async (id) => {
+      const person = () => s.root.find(n => n.type === 'li' && n.props['data-assignment-id'] === id);
+      act(() => { s.byClass(person(), 'roster-remove')[0].props.onClick(); });
+      await act(async () => { await s.byClass(person(), 'roster-confirm-remove')[0].props.onClick(); });
+    };
+    const ids = () => new Set(server.rosterCalls.filter(c => c.p_member_id === 'ana').map(c => c.p_command_id)).size;
+    await s.openModal(STEP_A);
+    server.rosterFail = 'nenhuma resposta';
+    await s.pick('ana');
+    assert.match(textOf(s.byId('msg-roster-assign-error')), /Não foi possível confirmar/);
+    server.rosterFail = null;
+    await remove('b1');
+    // Outra sessão retira a Ana: a nova tentativa recebe o recibo antigo e não a escala outra vez
+    const saved = server.roster;
+    server.roster = [];
+    await s.go('culto');
+    await s.go('escala');
+    await s.pick('ana');
+    assert.equal(ids(), 1);
+    assert.deepEqual(server.roster, []);
+    assert.match(textOf(s.byId('msg-roster-assign-error')), /a escala mudou depois/);
+
+    // Já quem retira a própria Ana e a escolhe de novo faz uma inclusão nova
+    server.roster = saved;
+    server.rosterFail = 'nenhuma resposta';
+    await s.go('culto');
+    server.roster = [];
+    await s.go('escala');
+    await s.pick('ana');
+    server.rosterFail = null;
+    await remove(server.roster[0].id);
+    await s.pick('ana');
+    assert.equal(ids(), 3);
+    assert.match(textOf(s.byId('msg-roster-assign-done')), /Ana entrou/);
+    assert.equal(server.roster.length, 1);
+  });
+
   test('retirada sem resposta e liderança perdida: a pessoa sumir da lista não confirma', async () => {
     const server = rosterServer();
     server.roster = [row('a1', 'Ana')];
@@ -239,12 +281,16 @@ describe('Issue #31: escala nominal da equipe', () => {
       await s.go('culto');
       let release;
       server.hold = new Promise(ok => { release = ok; });
+      s.drawn.length = 0;
       await s.go(guide);
+      assert.ok(s.drawn.length > 1);
+      for (const text of s.drawn) assert.doesNotMatch(text, /Ana|Davi|com conflito|Ninguém escalado/, `primeiro desenho de ${guide}`);
       assert.doesNotMatch(textOf(s.root), /Ana|Davi|com conflito|Ninguém escalado/, `pendente em ${guide}`);
       server.hold = null;
       server.rosterFail = 'leitura';
       await act(async () => { release(); });
       assert.doesNotMatch(textOf(s.root), /Ana|Davi|com conflito|Ninguém escalado/, `falha em ${guide}`);
+      assert.match(textOf(s.byId(`panel-planning-${guide}`)), /Não foi possível carregar a escala.*Tentar de novo/);
       server.rosterFail = null;
     }
     assert.match(textOf(s.byId('msg-roster-load-error')), /Não foi possível carregar/);

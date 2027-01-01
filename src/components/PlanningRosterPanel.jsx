@@ -16,6 +16,18 @@ function ErrorNotice({ id, children }) {
   );
 }
 
+/** Falha ao ler a escala, com nova tentativa. Usado em todas as guias que dependem dela. */
+export function RosterLoadError({ id, event }) {
+  const { loadEventAssignments } = useApp();
+  if (event?.assignmentsStatus !== 'error') return null;
+  return (
+    <div style={{ marginBottom: '12px' }}>
+      <ErrorNotice id={id}>Não foi possível carregar a escala: {event.assignmentsError}</ErrorNotice>
+      <button type="button" className="btn btn-sm btn-secondary" onClick={() => loadEventAssignments(event.id)}>Tentar de novo</button>
+    </div>
+  );
+}
+
 function PersonOption({ person, note, blocked, busy, onPick }) {
   return (
     <li className={`roster-option ${blocked ? 'blocked' : ''}`}>
@@ -185,10 +197,8 @@ function AssignModal({ item, teams, assigned, disabled, onClose }) {
 }
 
 /** Guia Escala do planejamento: pessoas de cada etapa e apoio (Issue #31). */
-export default function PlanningRosterPanel({ disabled }) {
-  const {
-    event, teams, currentUser, isAdmin, isLiturgyLeader, isRemoteConfigured, loadEventAssignments, removePersonFromEvent,
-  } = useApp();
+export default function PlanningRosterPanel({ event, disabled }) {
+  const { teams, currentUser, isAdmin, isLiturgyLeader, isRemoteConfigured, removePersonFromEvent } = useApp();
   const [modalItemId, setModalItemId] = useState(null);
   const [confirmId, setConfirmId] = useState(null);
   const [removingId, setRemovingId] = useState(null);
@@ -296,12 +306,7 @@ export default function PlanningRosterPanel({ disabled }) {
       {isRemoteConfigured && isScheduled && isLiturgyLeader && !canChange && (
         <p className="roster-muted">Quem escala é o líder de cada equipe ou a administração.</p>
       )}
-      {event.assignmentsStatus === 'error' && (
-        <>
-          <ErrorNotice id="msg-roster-load-error">Não foi possível carregar a escala: {event.assignmentsError}</ErrorNotice>
-          <button type="button" className="btn btn-sm btn-secondary" style={{ marginBottom: '12px' }} onClick={() => loadEventAssignments(event.id)}>Tentar de novo</button>
-        </>
-      )}
+      <RosterLoadError id="msg-roster-load-error" event={event} />
       {error && <ErrorNotice id="msg-roster-error">{error}</ErrorNotice>}
       {withConflict.length > 0 && (
         <div id="msg-roster-conflicts" className="roster-conflict" style={{ marginBottom: '12px' }}>

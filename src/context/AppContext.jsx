@@ -176,6 +176,7 @@ export function AppProvider({
   const programLoadSeqRef = useRef(0);
   // Escalar e retirar sem confirmação do servidor: a nova tentativa repete o mesmo comando (#31)
   const pendingRosterCommandsRef = useRef(new Map());
+  const removedRosterIdsRef = useRef(new Set());
   const assignmentLoadSeqsRef = useRef(new Map());
   const currentEventIdRef = useRef(null);
   // Comando de criação de edição sem confirmação do servidor, para evitar duplicação (Issue #28)
@@ -3913,8 +3914,7 @@ export function AppProvider({
     if (blockReason) return { success: false, error: blockReason };
 
     const pending = pendingRosterCommandsRef.current;
-    const scope = `${effectiveChurchId}:${eventId}:`;
-    const key = `${scope}${action}:${JSON.stringify(payload)}`;
+    const key = `${effectiveChurchId}:${eventId}:${action}:${JSON.stringify(payload)}`;
     let unconfirmed = pending.has(key);
     const commandId = pending.get(key) || generateCommandUuid();
     pending.set(key, commandId);
@@ -3928,9 +3928,12 @@ export function AppProvider({
     // Recusa por acesso não diz se a tentativa anterior foi gravada: o servidor confere o acesso antes do recibo
     const stillUnknown = res.status === 'UNCERTAIN' || (unconfirmed && ['42501', '28000'].includes(res.code));
     if (!stillUnknown) pending.delete(key);
-    if (res.status === 'SUCCESS' && action === 'remove') {
-      // Escalar de novo depois de retirar é uma operação nova, não a repetição da anterior
-      for (const k of pending.keys()) if (k.startsWith(`${scope}assign:`)) pending.delete(k);
+    if (res.status === 'SUCCESS') {
+      if (action === 'remove') removedRosterIdsRef.current.add(payload.assignmentId);
+      // O recibo é de uma escala que esta pessoa já retirou: escalar agora é uma operação nova
+      else if (unconfirmed && removedRosterIdsRef.current.has(res.receipt.result_entity_id)) {
+        return changeEventRoster(action, payload, command);
+      }
     }
 
     // P0020: o culto, a etapa ou a escala mudou de estado desde a última leitura

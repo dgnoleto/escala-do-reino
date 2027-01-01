@@ -226,9 +226,37 @@ select pg_temp.ok('quem continua autorizado recebe o recibo na repetição',
 update app_private.event_items set status = 'in_progress' where id = pg_temp.i(42);
 select pg_temp.ok('com a etapa em andamento, a repetição segue o líder do evento',
   pg_temp.r(4, (select comando from repete where rotulo = 'escalar')) is not null);
+-- Nos estados em que a operação nova é recusada, a repetição também é, mesmo para o líder do evento
+update app_private.teams set leader_member_id = pg_temp.i(6) where id = pg_temp.i(60);
+do $$
+declare v_status text;
+begin
+  foreach v_status in array array['completed', 'cancelled'] loop
+    begin
+      update app_private.event_items set status = v_status where id = pg_temp.i(42);
+      perform pg_temp.r(4, (select comando from repete where rotulo = 'escalar'), '42501');
+      update app_private.event_items set status = 'in_progress' where id = pg_temp.i(42);
+      update app_private.events set status = v_status where id = pg_temp.i(30);
+      perform pg_temp.r(4, (select comando from repete where rotulo = 'escalar'), '42501');
+      raise exception using errcode = 'ZZ001';
+    exception when sqlstate 'ZZ001' then null;
+    end;
+  end loop;
+end $$;
+select pg_temp.ok('etapa ou culto encerrado ou cancelado: a repetição é recusada', true);
+update app_private.teams set leader_member_id = pg_temp.i(4) where id = pg_temp.i(60);
 update app_private.events set liturgy_leader_member_id = pg_temp.i(2) where id = pg_temp.i(30);
 select pg_temp.r(4, (select comando from repete where rotulo = 'escalar'), '42501');
 update app_private.event_items set status = 'pending' where id = pg_temp.i(42);
+
+-- Equipe inativa: a administração não repete a inclusão, mas continua podendo retirar
+create temp table adm as select pg_temp.escala(1, 30, 42, 60, 6, '00000', null, pg_temp.i(904)) as id;
+update app_private.teams set status = 'inactive' where id = pg_temp.i(60);
+select pg_temp.escala(1, 30, 42, 60, 6, '42501', null, pg_temp.i(904));
+select pg_temp.ok('equipe inativa: a administração retira e recebe o recibo na repetição',
+  pg_temp.retira(1, (select id from adm), '00000', pg_temp.i(905)) is not null
+  and pg_temp.retira(1, (select id from adm), '00000', pg_temp.i(905)) is not null);
+update app_private.teams set status = 'active' where id = pg_temp.i(60);
 
 -- Substituir também não exige aptidão, e retirar a substituta leva a substituída junto
 alter table t add column troca uuid, add column cmd_troca text;

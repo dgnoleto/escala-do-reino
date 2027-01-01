@@ -13,7 +13,7 @@ import {
   generateCommandUuid,
 } from '../utils/eventPlanningService';
 import PlanningMusicList from './PlanningMusicList';
-import PlanningRosterPanel from './PlanningRosterPanel';
+import PlanningRosterPanel, { RosterLoadError } from './PlanningRosterPanel';
 import { filterSelectableLiturgyLeaders } from '../utils/liturgyLeaderService';
 import {
   Sliders,
@@ -157,14 +157,24 @@ export default function PlanningView({ onBack } = {}) {
     if (top?.getBoundingClientRect?.().top < 0) top.scrollIntoView();
   }, [activeGuide]);
 
-  // As guias que mostram a escala a releem ao abrir: o acesso de quem lê, a programação ou outro culto pode ter mudado (#31)
-  const showsRoster = ['servicos', 'escala', 'publicar'].includes(activeGuide) && !isProgramHidden;
+  // As guias que mostram a escala a releem ao abrir: o acesso de quem lê, a programação ou outro culto pode ter mudado.
+  // A leitura de uma visita anterior não vale para esta: desde o primeiro desenho, nomes só aparecem com a nova (#31)
+  const rosterGuideKey = ['servicos', 'escala', 'publicar'].includes(activeGuide) && !isProgramHidden && event?.id
+    ? `${activeGuide}:${event.id}`
+    : null;
+  const [rosterVisit, setRosterVisit] = useState(null);
   useEffect(() => {
-    if (showsRoster && isRemoteConfigured && event?.id) loadEventAssignments(event.id);
+    setRosterVisit(rosterGuideKey);
+    if (rosterGuideKey && isRemoteConfigured) loadEventAssignments(event.id);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [showsRoster, activeGuide, isRemoteConfigured, event?.id]);
+  }, [rosterGuideKey, isRemoteConfigured]);
+  const isRosterCurrent = !isRemoteConfigured || (rosterGuideKey !== null && rosterVisit === rosterGuideKey);
+  const rosterEvent = useMemo(
+    () => (isRosterCurrent || !event ? event : { ...event, assignments: undefined, assignmentsStatus: 'loading' }),
+    [event, isRosterCurrent]
+  );
 
-  const activeAssignments = (event?.assignments || []).filter(isActiveAssignment);
+  const activeAssignments = (rosterEvent?.assignments || []).filter(isActiveAssignment);
   const rosterConflictCount = activeAssignments.filter(a => a.conflicts?.length > 0).length;
 
   const handleGuideKeyDown = (e) => {
@@ -250,8 +260,8 @@ export default function PlanningView({ onBack } = {}) {
   // Sinais de Conflito de Escala com Preparação Antecedente (Issue #29 CA03/CA04)
   const [scaleSignalNotice, setScaleSignalNotice] = useState('');
   const editionScaleConflictsResult = useMemo(() => {
-    return calculateEditionScaleConflicts(event, event?.assignments || [], members);
-  }, [event, members]);
+    return calculateEditionScaleConflicts(rosterEvent, rosterEvent?.assignments || [], members);
+  }, [rosterEvent, members]);
   const editionScaleConflicts = editionScaleConflictsResult?.conflicts || [];
 
   // Modal de Criação / Edição de Apoio Paralelo (Issue #29 / #30)
@@ -1523,6 +1533,7 @@ export default function PlanningView({ onBack } = {}) {
           </div>
         </div>
 
+        <RosterLoadError id="msg-services-roster-load-error" event={rosterEvent} />
         {removeParallelError && (
           <div id="msg-remove-parallel-error" className="error-banner" role="alert">
             <AlertCircle size={16} style={{ flexShrink: 0 }} />
@@ -1677,7 +1688,7 @@ export default function PlanningView({ onBack } = {}) {
                     Intervalo ocupado nos conflitos: preparação antecedente integrada à janela do culto.
                   </div>
                 )}
-                {(isAdmin || isLiturgyLeader || isTeamLeader) && (!isRemoteConfigured || event.assignments) && (
+                {(isAdmin || isLiturgyLeader || isTeamLeader) && (!isRemoteConfigured || rosterEvent.assignments) && (
                   <div style={{ fontSize: '12px', color: 'var(--text-muted)' }}>
                     Pessoas escaladas: <strong>{isRemoteConfigured
                       ? activeAssignments.filter(a => a.item_id === serv.id).length
@@ -1772,11 +1783,13 @@ export default function PlanningView({ onBack } = {}) {
 
           <div {...guidePanelProps('escala')}>
             <PlanningRosterPanel
+              event={rosterEvent}
               disabled={isProgramMutationsDisabled}
             />
           </div>
 
           <div {...guidePanelProps('publicar')}>
+      <RosterLoadError id="msg-publish-roster-load-error" event={rosterEvent} />
       {rosterConflictCount > 0 && (
         <div id="msg-publish-roster-conflicts" className="roster-conflict">
           <AlertTriangle size={16} style={{ flexShrink: 0 }} />

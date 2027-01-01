@@ -176,9 +176,10 @@ as $function$
     );
 $function$;
 
--- Autoridade para mudar a escala na fase atual, usada na repetição de comando. É a mesma regra da
--- operação nova: antes do início, administrador ou líder ativo da equipe; depois, só o líder do evento.
--- Etapa litúrgica segue o próprio início; apoio e escala sem etapa seguem o início do culto.
+-- Quem pode escalar ou substituir agora, usada na repetição de comando. Mesmas condições da operação nova:
+-- equipe ativa, culto agendado ou em execução e etapa pendente ou em execução. Antes do início, só
+-- administrador ou líder da equipe; depois, só o líder do evento. Etapa litúrgica segue o próprio início;
+-- apoio e escala sem etapa seguem o início do culto.
 create function app_private.can_change_roster(
   p_church_id uuid,
   p_event_id uuid,
@@ -192,21 +193,22 @@ language sql
 stable
 set search_path = ''
 as $function$
-  select coalesce((
-    select case
-      when case when ei.item_nature = 'liturgical' then ei.status = 'pending' else e.status = 'scheduled' end
-      then coalesce(p_is_admin, false) or exists (
-        select 1 from app_private.teams as t
-        where t.church_id = p_church_id and t.id = p_team_id
-          and t.status = 'active' and t.leader_member_id = p_member_id
-      )
-      else coalesce(e.liturgy_leader_member_id = p_member_id, false)
-    end
+  select exists (
+    select 1
     from app_private.events as e
+    join app_private.teams as t on t.church_id = e.church_id and t.id = p_team_id and t.status = 'active'
     left join app_private.event_items as ei
       on ei.church_id = e.church_id and ei.event_id = e.id and ei.id = p_item_id
-    where e.church_id = p_church_id and e.id = p_event_id
-  ), false);
+    where e.church_id = p_church_id
+      and e.id = p_event_id
+      and e.status in ('scheduled', 'in_progress')
+      and (p_item_id is null or ei.status in ('pending', 'in_progress'))
+      and case
+        when case when ei.item_nature = 'liturgical' then ei.status = 'pending' else e.status = 'scheduled' end
+        then coalesce(p_is_admin, false) or t.leader_member_id = p_member_id
+        else e.liturgy_leader_member_id = p_member_id
+      end
+  );
 $function$;
 
 -- ------------------------------------------------------------------------------
@@ -314,7 +316,7 @@ begin
 
   if v_existing_receipt.command_id is not null then
     if not app_private.can_change_roster(p_church_id, p_event_id, p_item_id, p_team_id, v_caller_member_id, v_is_admin) then
-      raise exception 'Apenas o líder desta equipe, o líder de liturgia ou administrador podem alocar participantes.' using errcode = '42501';
+      raise exception 'Você não pode mais alterar esta escala.' using errcode = '42501';
     end if;
     if v_existing_receipt.action <> c_action or v_existing_receipt.church_id <> p_church_id then
       raise exception 'Identificador de comando já utilizado para outra operação.' using errcode = 'P0020';
@@ -628,7 +630,7 @@ begin
       v_team_id := (v_existing_receipt.result_payload->>'team_id')::uuid;
     end if;
     if not app_private.can_change_roster(p_church_id, v_event_id, v_item_id, v_team_id, v_caller_member_id, v_is_admin) then
-      raise exception 'Apenas o líder desta equipe, o líder de liturgia ou administrador podem substituir participantes.' using errcode = '42501';
+      raise exception 'Você não pode mais alterar esta escala.' using errcode = '42501';
     end if;
     if v_existing_receipt.action <> c_action or v_existing_receipt.church_id <> p_church_id then
       raise exception 'Identificador de comando já utilizado para outra operação.' using errcode = 'P0020';
