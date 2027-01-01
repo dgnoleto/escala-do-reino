@@ -5,7 +5,7 @@
 --
 -- 1. public.get_event_program (base: 036) passa a aceitar também o líder ativo de qualquer
 --    equipe da igreja, o responsável por etapa ou apoio do evento e a pessoa com escala ativa
---    nele. Só a autorização muda.
+--    nele. Só o bloco de autorização muda, e a recusa ganha um marcador em detail.
 -- 2. public.can_open_event_planning (nova) diz à tela inicial se ela deve oferecer o
 --    Planejamento: quem lê ao menos um evento, ou está na lista de líderes de liturgia (030)
 --    e por isso pode criar cultos.
@@ -155,7 +155,9 @@ begin
         and a.status = 'active'
     )
   ) then
-    raise exception 'Permissão insuficiente para visualizar a programação deste evento.' using errcode = '42501';
+    -- O detail é o marcador que a tela usa para separar esta recusa de outros 42501
+    raise exception 'Permissão insuficiente para visualizar a programação deste evento.'
+      using errcode = '42501', detail = 'EVENT_PROGRAM_READ_DENIED';
   end if;
 
   -- 6. Construção do objeto do evento

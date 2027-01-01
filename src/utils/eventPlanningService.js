@@ -1529,7 +1529,16 @@ export async function getEventProgramRemote(supabaseClient, churchId, eventId) {
       p_event_id: eventId,
     });
     if (error?.code === '42501') {
-      return { success: false, accessDenied: true, error: EVENT_PROGRAM_ACCESS_DENIED_MESSAGE, rawError: error };
+      // Só a recusa marcada pela RPC (SQL 037) é falta de acesso. Os demais 42501 são falha, com nova tentativa
+      const accessDenied = error.details === 'EVENT_PROGRAM_READ_DENIED';
+      return {
+        success: false,
+        accessDenied,
+        error: accessDenied
+          ? EVENT_PROGRAM_ACCESS_DENIED_MESSAGE
+          : 'O servidor recusou a leitura da programação. Tente novamente e, se continuar, avise a administração da igreja.',
+        rawError: error,
+      };
     }
     if (error) {
       return { success: false, error: eventPlanningErrorMessage(error), rawError: error };

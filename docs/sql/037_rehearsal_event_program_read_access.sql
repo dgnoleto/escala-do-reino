@@ -113,6 +113,20 @@ select pg_temp.le(4, 30, '42501', 20);
 select pg_temp.le(null, 30, '28000');
 select pg_temp.ok('outra igreja e anônimo são recusados', true);
 
+do $marker$
+declare
+  v_detail text;
+begin
+  perform set_config('request.jwt.claim.sub', pg_temp.i(3)::text, true);
+  begin
+    perform * from public.get_event_program(pg_temp.i(10), pg_temp.i(30));
+  exception when insufficient_privilege then
+    get stacked diagnostics v_detail = pg_exception_detail;
+  end;
+  perform pg_temp.ok('a recusa de leitura leva o marcador que a tela reconhece', v_detail = 'EVENT_PROGRAM_READ_DENIED');
+end;
+$marker$;
+
 -- Tela inicial
 select pg_temp.ok('o atalho aparece para quem lê algum culto ou pode criar',
   (select bool_and(pg_temp.abre(p) = 'true') from unnest(array[1, 2, 4, 5, 6, 9, 11]) as p));

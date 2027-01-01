@@ -7,7 +7,7 @@ import { mountHome } from './helpers/home-tela.js';
 
 describe('Issue #87 — tela de Planejamento', () => {
   simulateBrowser();
-  const denied = { code: '42501', message: 'Permissão insuficiente para visualizar a programação deste evento.' };
+  const denied = { code: '42501', message: 'Permissão insuficiente para visualizar a programação deste evento.', details: 'EVENT_PROGRAM_READ_DENIED' };
   const withProgram = (server, answer) => {
     const { rpc } = server.client;
     server.client.rpc = async (fn, p) => (fn === 'get_event_program' ? answer() ?? rpc(fn, p) : rpc(fn, p));
@@ -32,6 +32,56 @@ describe('Issue #87 — tela de Planejamento', () => {
     assert.equal(device.has('notice-program-access-denied'), false);
   });
 
+  test('42501 sem o marcador da RPC é falha do servidor, não falta de acesso', async () => {
+    const infra = { code: '42501', message: 'permission denied for function get_event_program', details: null };
+    const device = await openDevice(withProgram(createServer(), () => ({ data: null, error: infra })));
+    assert.equal(device.has('notice-program-access-denied'), false);
+    assert.match(textOf(device.root.findByProps({ id: 'banner-program-load-error' })), /servidor recusou a leitura/);
+    assert.equal(device.has('btn-retry-load-program'), true);
+  });
+
+  // Dois cultos abertos na mesma sessão; volta ao primeiro com a resposta que o servidor der agora
+  const reopenFirst = async (device, setAnswer, answer) => {
+    const first = device.ref.app.event.id;
+    const other = '66666666-6666-4666-8666-666666666666';
+    await act(async () => {
+      device.ref.app.setEvents(prev => [...prev, { ...prev[0], id: other, title: 'Outro culto' }]);
+    });
+    await act(async () => { device.ref.app.selectEvent(other); });
+    assert.equal(device.ref.app.event.id, other);
+    setAnswer(answer);
+    await act(async () => { device.ref.app.selectEvent(first); });
+    assert.equal(device.ref.app.event.id, first);
+  };
+
+  test('perdeu o papel na mesma sessão: voltar ao culto não mostra a programação guardada', async () => {
+    let answer = null;
+    const device = await openDevice(withProgram(createServer(), () => answer));
+    assert.equal(device.ref.app.event.activities.length, 2);
+    await reopenFirst(device, a => { answer = a; }, { data: null, error: denied });
+    assert.equal(device.has('notice-program-access-denied'), true);
+    assert.deepEqual(device.ref.app.event.activities, []);
+    assert.doesNotMatch(textOf(device.root), /Louvor/);
+    assert.equal(device.has('select-current-event'), true);
+  });
+
+  test('enquanto o servidor não confirma, ou se a releitura falha, os detalhes ficam ocultos', async () => {
+    let answer = null;
+    let release;
+    const device = await openDevice(withProgram(createServer(), () => answer));
+    await reopenFirst(device, a => { answer = a; }, new Promise(resolve => { release = resolve; }));
+    assert.equal(device.has('notice-program-checking'), true);
+    assert.equal(device.has('tab-planning-etapas'), false);
+    assert.equal(device.root.findByProps({ id: 'panel-planning-etapas' }).props.hidden, true);
+    await act(async () => { release({ data: null, error: { message: 'Failed to fetch' } }); });
+    assert.equal(device.has('banner-program-load-error'), true);
+    assert.equal(device.has('tab-planning-etapas'), false);
+    answer = null;
+    await act(async () => { device.root.findByProps({ id: 'btn-retry-load-program' }).props.onClick(); });
+    assert.equal(device.has('tab-planning-etapas'), true);
+    assert.equal(device.ref.app.event.activities.length, 2);
+  });
+
   test('ao ganhar acesso, recarregar mostra a programação', async () => {
     let answer = { data: null, error: denied };
     const device = await openDevice(withProgram(createServer(), () => answer));
@@ -50,6 +100,21 @@ describe('Issue #87 — tela inicial', () => {
     const home = await mountHome({ planning: allowed(true) });
     assert.equal(home.has('btn-goto-planning'), true);
     assert.deepEqual(home.planningCalls, [{ p_church_id: home.churchId }]);
+    await home.unmount();
+  });
+
+  test('voltar à tela inicial consulta de novo: o atalho some ou aparece conforme o acesso atual', async () => {
+    let answer = true;
+    const home = await mountHome({ planning: async () => ({ data: answer, error: null }) });
+    answer = false;
+    await home.click('btn-goto-teams');
+    await home.goHome();
+    assert.equal(home.has('btn-goto-planning'), false);
+    answer = true;
+    await home.click('btn-goto-teams');
+    await home.goHome();
+    assert.equal(home.has('btn-goto-planning'), true);
+    assert.equal(home.planningCalls.length, 3);
     await home.unmount();
   });
 

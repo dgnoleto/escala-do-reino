@@ -64,6 +64,7 @@ export async function mountHome({ admin = false, planning }) {
     has: (id) => find(id).length > 0,
     text: () => JSON.stringify(renderer.toJSON()),
     click: (id) => act(async () => { find(id)[0].props.onClick(); }),
+    goHome: () => act(async () => { renderer.root.find(n => typeof n.type === 'function' && n.props.onBack).props.onBack(); }),
     unmount: async () => {
       await act(async () => renderer.unmount());
       globalThis.window = previousWindow;

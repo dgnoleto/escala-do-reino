@@ -3269,7 +3269,14 @@ export function AppProvider({
 
         if (!res.success) {
           setEvents(prev => prev.map(ev => ev.id === eventId
-            ? { ...ev, programLoadError: res.error, programAccessDenied: Boolean(res.accessDenied), activitiesKnownInSession: false }
+            ? {
+              ...ev,
+              programLoadError: res.error,
+              programAccessDenied: Boolean(res.accessDenied),
+              activitiesKnownInSession: false,
+              // Quem perdeu o acesso não fica com a programação já carregada (#87)
+              ...(res.accessDenied && { activities: [], parallelServices: [], assignments: [], programLoadedFromServer: false }),
+            }
             : ev));
           return { success: false, error: res.error };
         }
@@ -3366,6 +3373,7 @@ export function AppProvider({
             activitiesKnownInSession: true,
             programLoadedFromServer: true,
             programLoadError: null,
+            programUnconfirmed: false,
           };
         }));
 
@@ -3426,8 +3434,11 @@ export function AppProvider({
     const target = events.find(e => e.id === eventId);
     if (target) {
       setCurrentEventId(eventId);
-      if (effectiveClient && !authContext?.isLocalAuth && !target.programLoadedFromServer && !target.isProgramLoading) {
-        loadEventProgram(eventId);
+      if (effectiveClient && !authContext?.isLocalAuth) {
+        // O acesso pode ter mudado: os detalhes só voltam a aparecer depois de o servidor confirmar (#87)
+        setEvents(prev => prev.map(ev => ev.id === eventId ? { ...ev, programUnconfirmed: true } : ev));
+        loadEventProgram(eventId, null, { force: true })
+          .then(res => { if (res.success) loadEventAssignments(eventId); });
       }
     }
   };

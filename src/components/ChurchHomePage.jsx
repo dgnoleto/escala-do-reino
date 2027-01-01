@@ -121,19 +121,22 @@ export default function ChurchHomePage() {
 
   // Só oferece o Planejamento a quem pode ler alguma programação ou criar cultos (Issue #87)
   const churchId = churchAccess?.church_id;
-  const [planningAccess, setPlanningAccess] = useState('loading');
+  const planningKey = `${userId}:${churchId}`;
+  const [planningAnswer, setPlanningAnswer] = useState(null);
+  const planningAccess = planningAnswer?.key === planningKey ? planningAnswer.status : 'loading';
   const [planningCheck, setPlanningCheck] = useState(0);
   const showPlanning = isAdmin || planningAccess === 'allowed';
 
   useEffect(() => {
-    if (isAdmin || !supabase || !churchId) return undefined;
+    // Consulta de novo a cada volta à tela inicial, porque a escala pode ter mudado
+    if (isAdmin || !supabase || !churchId || currentView !== 'home') return undefined;
     let isMounted = true;
-    setPlanningAccess('loading');
+    const answer = (status) => { if (isMounted) setPlanningAnswer({ key: planningKey, status }); };
     canOpenEventPlanningRemote(supabase, churchId)
-      .then((allowed) => { if (isMounted) setPlanningAccess(allowed ? 'allowed' : 'denied'); })
-      .catch(() => { if (isMounted) setPlanningAccess('failed'); });
+      .then((allowed) => answer(allowed ? 'allowed' : 'denied'))
+      .catch(() => answer('failed'));
     return () => { isMounted = false; };
-  }, [isAdmin, churchId, userId, planningCheck]);
+  }, [isAdmin, churchId, planningKey, planningCheck, currentView]);
 
   const profileLabel = isAdmin ? 'Administrador' : 'Membro';
 
