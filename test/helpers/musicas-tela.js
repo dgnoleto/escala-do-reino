@@ -167,6 +167,22 @@ export async function openDevice(server, overrides = null) {
   return { server, ref, root, buttons, chips, names, add, save, has, error };
 }
 
+// Abre a tela deixando o próprio aplicativo ler a lista de cultos e escolher qual mostrar (#229)
+export async function openFromServer(server) {
+  const ref = {};
+  function Screen() {
+    ref.app = useApp();
+    return h(PlanningView);
+  }
+  let renderer;
+  await act(async () => {
+    renderer = TestRenderer.create(h(AppProvider, {
+      initialUserId: 'marcos', churchId: CHURCH_ID, supabaseClient: server.client,
+    }, h(Screen)));
+  });
+  return { server, ref, root: renderer.root };
+}
+
 // Chamar dentro do describe
 export function simulateBrowser() {
   const previousWindow = globalThis.window;

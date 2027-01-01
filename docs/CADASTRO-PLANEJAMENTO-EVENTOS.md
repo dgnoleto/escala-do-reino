@@ -114,6 +114,7 @@ Garante idempotência transacional por `command_id` para todas as mutações de 
    - Itens ordenados deterministamente por natureza (`liturgical` primeiro), `sequence_order`, `created_at` e `id`.
 4. `public.list_church_events(p_church_id uuid, p_status_filter text, p_limit integer, p_offset integer)`
    - Estendido no Incremento 026 para retornar: `program_status`, `duration_policy`, `program_version`, `published_at` e `items_count`.
+   - `caller_participates` (Issue #229, SQL `039`) diz se quem consulta participa do evento: dirigente de liturgia dele, responsável por etapa ou apoio, ou pessoa com escala ativa. Não informa a participação de outras pessoas. Com esse campo, o Planejamento abre no culto em andamento ou no próximo de que a pessoa participa; se todos já passaram, no mais recente; se não participa de nenhum, no primeiro da lista.
 
 ### 4.3 Mutações de Etapas do Cronograma (Issue #29, B2 v1.0)
 5. `public.create_event_item(p_church_id, p_command_id, p_event_id, p_title, p_item_nature, p_sequence_order, p_planned_duration_seconds, p_designated_team_id, p_nominal_leader_member_id, p_prep_required_minutes)`
