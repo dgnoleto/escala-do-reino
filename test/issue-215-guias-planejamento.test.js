@@ -28,7 +28,7 @@ await build({
 });
 const { AppProvider, AppContext, useApp, PlanningView } = await import(pathToFileURL(bundlePath).href);
 
-const GUIDES = ['culto', 'etapas', 'servicos', 'publicar'];
+const GUIDES = ['culto', 'etapas', 'servicos', 'escala', 'publicar'];
 const h = React.createElement;
 
 const textOf = (node) => {
@@ -86,10 +86,10 @@ describe('Issue #215 — Planejamento em guias', () => {
     globalThis.document = previousDocument;
   });
 
-  test('CA01: quatro guias na ordem do PO, e só a escolhida aparece', () => {
+  test('CA01: guias na ordem do PO, com a Escala antes de Publicar (#31), e só a escolhida aparece', () => {
     const s = render();
     const tabs = s.root.findAll(n => n.type === 'button' && n.props.role === 'tab');
-    assert.deepEqual(tabs.map(textOf), ['1Culto', '2Etapas', '3Serviços técnicos', '4Publicar']);
+    assert.deepEqual(tabs.map(textOf), ['1Culto', '2Etapas', '3Serviços técnicos', '4Escala', '5Publicar']);
     assert.deepEqual(s.open(), ['culto']);
     for (const g of GUIDES) {
       s.go(g);

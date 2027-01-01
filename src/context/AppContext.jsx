@@ -120,6 +120,9 @@ import {
 } from '../utils/eventItemService';
 import {
   assignEventLiturgyLeader,
+  assignEventParticipant,
+  fetchEventItemCandidates,
+  removeEventParticipant,
   setEventItemMusics,
 } from '../utils/liturgicalCommandService';
 
@@ -171,6 +174,9 @@ export function AppProvider({
   // Mapa de requisições ativas de carregamento indexado por churchId:eventId
   const programLoadRequestsRef = useRef(new Map());
   const programLoadSeqRef = useRef(0);
+  // Escalar e retirar sem confirmação do servidor: a nova tentativa repete o mesmo comando (#31)
+  const pendingRosterCommandsRef = useRef(new Map());
+  const removedRosterIdsRef = useRef(new Set());
   const assignmentLoadSeqsRef = useRef(new Map());
   const currentEventIdRef = useRef(null);
   // Comando de criação de edição sem confirmação do servidor, para evitar duplicação (Issue #28)
@@ -3280,7 +3286,7 @@ export function AppProvider({
               programAccessDenied: Boolean(res.accessDenied),
               activitiesKnownInSession: false,
               // Quem perdeu o acesso não fica com a programação já carregada (#87)
-              ...(res.accessDenied && { activities: [], parallelServices: [], assignments: [], programLoadedFromServer: false }),
+              ...(res.accessDenied && { activities: [], parallelServices: [], assignments: undefined, assignmentsStatus: null, programLoadedFromServer: false }),
             }
             : ev));
           return { success: false, error: res.error };
@@ -3419,15 +3425,20 @@ export function AppProvider({
     const key = `${cid}:${eventId}`;
     const seq = ++programLoadSeqRef.current;
     assignmentLoadSeqsRef.current.set(key, seq);
+    // Quem lê pode ter perdido o acesso: nomes e conflitos só voltam com a resposta desta consulta (#31)
+    const apply = (change) => setEvents(prev => prev.map(ev => ev.id === eventId ? { ...ev, ...change } : ev));
+    apply({ assignments: undefined, assignmentsStatus: 'loading', assignmentsError: null });
     try {
       const assignments = await getEventAssignmentsRemote(effectiveClient, cid, eventId);
       if (assignmentLoadSeqsRef.current.get(key) !== seq) {
         return { success: false, error: 'Consulta substituída por solicitação mais recente.' };
       }
-      setEvents(prev => prev.map(ev => ev.id === eventId ? { ...ev, assignments } : ev));
+      apply({ assignments, assignmentsStatus: 'ready' });
       return { success: true, assignments };
     } catch (err) {
-      return { success: false, error: err.message || 'Falha ao consultar alocações da edição.' };
+      const error = err.message || 'Falha ao consultar alocações da edição.';
+      if (assignmentLoadSeqsRef.current.get(key) === seq) apply({ assignmentsStatus: 'error', assignmentsError: error });
+      return { success: false, error };
     }
   }, [effectiveClient, effectiveChurchId, authContext?.isLocalAuth]);
 
@@ -3874,6 +3885,81 @@ export function AppProvider({
     };
   };
 
+  // Pessoas de uma equipe para escalar em uma etapa ou apoio (Issue #31)
+  const loadEventItemCandidates = async (itemId, teamId) => {
+    const authCheck = ensureAuthorizedContext();
+    if (!authCheck.allowed || authCheck.inMemory) {
+      return { success: false, error: authCheck.error || 'A escala por pessoa só funciona com a igreja conectada ao servidor.' };
+    }
+    try {
+      const res = await fetchEventItemCandidates({
+        supabase: effectiveClient, churchId: effectiveChurchId, eventId: event?.id, itemId, teamId,
+      });
+      return { success: true, ...res };
+    } catch (err) {
+      return { success: false, error: extractRpcErrorInfo(err).message || 'Não foi possível consultar a equipe.' };
+    }
+  };
+
+  // Escalar e retirar (Issue #31). Só o recibo do próprio comando confirma a mudança: a lista não serve de prova,
+  // porque depende da permissão de quem lê e de mudanças feitas por outras pessoas. Sem resposta, o mesmo comando
+  // é repetido uma vez aqui e de novo se a pessoa tentar outra vez; o servidor nunca o aplica duas vezes.
+  const changeEventRoster = async (action, payload, command) => {
+    const authCheck = ensureAuthorizedContext();
+    if (!authCheck.allowed || authCheck.inMemory) {
+      return { success: false, error: authCheck.error || 'A escala por pessoa só funciona com a igreja conectada ao servidor.' };
+    }
+    const eventId = event?.id;
+    const blockReason = getProgramMutationBlockReason(event);
+    if (blockReason) return { success: false, error: blockReason };
+
+    const pending = pendingRosterCommandsRef.current;
+    const key = `${effectiveChurchId}:${eventId}:${action}:${JSON.stringify(payload)}`;
+    let unconfirmed = pending.has(key);
+    const commandId = pending.get(key) || generateCommandUuid();
+    pending.set(key, commandId);
+    const send = () => command({ supabase: effectiveClient, churchId: effectiveChurchId, commandId, eventId, ...payload });
+
+    let res = await send();
+    if (res.status === 'UNCERTAIN') {
+      unconfirmed = true;
+      res = await send();
+    }
+    // Recusa por acesso não diz se a tentativa anterior foi gravada: o servidor confere o acesso antes do recibo
+    const stillUnknown = res.status === 'UNCERTAIN' || (unconfirmed && ['42501', '28000'].includes(res.code));
+    if (!stillUnknown) pending.delete(key);
+    if (res.status === 'SUCCESS') {
+      if (action === 'remove') removedRosterIdsRef.current.add(payload.assignmentId);
+      // O recibo é de uma escala que esta pessoa já retirou: escalar agora é uma operação nova
+      else if (unconfirmed && removedRosterIdsRef.current.has(res.receipt.result_entity_id)) {
+        return changeEventRoster(action, payload, command);
+      }
+    }
+
+    // P0020: o culto, a etapa ou a escala mudou de estado desde a última leitura
+    if (res.code === 'P0020') await loadEventProgram(eventId, effectiveChurchId, { force: true });
+    const reload = await loadEventAssignments(eventId, effectiveChurchId);
+
+    if (stillUnknown) {
+      return {
+        success: false,
+        uncertain: true,
+        error: `${res.status === 'UNCERTAIN' ? 'O servidor não respondeu.' : res.message} Não foi possível confirmar se a mudança foi gravada: confira a escala e, se precisar, tente de novo.`,
+      };
+    }
+    if (res.status !== 'SUCCESS') return { success: false, error: res.message };
+    if (action === 'assign' && unconfirmed && reload.success && !reload.assignments.some(a => a.id === res.receipt.result_entity_id && a.status === 'active')) {
+      return { success: false, error: 'A pessoa foi escalada, mas a escala mudou depois. Confira antes de tentar de novo.' };
+    }
+    return { success: true };
+  };
+
+  const assignPersonToEventItem = ({ itemId, teamId, memberId, teamRoleId = null }) =>
+    changeEventRoster('assign', { itemId, teamId, memberId, teamRoleId }, assignEventParticipant);
+
+  const removePersonFromEvent = (assignmentId) =>
+    changeEventRoster('remove', { assignmentId }, removeEventParticipant);
+
   // Remoção de Atividade no Planejamento (Issue #29)
   const removeActivityFromEvent = async (activityId, targetEventId = null) => {
     if (!isAdmin && !isLiturgyLeader) {
@@ -4257,6 +4343,9 @@ export function AppProvider({
         membersLoadStatus,
         loadEventProgram,
         loadEventAssignments,
+        loadEventItemCandidates,
+        assignPersonToEventItem,
+        removePersonFromEvent,
         getEventAssignmentsRemote,
         calculateEditionScaleConflicts,
         addActivityToEvent,

@@ -134,8 +134,7 @@ describe('Issue #29 (CA03 e CA04) — Conflitos de Escala com Preparação Antec
 
     // 5. Advertência clara de que é SINAL (não bloqueia nem substitui ninguém)
     const textContent = JSON.stringify(renderer.toJSON());
-    assert.match(textContent, /sinais informativos/i);
-    assert.match(textContent, /não bloqueiam a escala nem realizam substituições automáticas/i);
+    assert.match(textContent, /Ninguém é retirado nem trocado automaticamente/i);
 
     // 6. Alocação permanece preservada (não substituiu nem removeu o voluntário)
     const currentEvent = appCtx.events.find(e => e.id === EVENT_ID);
