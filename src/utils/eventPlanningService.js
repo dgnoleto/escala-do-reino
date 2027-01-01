@@ -599,6 +599,9 @@ export async function getEventAssignmentsRemote(supabase, churchId, eventId) {
   return fetchEventAssignments({ supabase, churchId, eventId });
 }
 
+/** Escala que vale hoje: as substituídas ou canceladas ficam só no histórico. */
+export const isActiveAssignment = (asg) => !asg.status || asg.status === 'active';
+
 /**
  * Calcula as sobreposições e sinais de conflito de escala dentro da mesma edição (Issue #29, CA03 e CA04).
  * Inclui tempo de preparação antecedente (prep_required_minutes) derivado exclusivamente
@@ -733,13 +736,14 @@ export function calculateEditionScaleConflicts(event, assignments = [], members 
 
   // Das alocações de list_event_assignments:
   for (const asg of assignments) {
+    if (!isActiveAssignment(asg)) continue;
     const mId = asg.member_id || asg.memberId;
     if (!mId) continue;
     const itemId = asg.item_id || asg.itemId;
     const teamId = asg.team_id || asg.teamId;
 
     const servEntry = Array.from(serviceWindows.values()).find(
-      sw => (itemId && sw.service.id === itemId) || (teamId && sw.service.teamId === teamId)
+      sw => (itemId ? sw.service.id === itemId : teamId && sw.service.teamId === teamId)
     );
     if (servEntry) {
       addCommitment(mId, {

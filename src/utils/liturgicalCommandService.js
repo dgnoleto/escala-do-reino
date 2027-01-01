@@ -84,6 +84,9 @@ export function validateLiturgicalReceipt(data, commandId, churchId, action) {
     case 'set_event_item_musics':
       payloadEntityId = payload.item_id ?? payload.event_item_id ?? payload.id ?? receipt.result_entity_id;
       break;
+    case 'remove_event_participant':
+      payloadEntityId = payload.assignment_id;
+      break;
     case 'reorder_event_items':
       payloadEntityId = payload.event_id ?? payload.id;
       break;
@@ -1242,6 +1245,24 @@ export async function replaceEventParticipant({
   });
 }
 
+/**
+ * Retira uma pessoa da escala antes do início do culto (líder da equipe ou administração, SQL 038).
+ */
+export async function removeEventParticipant({ supabase, churchId, commandId, assignmentId }) {
+  if (!supabase || !churchId || !commandId || !assignmentId) {
+    return { status: 'DEFINITIVE_ERROR', message: 'Parâmetros obrigatórios ausentes para retirar a pessoa da escala.' };
+  }
+
+  return dispatchLiturgicalRpc({
+    supabase,
+    rpcName: 'remove_event_participant',
+    action: 'remove_event_participant',
+    churchId,
+    commandId,
+    params: { p_church_id: churchId, p_command_id: commandId, p_assignment_id: assignmentId },
+  });
+}
+
 // -----------------------------------------------------------------------------
 // CONSULTAS: LISTAGENS REAIS
 // -----------------------------------------------------------------------------
@@ -1332,6 +1353,24 @@ export async function fetchEventAssignments({ supabase, churchId, eventId }) {
   if (error) throw error;
   const row = Array.isArray(data) ? data[0] : data;
   return row?.assignments || [];
+}
+
+/**
+ * Funções e integrantes de uma equipe para escalar em uma etapa ou apoio, com aptidões e conflitos (SQL 038).
+ */
+export async function fetchEventItemCandidates({ supabase, churchId, eventId, itemId, teamId }) {
+  const { data, error } = await supabase.rpc('list_event_item_candidates', {
+    p_church_id: churchId,
+    p_event_id: eventId,
+    p_item_id: itemId,
+    p_team_id: teamId,
+  });
+  if (error) throw error;
+  const row = Array.isArray(data) ? data[0] : data;
+  if (!Array.isArray(row?.roles) || !Array.isArray(row?.candidates)) {
+    throw new Error('Resposta inesperada do servidor ao consultar a equipe.');
+  }
+  return { roles: row.roles, candidates: row.candidates };
 }
 
 /**

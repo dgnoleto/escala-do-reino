@@ -8,10 +8,12 @@ import {
 } from '../utils/eventItemService';
 import {
   calculateEditionScaleConflicts,
+  isActiveAssignment,
   calculateParallelServiceWindow,
   generateCommandUuid,
 } from '../utils/eventPlanningService';
 import PlanningMusicList from './PlanningMusicList';
+import PlanningRosterPanel from './PlanningRosterPanel';
 import { filterSelectableLiturgyLeaders } from '../utils/liturgyLeaderService';
 import {
   Sliders,
@@ -71,6 +73,7 @@ const PLANNING_GUIDES = [
   { key: 'culto', label: 'Culto' },
   { key: 'etapas', label: 'Etapas' },
   { key: 'servicos', label: 'Serviços técnicos' },
+  { key: 'escala', label: 'Escala' },
   { key: 'publicar', label: 'Publicar' },
 ];
 
@@ -86,6 +89,7 @@ export default function PlanningView({ onBack } = {}) {
     saveActivityMusics,
     removeActivityFromEvent,
     loadEventProgram,
+    loadEventAssignments,
     isRemoteConfigured,
     moveActivityUpInEvent,
     moveActivityDownInEvent,
@@ -152,6 +156,25 @@ export default function PlanningView({ onBack } = {}) {
     const top = guidesTopRef.current;
     if (top?.getBoundingClientRect?.().top < 0) top.scrollIntoView();
   }, [activeGuide]);
+
+  // Escala e Publicar releem as escalas ao abrir: a programação ou outro culto pode ter criado conflito (#31)
+  const [rosterLoad, setRosterLoad] = useState({ loading: false, error: '' });
+  const showsRoster = (activeGuide === 'escala' || activeGuide === 'publicar') && !isProgramHidden;
+  const reloadRoster = async (eventId, isStillOpen = () => true) => {
+    setRosterLoad({ loading: true, error: '' });
+    const res = await loadEventAssignments(eventId);
+    if (isStillOpen()) setRosterLoad({ loading: false, error: res.success || res.superseded ? '' : res.error });
+  };
+  useEffect(() => {
+    if (!showsRoster || !isRemoteConfigured || !event?.id) return undefined;
+    let open = true;
+    reloadRoster(event.id, () => open);
+    return () => { open = false; };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [showsRoster, activeGuide, isRemoteConfigured, event?.id]);
+
+  const activeAssignments = (event?.assignments || []).filter(isActiveAssignment);
+  const rosterConflictCount = activeAssignments.filter(a => a.conflicts?.length > 0).length;
 
   const handleGuideKeyDown = (e) => {
     if (e.altKey || e.ctrlKey || e.metaKey) return;
@@ -1536,9 +1559,8 @@ export default function PlanningView({ onBack } = {}) {
               </strong>
             </div>
             <p style={{ fontSize: '12px', margin: '0 0 8px 0', color: '#78350f' }}>
-              A preparação antecedente
-              integra a janela de ocupação para detecção de conflitos. Os avisos abaixo são <strong>sinais informativos</strong>:
-              não bloqueiam a escala nem realizam substituições automáticas de pessoas.
+              Pessoas com dois compromissos no mesmo horário neste culto, como responsáveis ou escaladas, contando a
+              preparação antecedente. Ninguém é retirado nem trocado automaticamente: o ajuste é da liderança.
             </p>
             <div style={{ display: 'flex', flexDirection: 'column', gap: '6px' }}>
               {editionScaleConflicts.map((conf, idx) => (
@@ -1664,9 +1686,13 @@ export default function PlanningView({ onBack } = {}) {
                     Intervalo ocupado nos conflitos: preparação antecedente integrada à janela do culto.
                   </div>
                 )}
-                <div style={{ fontSize: '12px', color: 'var(--text-muted)' }}>
-                  Voluntários escalados: <strong>{serv.volunteers?.length || 0}</strong> (preenchimento nominal)
-                </div>
+                {(isAdmin || isLiturgyLeader || isTeamLeader) && (
+                  <div style={{ fontSize: '12px', color: 'var(--text-muted)' }}>
+                    Pessoas escaladas: <strong>{isRemoteConfigured
+                      ? activeAssignments.filter(a => a.item_id === serv.id).length
+                      : serv.volunteers?.length || 0}</strong>
+                  </div>
+                )}
                 {(() => {
                   const servConflicts = editionScaleConflicts.filter(
                     c => (c.sourceId && c.sourceId === serv.id) ||
@@ -1753,7 +1779,24 @@ export default function PlanningView({ onBack } = {}) {
       </div>
           </div>
 
+          <div {...guidePanelProps('escala')}>
+            <PlanningRosterPanel
+              disabled={isProgramMutationsDisabled}
+              loadState={rosterLoad}
+              onReload={() => reloadRoster(event.id)}
+            />
+          </div>
+
           <div {...guidePanelProps('publicar')}>
+      {rosterConflictCount > 0 && (
+        <div id="msg-publish-roster-conflicts" className="roster-conflict">
+          <AlertTriangle size={16} style={{ flexShrink: 0 }} />
+          <span>
+            {rosterConflictCount === 1 ? 'Há 1 escala com conflito' : `Há ${rosterConflictCount} escalas com conflito`} neste culto.
+            {' '}Veja os detalhes na guia Escala antes de publicar.
+          </span>
+        </div>
+      )}
       {/* MEDIDOR E POLÍTICAS DE DURAÇÃO (PRD 6, Issues #29 e #30) */}
       <div className="duration-gauge-box">
         <div className="gauge-row">
@@ -2583,7 +2626,7 @@ export default function PlanningView({ onBack } = {}) {
           top: 0;
           z-index: 5;
           display: grid;
-          grid-template-columns: repeat(4, minmax(0, 1fr));
+          grid-template-columns: repeat(5, minmax(0, 1fr));
           gap: 8px;
           padding: 8px 0;
           background: var(--bg-primary);

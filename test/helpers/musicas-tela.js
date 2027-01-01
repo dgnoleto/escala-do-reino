@@ -13,7 +13,7 @@ const bundlePath = path.join(cacheDir, `musicas-tela-${process.pid}.bundle.mjs`)
 await build({
   stdin: {
     contents: `
-      export { AppProvider, useApp } from './src/context/AppContext.jsx';
+      export { AppProvider, AppContext, useApp } from './src/context/AppContext.jsx';
       export { default as PlanningView } from './src/components/PlanningView.jsx';
       export { normalizeYoutubeUrl } from './src/utils/eventItemService.js';
     `,
@@ -27,7 +27,7 @@ await build({
   external: ['react', 'react-dom', 'lucide-react'],
   jsx: 'automatic',
 });
-const { AppProvider, useApp, PlanningView, normalizeYoutubeUrl } = await import(pathToFileURL(bundlePath).href);
+const { AppProvider, AppContext, useApp, PlanningView, normalizeYoutubeUrl } = await import(pathToFileURL(bundlePath).href);
 fs.rmSync(bundlePath);
 export { normalizeYoutubeUrl };
 
@@ -108,12 +108,13 @@ export function createServer() {
   return server;
 }
 
-// Abre a tela como um aparelho novo, lendo tudo do servidor
-export async function openDevice(server) {
+// Abre a tela como um aparelho novo, lendo tudo do servidor; `overrides` troca valores do contexto só para a tela
+export async function openDevice(server, overrides = null) {
   const ref = {};
   function Screen() {
     ref.app = useApp();
-    return ref.app.event ? h(PlanningView) : null;
+    if (!ref.app.event) return null;
+    return overrides ? h(AppContext.Provider, { value: { ...ref.app, ...overrides } }, h(PlanningView)) : h(PlanningView);
   }
   let renderer;
   await act(async () => {

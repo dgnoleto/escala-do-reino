@@ -169,6 +169,10 @@ Transmissão e sonoplastia ocupam todo o intervalo definido do serviço, incluin
 
 Verificar conflitos ao montar ou substituir na escala e após mudanças de horário ou duração. Mostrar os compromissos, intervalos e lideranças envolvidos. Não trocar pessoas silenciosamente nem tratar uma alocação incompatível como válida. Ao tentar escalar alguém para cantar no louvor quando já está na dança, bloquear essa alocação e explicar o impedimento. Oferecer a seleção de outra pessoa e listar os habilitados para cantar sem conflito conhecido na escala. A lista não garante disponibilidade real nem aceite; o líder combina externamente. Se não houver candidatos, não criar uma alocação incompatível automaticamente.
 
+**Quem pode ser escalado (decidido em 10/12/2026, Issue #31):** basta o vínculo ativo com a equipe. A aptidão orienta a escolha, mostrando primeiro quem tem a função, e não bloqueia. Isso vale também para a substituição (seção 8). Conflito de escala continua bloqueando.
+
+**Escala pela tela (Issue #31):** administrador ou líder da equipe escala e retira pessoas da própria equipe antes de o culto começar, com a programação em rascunho ou publicada. Conflitos criados depois, por mudança na programação, aparecem na guia Escala com compromisso, intervalo e liderança; ninguém é trocado automaticamente. Ser escalado não registra presença nem aceite.
+
 A resolução de conflitos já existentes após mudança da programação e a forma de negociação entre equipes ainda precisam de detalhamento; o motor amplo de regras configuráveis fica para evolução futura.
 
 ## 6. Planejamento de duração
@@ -345,6 +349,7 @@ Exemplo: entrega e verificação da música do louvor ou dança pela sonoplastia
 | --- | --- |
 | Cronograma macro | Todos com acesso autorizado à igreja, mesmo sem função cadastrada ou sem estar escalado: títulos das etapas, ordem, durações previstas, atual, próxima e cronômetro da atividade em execução. |
 | Programação completa do culto | Administração, líder do evento, líderes de qualquer equipe da igreja (mesmo sem estar escalados), responsáveis por etapa ou apoio do evento e pessoas escaladas nele. Demais membros não veem, nem recebem o atalho na tela inicial (decisões de 07/12/2026 e 01/01/2027, Issue #87). |
+| Escala das pessoas | Administração, líder do evento e líderes de equipe veem a escala inteira. Responsável por etapa ou apoio vê as pessoas dela. Os demais veem só a própria participação (Issue #31). |
 | Detalhes da própria escala | A pessoa escalada consulta função, horário, música, tom e orientações pertinentes à sua participação. Aptidão cadastrada, sozinha, não libera detalhes de outras escalas. |
 | Bastidores | Líderes das equipes/atividades consultam preparação e gestão sob sua responsabilidade; o líder da liturgia consulta os bastidores de todo o evento. Inclui checklist, ausências, substituições, motivos de cancelamento e histórico pertinente. |
 

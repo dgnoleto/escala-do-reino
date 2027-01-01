@@ -120,6 +120,9 @@ import {
 } from '../utils/eventItemService';
 import {
   assignEventLiturgyLeader,
+  assignEventParticipant,
+  fetchEventItemCandidates,
+  removeEventParticipant,
   setEventItemMusics,
 } from '../utils/liturgicalCommandService';
 
@@ -3422,7 +3425,7 @@ export function AppProvider({
     try {
       const assignments = await getEventAssignmentsRemote(effectiveClient, cid, eventId);
       if (assignmentLoadSeqsRef.current.get(key) !== seq) {
-        return { success: false, error: 'Consulta substituída por solicitação mais recente.' };
+        return { success: false, superseded: true, error: 'Consulta substituída por solicitação mais recente.' };
       }
       setEvents(prev => prev.map(ev => ev.id === eventId ? { ...ev, assignments } : ev));
       return { success: true, assignments };
@@ -3874,6 +3877,61 @@ export function AppProvider({
     };
   };
 
+  // Pessoas de uma equipe para escalar em uma etapa ou apoio (Issue #31)
+  const loadEventItemCandidates = async (itemId, teamId) => {
+    const authCheck = ensureAuthorizedContext();
+    if (!authCheck.allowed || authCheck.inMemory) {
+      return { success: false, error: authCheck.error || 'A escala por pessoa só funciona com a igreja conectada ao servidor.' };
+    }
+    try {
+      const res = await fetchEventItemCandidates({
+        supabase: effectiveClient, churchId: effectiveChurchId, eventId: event?.id, itemId, teamId,
+      });
+      return { success: true, ...res };
+    } catch (err) {
+      return { success: false, error: extractRpcErrorInfo(err).message || 'Não foi possível consultar a equipe.' };
+    }
+  };
+
+  // Escalar e retirar (Issue #31): a tela só muda com a releitura do servidor. Repetir depois de uma resposta
+  // perdida é seguro: o servidor recusa a mesma pessoa duas vezes na etapa e não acha a escala já retirada.
+  const changeEventRoster = async (command, isApplied) => {
+    const authCheck = ensureAuthorizedContext();
+    if (!authCheck.allowed || authCheck.inMemory) {
+      return { success: false, error: authCheck.error || 'A escala por pessoa só funciona com a igreja conectada ao servidor.' };
+    }
+    const eventId = event?.id;
+    const blockReason = getProgramMutationBlockReason(event);
+    if (blockReason) return { success: false, error: blockReason };
+
+    const res = await command({
+      supabase: effectiveClient, churchId: effectiveChurchId, commandId: generateCommandUuid(), eventId,
+    });
+    // P0020: o culto, a etapa ou a escala mudou de estado desde a última leitura
+    if (res.code === 'P0020') await loadEventProgram(eventId, effectiveChurchId, { force: true });
+    const reload = await loadEventAssignments(eventId, effectiveChurchId);
+
+    if (res.status === 'SUCCESS') return { success: true };
+    if (res.status === 'DEFINITIVE_ERROR' && !res.concurrencyConflict) return { success: false, error: res.message };
+    if (reload.success && isApplied(reload.assignments)) return { success: true };
+    return {
+      success: false,
+      error: reload.success
+        ? 'O servidor não confirmou a mudança. A escala foi atualizada: confira e tente de novo.'
+        : 'Não foi possível confirmar a mudança. Recarregue a página e confira a escala antes de tentar de novo.',
+    };
+  };
+
+  const assignPersonToEventItem = ({ itemId, teamId, memberId, teamRoleId = null }) => changeEventRoster(
+    (ctx) => assignEventParticipant({ ...ctx, itemId, teamId, memberId, teamRoleId }),
+    (list) => list.some(a => a.status === 'active' && a.item_id === itemId && a.member_id === memberId && a.team_id === teamId),
+  );
+
+  const removePersonFromEvent = (assignmentId) => changeEventRoster(
+    (ctx) => removeEventParticipant({ ...ctx, assignmentId }),
+    (list) => !list.some(a => a.id === assignmentId && a.status === 'active'),
+  );
+
   // Remoção de Atividade no Planejamento (Issue #29)
   const removeActivityFromEvent = async (activityId, targetEventId = null) => {
     if (!isAdmin && !isLiturgyLeader) {
@@ -4257,6 +4315,9 @@ export function AppProvider({
         membersLoadStatus,
         loadEventProgram,
         loadEventAssignments,
+        loadEventItemCandidates,
+        assignPersonToEventItem,
+        removePersonFromEvent,
         getEventAssignmentsRemote,
         calculateEditionScaleConflicts,
         addActivityToEvent,
