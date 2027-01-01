@@ -3948,7 +3948,7 @@ export function AppProvider({
       };
     }
     if (res.status !== 'SUCCESS') return { success: false, error: res.message };
-    if (action === 'assign' && unconfirmed && reload.success && !reload.assignments.some(a => a.id === res.receipt.result_entity_id)) {
+    if (action === 'assign' && unconfirmed && reload.success && !reload.assignments.some(a => a.id === res.receipt.result_entity_id && a.status === 'active')) {
       return { success: false, error: 'A pessoa foi escalada, mas a escala mudou depois. Confira antes de tentar de novo.' };
     }
     return { success: true };

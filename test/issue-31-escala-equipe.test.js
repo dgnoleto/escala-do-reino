@@ -259,6 +259,22 @@ describe('Issue #31: escala nominal da equipe', () => {
     assert.equal(server.roster.length, 1);
   });
 
+  test('inclusão gravada sem resposta e substituída por outra pessoa: a tela não anuncia a original', async () => {
+    const server = rosterServer();
+    const s = await openRoster(server);
+    await s.openModal(STEP_A);
+    server.rosterFail = 'nenhuma resposta';
+    await s.pick('ana');
+    server.rosterFail = null;
+    server.roster = [{ ...server.roster[0], status: 'replaced' }, row('b1', 'Bia')];
+    await s.go('culto');
+    await s.go('escala');
+    await s.pick('ana');
+    assert.match(textOf(s.byId('msg-roster-assign-error')), /a escala mudou depois/);
+    assert.equal(textOf(s.byId('msg-roster-assign-done')), '');
+    assert.doesNotMatch(textOf(s.item(STEP_A)), /Ana/);
+  });
+
   test('retirada sem resposta e liderança perdida: a pessoa sumir da lista não confirma', async () => {
     const server = rosterServer();
     server.roster = [row('a1', 'Ana')];
