@@ -1346,7 +1346,8 @@ export default function PlanningView({ onBack } = {}) {
 
       <div className="planning-activities-list">
         {event.activities.map((act, index) => {
-          const responsibleName = members?.find(m => m.id === act.responsibleMemberId)?.name || 'Responsável não identificado';
+          // O membro comum não recebe a lista de membros; o nome vem junto da programação (Issue #87)
+          const responsibleName = members?.find(m => m.id === act.responsibleMemberId)?.name || act.nominalLeaderName || 'Responsável não identificado';
           const musicsLockReason = isLiturgyLeader || isAdmin ? getMusicsLockReason(event, act) : null;
           const canEditMusics = (isLiturgyLeader || isAdmin) && !isProgramMutationsDisabled && !musicsLockReason;
           return (
@@ -1627,7 +1628,7 @@ export default function PlanningView({ onBack } = {}) {
                 </div>
                 <div className="parallel-service-leader" style={{ fontSize: '12px', color: 'var(--text-secondary)' }}>
                   {serv.leaderId
-                    ? <>Responsável: <strong>{members?.find(m => m.id === serv.leaderId)?.name || 'não identificado'}</strong></>
+                    ? <>Responsável: <strong>{members?.find(m => m.id === serv.leaderId)?.name || serv.nominalLeaderName || 'não identificado'}</strong></>
                     : 'Sem responsável'}
                 </div>
                 <div style={{ fontSize: '12px', color: 'var(--text-muted)' }}>
