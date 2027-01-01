@@ -205,7 +205,7 @@ describe('Issue #51: Integração de Cadastros e Planejamento à Jornada Autenti
   });
 
   test('CA03: Eventos podem ser criados por administradores e consultados por membros na navegação real', async () => {
-    // 1. Membro comum acessa planejamento na ChurchHomePage
+    // 1. Membro comum no Planejamento. Quem vê o atalho na tela inicial é conferido na issue-87
     const authMember = createMockAuthContext({ isAdmin: false, displayName: 'Lucas Membro' });
     let rendererMember;
     await act(async () => {
@@ -216,17 +216,10 @@ describe('Issue #51: Integração de Cadastros e Planejamento à Jornada Autenti
           React.createElement(
             AppProvider,
             { allowMemoryFallback: false },
-            React.createElement(ChurchHomePage)
+            React.createElement(PlanningView)
           )
         )
       );
-    });
-
-    const btnPlanning = findElementById(rendererMember.root, 'btn-goto-planning');
-    assert.ok(btnPlanning, 'Membro deve ter acesso ao botão #btn-goto-planning');
-
-    await act(async () => {
-      btnPlanning.props.onClick();
     });
 
     // Em PlanningView sem eventos, botão de criar evento está desabilitado para membro comum

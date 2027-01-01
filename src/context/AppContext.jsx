@@ -3256,7 +3256,7 @@ export function AppProvider({
     const nextSeq = (existingReq?.seq || 0) + 1;
 
     setEvents(prev => prev.map(ev => ev.id === eventId
-      ? { ...ev, isProgramLoading: true, programLoadError: null }
+      ? { ...ev, isProgramLoading: true, programLoadError: null, programAccessDenied: false }
       : ev));
 
     const loadPromise = (async () => {
@@ -3269,7 +3269,7 @@ export function AppProvider({
 
         if (!res.success) {
           setEvents(prev => prev.map(ev => ev.id === eventId
-            ? { ...ev, programLoadError: res.error, activitiesKnownInSession: false }
+            ? { ...ev, programLoadError: res.error, programAccessDenied: Boolean(res.accessDenied), activitiesKnownInSession: false }
             : ev));
           return { success: false, error: res.error };
         }

@@ -1501,9 +1501,23 @@ export async function saveEventProgramDraftRemote(
   }
 }
 
+export const EVENT_PROGRAM_ACCESS_DENIED_MESSAGE =
+  'A programação deste culto fica visível para a administração da igreja, o líder do culto, os líderes de equipe, os responsáveis pelas etapas e as pessoas escaladas nele.';
+
+/**
+ * Pergunta ao servidor se a conta pode abrir o Planejamento (SQL 037, Issue #87).
+ * Lança erro quando a resposta não é conclusiva, para a tela não confundir falha com falta de acesso.
+ */
+export async function canOpenEventPlanningRemote(supabaseClient, churchId) {
+  const { data, error } = await invokeSupabaseRpc(supabaseClient, 'can_open_event_planning', { p_church_id: churchId });
+  if (error) throw error;
+  if (typeof data !== 'boolean') throw new Error('Resposta inesperada do servidor.');
+  return data;
+}
+
 /**
  * Obtém a programação completa do evento no Supabase (pós-026 / B2).
- * Retorna { event, items }.
+ * Retorna { event, items }. Sem acesso à leitura, retorna accessDenied em vez de falha genérica (Issue #87).
  */
 export async function getEventProgramRemote(supabaseClient, churchId, eventId) {
   if (!churchId || !eventId) {
@@ -1514,6 +1528,9 @@ export async function getEventProgramRemote(supabaseClient, churchId, eventId) {
       p_church_id: churchId,
       p_event_id: eventId,
     });
+    if (error?.code === '42501') {
+      return { success: false, accessDenied: true, error: EVENT_PROGRAM_ACCESS_DENIED_MESSAGE, rawError: error };
+    }
     if (error) {
       return { success: false, error: eventPlanningErrorMessage(error), rawError: error };
     }
