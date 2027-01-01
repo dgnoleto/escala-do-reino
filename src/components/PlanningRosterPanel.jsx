@@ -52,12 +52,9 @@ function PersonOption({ person, note, blocked, busy, onPick }) {
 }
 
 /** Janela para escolher quem entra em uma etapa ou apoio. Continua aberta para escalar várias pessoas. */
-function AssignModal({ item, teams, assigned, disabled, onClose }) {
+function AssignModal({ item, teams, initialTeamId, assigned, disabled, onClose }) {
   const { loadEventItemCandidates, assignPersonToEventItem } = useApp();
-  const designatedTeamId = item.responsibleTeamId || item.teamId;
-  const [teamId, setTeamId] = useState(
-    teams.find(t => t.id === designatedTeamId)?.id || (teams.length === 1 ? teams[0].id : '')
-  );
+  const [teamId, setTeamId] = useState(initialTeamId);
   const [roleId, setRoleId] = useState('');
   const [roles, setRoles] = useState([]);
   const [list, setList] = useState(null); // { teamId, candidates }
@@ -138,6 +135,7 @@ function AssignModal({ item, teams, assigned, disabled, onClose }) {
             <option value="">Escolha a equipe</option>
             {teams.map(t => <option key={t.id} value={t.id}>{t.name}</option>)}
           </select>
+          {teams.length > 1 && <p className="roster-muted roster-hint">Troque a equipe para incluir mais de uma nesta escala. Quem já entrou continua.</p>}
         </div>
 
         {roles.length > 0 && (
@@ -196,10 +194,22 @@ function AssignModal({ item, teams, assigned, disabled, onClose }) {
   );
 }
 
+/** Junta as escalas de uma etapa por equipe, em ordem alfabética. */
+function groupByTeam(people, teams) {
+  const groups = new Map();
+  for (const a of people) {
+    if (!groups.has(a.team_id)) {
+      groups.set(a.team_id, { teamId: a.team_id, name: a.team_name || teams.find(t => t.id === a.team_id)?.name || 'Equipe não identificada', people: [] });
+    }
+    groups.get(a.team_id).people.push(a);
+  }
+  return [...groups.values()].sort((x, y) => x.name.localeCompare(y.name, 'pt-BR'));
+}
+
 /** Guia Escala do planejamento: pessoas de cada etapa e apoio (Issue #31). */
 export default function PlanningRosterPanel({ event, disabled }) {
   const { teams, currentUser, isAdmin, isLiturgyLeader, isRemoteConfigured, removePersonFromEvent } = useApp();
-  const [modalItemId, setModalItemId] = useState(null);
+  const [modal, setModal] = useState(null); // { itemId, teamId }
   const [confirmId, setConfirmId] = useState(null);
   const [removingId, setRemovingId] = useState(null);
   const [error, setError] = useState('');
@@ -207,7 +217,7 @@ export default function PlanningRosterPanel({ event, disabled }) {
 
   // O que estava aberto é do culto anterior
   useEffect(() => {
-    setModalItemId(null);
+    setModal(null);
     setConfirmId(null);
     setError('');
   }, [event?.id]);
@@ -232,8 +242,9 @@ export default function PlanningRosterPanel({ event, disabled }) {
     // Quem não lidera recebe só parte da escala: dizer "ninguém escalado" nas demais etapas seria falso
     .filter(({ item, people }) => seesAll || people.length > 0 || (item.responsibleId && item.responsibleId === currentUser?.id));
   const general = active.filter(a => !a.item_id);
+  const canAssign = (item) => canChange && item.persisted && isPendingItem(item);
   const withConflict = active.filter(a => a.conflicts?.length > 0);
-  const modalItem = items.find(({ item }) => item.id === modalItemId);
+  const modalItem = items.find(({ item }) => item.id === modal?.itemId);
 
   const remove = async (assignment) => {
     setRemovingId(assignment.id);
@@ -245,19 +256,27 @@ export default function PlanningRosterPanel({ event, disabled }) {
   };
 
   const closeModal = () => {
-    setModalItemId(null);
-    openerRef.current?.focus?.();
+    const opener = openerRef.current;
+    const itemId = modal?.itemId;
+    setModal(null);
+    // O botão que abriu pode ter saído da tela, ao entrar a primeira pessoa da equipe
+    const target = opener?.isConnected ? opener : document.querySelector?.(`[data-item-id="${itemId}"] button`);
+    target?.focus?.();
+  };
+
+  const openModal = (e, itemId, teamId) => {
+    openerRef.current = e?.currentTarget;
+    setModal({ itemId, teamId });
   };
 
   const renderPerson = (a, item) => {
-    const team = activeTeams.find(t => t.id === a.team_id);
     const canRemove = canChange && (!item || isPendingItem(item)) && manageableTeams.some(t => t.id === a.team_id);
     return (
       <li key={a.id} className="roster-person" data-assignment-id={a.id}>
         <div className="roster-person-row">
           <div>
             <strong>{a.member_name}</strong>
-            <div className="roster-muted">{[a.role_name, a.team_name || team?.name].filter(Boolean).join(' · ')}</div>
+            {a.role_name && <div className="roster-muted">{a.role_name}</div>}
           </div>
           {canRemove && confirmId !== a.id && (
             <button
@@ -287,6 +306,46 @@ export default function PlanningRosterPanel({ event, disabled }) {
           </div>
         )}
       </li>
+    );
+  };
+
+  const renderTeams = (people, item) => groupByTeam(people, activeTeams).map(group => (
+    <div key={group.teamId} className="roster-team" data-team-id={group.teamId}>
+      <div className="roster-person-row">
+        <h4>{group.name}</h4>
+        {item && canAssign(item) && manageableTeams.some(t => t.id === group.teamId) && (
+          <button
+            type="button"
+            className="btn btn-sm btn-secondary roster-add-person"
+            aria-label={`Escalar pessoa de ${group.name} em ${item.title || item.name}`}
+            disabled={disabled}
+            onClick={e => openModal(e, item.id, group.teamId)}
+          >
+            <UserPlus size={14} /> Escalar pessoa
+          </button>
+        )}
+      </div>
+      <ul>{group.people.map(a => renderPerson(a, item))}</ul>
+    </div>
+  ));
+
+  // Equipes que a pessoa pode escalar e que ainda não têm ninguém na etapa
+  const renderAddTeam = (item, people) => {
+    const missing = manageableTeams.filter(t => !people.some(a => a.team_id === t.id));
+    if (!canAssign(item) || missing.length === 0) return null;
+    const label = isReady && people.length === 0 ? 'Escalar equipe' : 'Adicionar equipe';
+    const designatedTeamId = item.responsibleTeamId || item.teamId;
+    const suggested = missing.find(t => t.id === designatedTeamId) || (missing.length === 1 ? missing[0] : null);
+    return (
+      <button
+        type="button"
+        className="btn btn-sm btn-primary roster-add"
+        aria-label={`${label} em ${item.title || item.name}`}
+        disabled={disabled}
+        onClick={e => openModal(e, item.id, suggested?.id || '')}
+      >
+        <UserPlus size={14} /> {label}
+      </button>
     );
   };
 
@@ -333,27 +392,17 @@ export default function PlanningRosterPanel({ event, disabled }) {
                 {item.title || item.name}
                 {item.isSupport && <span className="badge badge-secondary" style={{ fontSize: '11px', marginLeft: '8px' }}>Apoio</span>}
               </h3>
-              {canChange && item.persisted && isPendingItem(item) && (
-                <button
-                  type="button"
-                  className="btn btn-sm btn-primary roster-add"
-                  aria-label={`Escalar pessoa em ${item.title || item.name}`}
-                  disabled={disabled}
-                  onClick={e => { openerRef.current = e?.currentTarget; setModalItemId(item.id); }}
-                >
-                  <UserPlus size={14} /> Escalar pessoa
-                </button>
-              )}
+              {renderAddTeam(item, people)}
             </div>
             {people.length > 0
-              ? <ul>{people.map(a => renderPerson(a, item))}</ul>
+              ? renderTeams(people, item)
               : isReady && <p className="roster-muted">Ninguém escalado ainda.</p>}
           </section>
         ))}
         {general.length > 0 && (
           <section className="roster-item">
             <h3>Sem etapa definida</h3>
-            <ul>{general.map(a => renderPerson(a, null))}</ul>
+            {renderTeams(general, null)}
           </section>
         )}
       </div>
@@ -363,6 +412,7 @@ export default function PlanningRosterPanel({ event, disabled }) {
           key={modalItem.item.id}
           item={modalItem.item}
           teams={manageableTeams}
+          initialTeamId={modal.teamId}
           assigned={modalItem.people}
           disabled={disabled}
           onClose={closeModal}
@@ -377,7 +427,10 @@ export default function PlanningRosterPanel({ event, disabled }) {
         .roster-item h3 { font-size: 15px; font-weight: 700; margin: 0; }
         .roster-item > .roster-muted { margin: 8px 0 0 0; }
         .roster-person { padding: 10px 0; border-top: 1px solid var(--border-subtle); }
-        .roster-item ul { margin-top: 10px !important; }
+        .roster-team { margin-top: 12px; padding-top: 10px; border-top: 1px solid var(--border-subtle); }
+        .roster-team h4 { font-size: 13px; font-weight: 700; margin: 0; color: var(--text-secondary); }
+        .roster-team ul { margin-top: 8px !important; }
+        .roster-hint { margin: 6px 0 0 0; }
         .roster-person .roster-muted { margin: 0; }
         .roster-person-row { display: flex; justify-content: space-between; align-items: center; gap: 12px; }
         .roster-person-row .btn, .roster-option .btn { min-height: 40px; flex-shrink: 0; }

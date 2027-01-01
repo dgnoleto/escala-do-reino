@@ -48,7 +48,7 @@ function rosterServer() {
       const person = people.find(x => x.member_id === p.p_member_id);
       const row = {
         id: `asg-${server.rosterCalls.length}`, item_id: p.p_item_id, team_id: p.p_team_id, team_role_id: p.p_team_role_id,
-        member_id: p.p_member_id, member_name: person.name, team_name: MUSICA.name, role_name: p.p_team_role_id ? CANTOR.name : null, status: 'active',
+        member_id: p.p_member_id, member_name: person.name, team_name: [MUSICA, MIDIA].find(t => t.id === p.p_team_id).name, role_name: p.p_team_role_id ? CANTOR.name : null, status: 'active',
       };
       server.roster.push(row);
       receipts.set(p.p_command_id, receipt(p, fn, row.id, { assignment_id: row.id }));
@@ -97,7 +97,7 @@ describe('Issue #31: escala nominal da equipe', () => {
     await s.pick('ana');
     const [call] = server.rosterCalls;
     assert.deepEqual([call.p_item_id, call.p_team_id, call.p_member_id, call.p_team_role_id], [STEP_A, MUSICA.id, 'ana', CANTOR.id]);
-    assert.match(textOf(s.item(STEP_A)), /Ana.*Canto · Equipe de Música/);
+    assert.match(textOf(s.item(STEP_A)), /Equipe de Música.*Ana.*Canto/);
     assert.match(textOf(s.byId('msg-roster-assign-done')), /Ana entrou na escala/);
     await s.pick('bia');
     assert.match(textOf(s.item(STEP_A)), /Bia/);
@@ -108,15 +108,44 @@ describe('Issue #31: escala nominal da equipe', () => {
     const server = rosterServer();
     server.roster = [row('a1', 'Ana'), row('a2', 'Davi', APOIO, { team_id: MIDIA.id, team_name: MIDIA.name })];
     const s = await openRoster(server, LEADER);
-    await s.openModal(STEP_A);
+    assert.equal(s.byClass(s.item(STEP_A), 'roster-add').length, 0, 'a única equipe dele já está na etapa');
+    await act(async () => { s.byClass(s.item(STEP_A), 'roster-add-person')[0].props.onClick(); });
     assert.doesNotMatch(textOf(s.byId('select-roster-team')), /Mídia/);
     assert.equal(s.byClass(s.item(STEP_A), 'roster-remove').length, 1);
-    assert.equal(s.byClass(s.item(APOIO), 'roster-remove').length, 0);
+    assert.equal(s.byClass(s.item(APOIO), 'roster-remove').length + s.byClass(s.item(APOIO), 'roster-add-person').length, 0);
 
     const v = await openRoster(server, { ...MEMBER, isLiturgyLeader: true });
     assert.match(textOf(v.item(APOIO)), /Davi/);
-    assert.equal(v.byClass(v.root, 'roster-add').length, 0);
+    assert.equal(v.byClass(v.root, 'roster-add').length + v.byClass(v.root, 'roster-add-person').length, 0);
     assert.match(textOf(v.byId('section-roster')), /Quem escala é o líder de cada equipe/);
+  });
+
+  test('mais de uma equipe na mesma etapa: um bloco por equipe, com botão próprio e o de adicionar', async () => {
+    const server = rosterServer();
+    const s = await openRoster(server);
+    const teamsOf = (id) => s.byClass(s.item(id), 'roster-team').map(n => n.props['data-team-id']);
+    const add = () => s.byClass(s.item(STEP_A), 'roster-add');
+    assert.match(textOf(add()[0]), /Escalar equipe/);
+    await s.openModal(STEP_A);
+    await s.pick('ana');
+    act(() => { s.byId('modal-roster').findAll(n => n.type === 'button' && n.props.className === 'close-btn')[0].props.onClick(); });
+
+    assert.match(textOf(add()[0]), /Adicionar equipe/);
+    await s.openModal(STEP_A);
+    assert.equal(s.byId('select-roster-team').props.value, MIDIA.id, 'sugere a equipe que falta');
+    await s.pick('bia');
+    act(() => { s.byId('modal-roster').findAll(n => n.type === 'button' && n.props.className === 'close-btn')[0].props.onClick(); });
+
+    assert.deepEqual(server.roster.map(a => [a.member_id, a.team_id]), [['ana', MUSICA.id], ['bia', MIDIA.id]]);
+    assert.deepEqual(teamsOf(STEP_A), [MUSICA.id, MIDIA.id]);
+    const [musica, midia] = s.byClass(s.item(STEP_A), 'roster-team');
+    assert.match(textOf(musica), /Equipe de Música.*Ana/);
+    assert.doesNotMatch(textOf(musica), /Bia/);
+    assert.match(textOf(midia), /Mídia.*Bia/);
+    assert.equal(add().length, 0, 'todas as equipes já estão na etapa');
+
+    await act(async () => { s.byClass(midia, 'roster-add-person')[0].props.onClick(); });
+    assert.equal(s.byId('select-roster-team').props.value, MIDIA.id, 'o botão do bloco abre na equipe dele');
   });
 
   test('privacidade: quem não lidera não lê "ninguém escalado" do que não recebe', async () => {
@@ -315,7 +344,7 @@ describe('Issue #31: escala nominal da equipe', () => {
     assert.match(textOf(s.item(STEP_A)), /Ana.*Davi/);
 
     server.rosterFail = 'equipe';
-    await s.openModal(STEP_A);
+    await act(async () => { s.byClass(s.item(STEP_A), 'roster-add-person')[0].props.onClick(); });
     assert.match(textOf(s.byId('msg-roster-candidates-error')), /Apenas o líder desta equipe/);
   });
 
