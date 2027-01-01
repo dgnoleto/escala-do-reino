@@ -1070,7 +1070,7 @@ export function toPlanningEventFromServer(ev, fallbackTimezone = DEFAULT_TIMEZON
 
 /**
  * Culto em que o Planejamento abre (Issue #229), entre os de que a pessoa participa: o em andamento,
- * o próximo ou, se todos já passaram, o mais recente. Um cancelado só abre se não houver outro.
+ * o próximo ou, se todos já passaram, o mais recente. Cancelado só abre se todos os dela estiverem.
  * Quem não participa de nenhum abre no primeiro da lista, que vem do mais distante para o mais antigo.
  */
 export function pickInitialEventId(events = [], nowMs = Date.now()) {

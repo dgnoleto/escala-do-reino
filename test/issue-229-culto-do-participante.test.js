@@ -39,10 +39,11 @@ describe('Issue #229 — escolha do culto', () => {
     assert.equal(pick(row(4, 7), row(3, -7, mine), row(2, -14, { ...mine, status: 'completed' })), id(3));
   });
 
-  test('culto cancelado só abre se for o único de que a pessoa participa', () => {
+  test('culto cancelado só abre se todos os da pessoa estiverem cancelados, e aí vale o de data mais distante', () => {
     const cancelled = row(3, 3, { ...mine, status: 'cancelled' });
     assert.equal(pick(row(4, 7), cancelled, row(2, -7, mine)), id(2));
     assert.equal(pick(row(4, 7), cancelled), id(3));
+    assert.equal(pick(row(4, 7), cancelled, row(1, -7, { ...mine, status: 'cancelled' })), id(3));
   });
 
   test('quem não participa, ou servidor sem a 039, continua no primeiro da lista', () => {
