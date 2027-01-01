@@ -12,6 +12,7 @@ import { AppProvider, AppContext } from '../context/AppContext';
 import { Church, PlusCircle, ShieldAlert, Loader2, AlertCircle, Mail, RefreshCw, Clock, Users, Calendar, Layers } from 'lucide-react';
 import { checkChurchCreationEligibility, loadPendingChurchCommand } from '../utils/churchCommandService';
 import { loadAccessRequestMarker, removeAccessRequestMarker } from '../utils/invitationCommandService';
+import { canOpenEventPlanningRemote } from '../utils/eventPlanningService';
 import { useViewHistory } from '../utils/useViewHistory';
 
 function AppContextWrapper({ children }) {
@@ -117,6 +118,25 @@ export default function ChurchHomePage() {
     }
     return () => { isMounted = false; };
   }, [isAdmin]);
+
+  // Só oferece o Planejamento a quem pode ler alguma programação ou criar cultos (Issue #87)
+  const churchId = churchAccess?.church_id;
+  const planningKey = `${userId}:${churchId}`;
+  const [planningAnswer, setPlanningAnswer] = useState(null);
+  const planningAccess = planningAnswer?.key === planningKey ? planningAnswer.status : 'loading';
+  const [planningCheck, setPlanningCheck] = useState(0);
+  const showPlanning = isAdmin || planningAccess === 'allowed';
+
+  useEffect(() => {
+    // Cada visita à tela inicial faz a própria consulta. Ao sair, a resposta é descartada, porque a escala pode mudar
+    if (isAdmin || !supabase || !churchId || currentView !== 'home') return undefined;
+    let isMounted = true;
+    const answer = (status) => { if (isMounted) setPlanningAnswer({ key: planningKey, status }); };
+    canOpenEventPlanningRemote(supabase, churchId)
+      .then((allowed) => answer(allowed ? 'allowed' : 'denied'))
+      .catch(() => answer('failed'));
+    return () => { isMounted = false; setPlanningAnswer(null); };
+  }, [isAdmin, churchId, planningKey, planningCheck, currentView]);
 
   const profileLabel = isAdmin ? 'Administrador' : 'Membro';
 
@@ -540,8 +560,8 @@ export default function ChurchHomePage() {
             </button>
           </div>
 
-          {/* Bloco de Planejamento de Cultos (Admin e Membro) */}
-          <div className="church-home-admin-section">
+          {/* Bloco de Planejamento de Cultos (só para quem pode abrir, Issue #87) */}
+          {showPlanning && <div className="church-home-admin-section">
             <div className="church-home-admin-box">
               <div className="church-home-admin-icon" aria-hidden="true">
                 <Calendar size={20} />
@@ -564,7 +584,23 @@ export default function ChurchHomePage() {
             >
               Acessar Planejamento
             </button>
-          </div>
+          </div>}
+
+          {!isAdmin && planningAccess === 'failed' && (
+            <div className="church-home-admin-section" id="notice-planning-access-failed" role="status">
+              <span className="church-home-admin-desc">
+                Não foi possível verificar seu acesso ao Planejamento de Cultos.
+              </span>
+              <button
+                id="btn-retry-planning-access"
+                className="btn btn-secondary church-home-admin-btn"
+                onClick={() => setPlanningCheck(n => n + 1)}
+                type="button"
+              >
+                Tentar novamente
+              </button>
+            </div>
+          )}
 
           {/* Bloco Criar Minha Igreja para contas com apenas acesso básico de membro */}
           {!isAdmin && !pendingCommand && eligibilityData?.eligible && (

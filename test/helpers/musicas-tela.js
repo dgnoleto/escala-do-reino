@@ -161,7 +161,7 @@ export async function openDevice(server) {
     await save();
   };
   const error = () => (has('msg-music-error') ? textOf(root.findByProps({ id: 'msg-music-error' })) : null);
-  return { ref, root, buttons, chips, names, add, save, has, error };
+  return { server, ref, root, buttons, chips, names, add, save, has, error };
 }
 
 // Chamar dentro do describe

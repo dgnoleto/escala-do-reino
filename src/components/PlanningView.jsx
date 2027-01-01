@@ -139,6 +139,9 @@ export default function PlanningView({ onBack } = {}) {
     [churchLiturgyLeaders, members]
   );
 
+  const isProgramAccessDenied = Boolean(event?.programLoadError && event.programAccessDenied);
+  const isProgramHidden = isProgramAccessDenied || Boolean(event?.programUnconfirmed);
+
   // Guia aberta (Issue #215). Todas ficam montadas; as outras só ficam ocultas, para nada se perder na troca
   const [activeGuide, setActiveGuide] = useState(PLANNING_GUIDES[0].key);
   const guideTabRefs = useRef({});
@@ -172,7 +175,8 @@ export default function PlanningView({ onBack } = {}) {
     id: `panel-planning-${key}`,
     'aria-labelledby': `tab-planning-${key}`,
     className: 'planning-panel',
-    hidden: activeGuide !== key,
+    // Sem acesso confirmado à programação, só a guia Culto faz sentido: é onde se escolhe outro culto (Issue #87)
+    hidden: isProgramHidden ? key !== 'culto' : activeGuide !== key,
   });
 
   // Modal de cadastro de culto (Issue #28)
@@ -844,7 +848,24 @@ export default function PlanningView({ onBack } = {}) {
       )}
 
       {/* Banner de Erro na Carga da Programação (Issue #29 / #30) */}
-      {event?.programLoadError && (
+      {/* Sem acesso à leitura não é falha: aviso neutro (Issue #87) */}
+      {isProgramAccessDenied && (
+        <div
+          id="notice-program-access-denied"
+          className="card"
+          role="status"
+          style={{ display: 'flex', alignItems: 'center', gap: '0.75rem', marginBottom: '1.25rem', padding: '1rem' }}
+        >
+          <Info size={20} color="var(--primary)" style={{ flexShrink: 0 }} />
+          <span>{event.programLoadError}</span>
+        </div>
+      )}
+
+      {event?.programUnconfirmed && !event.programLoadError && (
+        <p id="notice-program-checking" role="status" style={{ margin: '0 0 1.25rem' }}>Carregando a programação deste culto...</p>
+      )}
+
+      {event?.programLoadError && !isProgramAccessDenied && (
         <div
           id="banner-program-load-error"
           className="card"
@@ -1115,7 +1136,7 @@ export default function PlanningView({ onBack } = {}) {
           {/* Culto selecionado: visível em todas as guias (Issue #215) */}
           <div className="card planning-current-event" id="planning-current-event">
             <h1 className="planning-title">{event.title}</h1>
-            <div className="planning-current-meta">
+            {!isProgramHidden && <div className="planning-current-meta">
               <span className={`badge ${event.programStatus === 'published' ? 'badge-primary' : 'badge-pending'}`} id="badge-program-status">
                 {event.programStatus === 'published'
                   ? `Publicado (v${event.programVersion || 1})`
@@ -1126,11 +1147,11 @@ export default function PlanningView({ onBack } = {}) {
               <span id="planning-duration-summary" style={durationOverflowMinutes > 0 ? { color: 'var(--status-pending-text)', fontWeight: 700 } : undefined}>
                 {totalPlannedDurationMinutes} de {availableDurationMinutes || event.plannedDurationMinutes} min planejados
               </span>
-            </div>
+            </div>}
           </div>
 
           <div ref={guidesTopRef} className="planning-guides-top" />
-          <div
+          {!isProgramHidden && <div
             className="planning-guides"
             role="tablist"
             aria-label="Guias do planejamento do culto"
@@ -1154,7 +1175,7 @@ export default function PlanningView({ onBack } = {}) {
                 {guide.label}
               </button>
             ))}
-          </div>
+          </div>}
 
           <div {...guidePanelProps('culto')}>
           {/* SELETOR E CADASTRO DE CULTO (PRD §5 / Issue #28) */}

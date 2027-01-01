@@ -109,7 +109,8 @@ Garante idempotência transacional por `command_id` para todas as mutações de 
 3. `public.get_event_program(p_church_id uuid, p_event_id uuid)`
    - Leitura estável (`STABLE`), sem recibo e sem auditoria.
    - Devolve `table (event jsonb, items jsonb)`.
-   - Exclusivo para administradores e dirigente de liturgia do evento.
+   - Leitura para administradores, dirigente de liturgia do evento, líderes ativos de qualquer equipe da igreja, responsáveis por etapa ou apoio do evento e pessoas com escala ativa no evento (Issue #87, SQL `037`). Os demais membros recebem `42501` com `detail = 'EVENT_PROGRAM_READ_DENIED'`, que distingue esta recusa de outros `42501`. Ler não dá permissão de alterar.
+   - `public.can_open_event_planning(p_church_id uuid)` devolve se a tela inicial deve oferecer o Planejamento: quem lê ao menos um evento, ou está na lista de líderes de liturgia e pode criar cultos.
    - Itens ordenados deterministamente por natureza (`liturgical` primeiro), `sequence_order`, `created_at` e `id`.
 4. `public.list_church_events(p_church_id uuid, p_status_filter text, p_limit integer, p_offset integer)`
    - Estendido no Incremento 026 para retornar: `program_status`, `duration_policy`, `program_version`, `published_at` e `items_count`.

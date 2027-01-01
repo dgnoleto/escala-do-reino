@@ -344,6 +344,7 @@ Exemplo: entrega e verificação da música do louvor ou dança pela sonoplastia
 | Informação | Quem consulta |
 | --- | --- |
 | Cronograma macro | Todos com acesso autorizado à igreja, mesmo sem função cadastrada ou sem estar escalado: títulos das etapas, ordem, durações previstas, atual, próxima e cronômetro da atividade em execução. |
+| Programação completa do culto | Administração, líder do evento, líderes de qualquer equipe da igreja (mesmo sem estar escalados), responsáveis por etapa ou apoio do evento e pessoas escaladas nele. Demais membros não veem, nem recebem o atalho na tela inicial (decisões de 07/12/2026 e 01/01/2027, Issue #87). |
 | Detalhes da própria escala | A pessoa escalada consulta função, horário, música, tom e orientações pertinentes à sua participação. Aptidão cadastrada, sozinha, não libera detalhes de outras escalas. |
 | Bastidores | Líderes das equipes/atividades consultam preparação e gestão sob sua responsabilidade; o líder da liturgia consulta os bastidores de todo o evento. Inclui checklist, ausências, substituições, motivos de cancelamento e histórico pertinente. |
 

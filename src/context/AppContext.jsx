@@ -170,6 +170,8 @@ export function AppProvider({
   const leaderAssignInFlightRef = useRef(new Map());
   // Mapa de requisições ativas de carregamento indexado por churchId:eventId
   const programLoadRequestsRef = useRef(new Map());
+  const programLoadSeqRef = useRef(0);
+  const assignmentLoadSeqsRef = useRef(new Map());
   const currentEventIdRef = useRef(null);
   // Comando de criação de edição sem confirmação do servidor, para evitar duplicação (Issue #28)
   const pendingCreateEventCommandRef = useRef(null);
@@ -3253,23 +3255,33 @@ export function AppProvider({
       return existingReq.promise;
     }
 
-    const nextSeq = (existingReq?.seq || 0) + 1;
+    // Número único por consulta: só a mais recente do culto pode mudar a tela, chegue a resposta quando chegar (#87)
+    const nextSeq = ++programLoadSeqRef.current;
+    const isCurrent = () => programLoadRequestsRef.current.get(key)?.seq === nextSeq;
 
     setEvents(prev => prev.map(ev => ev.id === eventId
-      ? { ...ev, isProgramLoading: true, programLoadError: null }
+      ? { ...ev, isProgramLoading: true, programLoadError: null, programAccessDenied: false }
       : ev));
 
     const loadPromise = (async () => {
       try {
         const res = await getEventProgramRemote(effectiveClient, cid, eventId);
-        const currentEntry = programLoadRequestsRef.current.get(key);
-        if (!currentEntry || nextSeq < currentEntry.seq) {
+        if (!isCurrent()) {
           return { success: false, error: 'Carregamento substituído por solicitação mais recente.' };
         }
 
         if (!res.success) {
+          // Escalas pedidas antes da recusa também deixam de valer
+          if (res.accessDenied) assignmentLoadSeqsRef.current.delete(key);
           setEvents(prev => prev.map(ev => ev.id === eventId
-            ? { ...ev, programLoadError: res.error, activitiesKnownInSession: false }
+            ? {
+              ...ev,
+              programLoadError: res.error,
+              programAccessDenied: Boolean(res.accessDenied),
+              activitiesKnownInSession: false,
+              // Quem perdeu o acesso não fica com a programação já carregada (#87)
+              ...(res.accessDenied && { activities: [], parallelServices: [], assignments: [], programLoadedFromServer: false }),
+            }
             : ev));
           return { success: false, error: res.error };
         }
@@ -3366,6 +3378,7 @@ export function AppProvider({
             activitiesKnownInSession: true,
             programLoadedFromServer: true,
             programLoadError: null,
+            programUnconfirmed: false,
           };
         }));
 
@@ -3376,16 +3389,14 @@ export function AppProvider({
           parallelServices
         };
       } catch (err) {
-        const currentEntry = programLoadRequestsRef.current.get(key);
-        if (currentEntry && nextSeq >= currentEntry.seq) {
+        if (isCurrent()) {
           setEvents(prev => prev.map(ev => ev.id === eventId
             ? { ...ev, programLoadError: err.message, activitiesKnownInSession: false }
             : ev));
         }
         return { success: false, error: err.message };
       } finally {
-        const currentEntry = programLoadRequestsRef.current.get(key);
-        if (currentEntry && currentEntry.seq === nextSeq) {
+        if (isCurrent()) {
           programLoadRequestsRef.current.delete(key);
           setEvents(prev => prev.map(ev => ev.id === eventId ? { ...ev, isProgramLoading: false } : ev));
         }
@@ -3402,8 +3413,15 @@ export function AppProvider({
     if (!effectiveClient || !cid || !eventId || authContext?.isLocalAuth) {
       return { success: true, inMemory: true, assignments: [] };
     }
+    // Só a consulta mais recente do culto atualiza as escalas (#87)
+    const key = `${cid}:${eventId}`;
+    const seq = ++programLoadSeqRef.current;
+    assignmentLoadSeqsRef.current.set(key, seq);
     try {
       const assignments = await getEventAssignmentsRemote(effectiveClient, cid, eventId);
+      if (assignmentLoadSeqsRef.current.get(key) !== seq) {
+        return { success: false, error: 'Consulta substituída por solicitação mais recente.' };
+      }
       setEvents(prev => prev.map(ev => ev.id === eventId ? { ...ev, assignments } : ev));
       return { success: true, assignments };
     } catch (err) {
@@ -3426,8 +3444,11 @@ export function AppProvider({
     const target = events.find(e => e.id === eventId);
     if (target) {
       setCurrentEventId(eventId);
-      if (effectiveClient && !authContext?.isLocalAuth && !target.programLoadedFromServer && !target.isProgramLoading) {
-        loadEventProgram(eventId);
+      if (effectiveClient && !authContext?.isLocalAuth) {
+        // O acesso pode ter mudado: os detalhes só voltam a aparecer depois de o servidor confirmar (#87)
+        setEvents(prev => prev.map(ev => ev.id === eventId ? { ...ev, programUnconfirmed: true } : ev));
+        loadEventProgram(eventId, null, { force: true })
+          .then(res => { if (res.success) loadEventAssignments(eventId); });
       }
     }
   };
